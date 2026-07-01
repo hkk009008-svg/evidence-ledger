@@ -1,0 +1,18 @@
+# --- real business data: NEVER committed (spec Global Constraint) ---
+data/
+*.xlsx
+
+# --- python ---
+__pycache__/
+*.pyc
+.venv/
+
+# --- xcode / xcodegen ---
+ios/EvidenceLedger/EvidenceLedger.xcodeproj/
+ios/EvidenceLedger/Sources/Config.plist
+xcuserdata/
+DerivedData/
+
+# --- supabase local ---
+supabase/.temp/
+.env
