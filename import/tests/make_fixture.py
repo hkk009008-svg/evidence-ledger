@@ -1,4 +1,5 @@
 """Builds a synthetic mini-workbook replicating 홈쇼핑분석.xlsx quirks. NO real data."""
+import datetime
 import pathlib
 
 import openpyxl
@@ -37,11 +38,13 @@ def build(path: pathlib.Path) -> None:
     ws.append(["노부장"] * 12 + [""] * 20)                   # row 10: owners
     ws.append([]); ws.append([])                             # rows 11-12
     ws.append(HEADER)                                        # row 13: header
-    for (d, ch, prod, model, price, rate, target, gross, net,
-         alloc, show, producer, ppl_amt, wb_ach) in DATA:
+    for d_idx, (d, ch, prod, model, price, rate, target, gross, net,
+         alloc, show, producer, ppl_amt, wb_ach) in enumerate(DATA):
         conv = (net / gross) if (gross and net) else None
+        # Keep string "10:25:00" for SK row (01/04(일)), use datetime.time for others
+        start_time = "10:25:00" if d == "01/04(일)" else datetime.time(10, 25)
         ws.append([
-            0.03, 129181.8, "", "", d.split("/")[0] + "월", d, ch, "10:25:00", prod, model,
+            0.03, 129181.8, "", "", d.split("/")[0] + "월", d, ch, start_time, prod, model,
             price, rate, target, 848, 1000000, gross, wb_ach, net, conv, wb_ach,
             alloc, "", 600000, wb_ach, 0.9, "채널A" if show else "", show, producer,
             ppl_amt, "", "", "",

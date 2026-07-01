@@ -50,3 +50,12 @@ def test_ppl_payments_sheet(workbook):
     from parse_workbook import parse
     out = parse(workbook, year=2026)
     assert (datetime.date(2026, 5, 1), 437800000) in out.ppl_payments
+
+
+def test_start_time_parsed_from_time_cells(workbook):
+    from parse_workbook import parse
+    out = parse(workbook, year=2026)
+    first = out.rows[0]
+    assert first.start_time == datetime.time(10, 25)      # real time cell → parsed
+    sk_row = [r for r in out.rows if r.channel_raw == "SK"][0]
+    assert sk_row.start_time is None                      # string-typed cell → None fallback

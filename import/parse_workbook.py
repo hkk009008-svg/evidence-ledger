@@ -79,7 +79,7 @@ def parse(path: pathlib.Path, year: int) -> ParseOutput:
             broadcast_date=d,
             weekday_ok=WEEKDAYS[d.weekday()] == m.group(3),
             start_time=st if isinstance(st, datetime.time) else None,
-            channel_raw=str(get(r, "홈사")).strip(),
+            channel_raw=str(get(r, "홈사") or "").strip(),
             product_raw=str(product).strip(),
             commission_model=str(get(r, "방송구분") or "").strip(),
             sale_price=get(r, "판매가"),
