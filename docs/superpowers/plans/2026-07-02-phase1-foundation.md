@@ -1789,7 +1789,7 @@ git commit -m "feat(import): synthetic fixture generator + pure workbook parser 
 - Produces:
   - `propose_merges.propose(rows: list[BroadcastRow]) -> list[MergeRow]` — `MergeRow` dataclass: `entity_type ('channel'|'product'|'tv_show'|'producer'), canonical_suggestion, variant, decision ('' initially), note`.
   - `propose_merges.write_checklist(merges, path)` / `read_checklist(path)` — CSV with UTF-8 BOM, columns `entity_type,canonical,variant,decision,note`. **Owner fills `decision` with `MERGE` / `KEEP`** (KEEP = the variant is its own canonical entity). `read_checklist` raises `ValueError` listing rows whose decision is blank — the import cannot run on an unsigned checklist (spec §9.2).
-- Grouping rule: two raw strings are merge candidates when their space-stripped forms match, one is a prefix of the other (`GS`/`GS입고`, `488`/`488스튜디오`, `재방`/`재방(15회)` — the dominant real-data pattern), or `difflib.SequenceMatcher.ratio() >= 0.8` on space-stripped forms. Over-grouping is safe: the owner's `KEEP` decision splits a wrong group. The most frequent spelling becomes `canonical_suggestion`.
+- Grouping rule: two raw strings are merge candidates when their space-stripped forms match, one is a prefix of the other (`GS`/`GS입고`, `488`/`488스튜디오`, `재방`/`재방(15회)` — the dominant real-data pattern), or `difflib.SequenceMatcher.ratio() >= 0.66` on space-stripped forms. (Threshold ratified at 0.66 during execution: the spec §2 requires 잘살면좋자나 ≡ 잘살면 좋잖아 to group, and that pair scores 0.667 — the originally drafted 0.8 contradicted the plan's own test.) Over-grouping is safe: the owner's `KEEP` decision splits a wrong group. The most frequent spelling becomes `canonical_suggestion`.
 
 - [ ] **Step 1: Write the failing tests**
 
