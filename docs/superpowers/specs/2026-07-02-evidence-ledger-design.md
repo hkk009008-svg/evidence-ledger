@@ -68,10 +68,14 @@ Four components, one repo:
    chat, learning-loop cards. Holds **no AI key** and **no direct write grants** —
    all writes go through server-side RPCs; reads via approved views (Supabase Swift
    SDK + RLS for the 2 accounts).
-2. **Supabase backend** — managed Postgres 15 + Auth + Edge Functions + Storage.
-   Three schemas: `biz` (business records), `trust` (evidence ledger + AI call
-   audit), `learn` (predictions/outcomes/reflections/lessons). All schema changes
-   ship as migration files in this repo (`supabase` CLI); never dashboard edits.
+2. **Supabase backend** — managed Postgres (current Supabase default; Postgres
+   17 at time of writing — confirm at provisioning) + Auth + Edge Functions +
+   Storage. Three schemas: `biz` (business records), `trust` (evidence ledger +
+   AI call audit), `learn` (predictions/outcomes/reflections/lessons).
+   **"Exactly 2 users" is enforced, not assumed**: public signups disabled in
+   Supabase Auth; the two accounts provisioned manually; RLS policies keyed to
+   those two user IDs. All schema changes ship as migration files in this repo
+   (`supabase` CLI); never dashboard edits.
 3. **AI layer** — one `chat` Edge Function runs the Claude agent loop
    (`claude-opus-4-8`, adaptive thinking) with a **closed, strict tool set**;
    data reachable only through a **versioned catalog of pre-approved, tested
@@ -98,7 +102,11 @@ Four components, one repo:
   source. Corrections are new revisions; nothing is ever overwritten.
   **One central `latest_results` view** implements latest-revision selection once;
   every metric view and catalog query builds on it, so no query can forget the
-  revision filter and double-count (critique fix C-1).
+  revision filter and double-count (critique fix C-1). **"Latest" is defined as:
+  the revision that no other revision supersedes** (head of the `supersedes_id`
+  chain); every correction — including a provisional correction landing after
+  settlement — must explicitly supersede the current head, so the definition
+  never depends on timestamps or stage precedence.
 - **PPL**: `ppl_placements` (show, broadcaster, producer, amount, period),
   `ppl_payments` (monthly, status), `ppl_allocations` (placement→slot).
   **Allocation method is explicit, versioned data** (critique fix C-7):
@@ -121,14 +129,24 @@ Four components, one repo:
   prev_hash, chain_hash, executed_at. Written **in the same transaction that
   returns rows to the model** — the model can never see a number that is not
   already in the ledger.
+  **Execution mechanism (resolves the read-only-vs-INSERT tension):** the
+  executor transaction is owned by a dedicated `catalog_executor` service role;
+  it runs `SET LOCAL ROLE ai_readonly` for the catalog template's SELECT, then
+  `RESET ROLE` to write the evidence row. The AI-influenced SQL therefore always
+  executes under `ai_readonly`; only the fixed, non-AI-authored evidence INSERT
+  runs as `catalog_executor` (which has INSERT-only on `trust.evidence`).
+  **Aggregate templates must surface contributing revision-ids** — an
+  `array_agg(revision_id)` column (or a companion detail template registered
+  alongside the aggregate) — so aggregated evidence still pins the exact rows
+  it summarizes.
 - **`ai_calls`** — every request/response, model id, tokens, latency.
 - **`answers`** — structured answer JSON, claim→evidence map, verifier report.
 - **Append-only enforcement**: REVOKE UPDATE/DELETE from every role + BEFORE
   UPDATE/DELETE trigger RAISE EXCEPTION + per-table hash chain.
-- **External anchoring** (critique fix C-3): nightly job commits the chain-head
-  hash to a **private GitHub repository** — history a database intruder (or a
-  future dev session running migrations) cannot silently rewrite. No SMTP
-  dependency.
+- **External anchoring** (critique fix C-3): a nightly **scheduled Edge Function
+  (Supabase cron)** commits the chain-head hash to a **private GitHub repository**
+  via the GitHub API — history a database intruder (or a future dev session
+  running migrations) cannot silently rewrite. No SMTP dependency.
 - **Replay semantics, stated honestly** (critique fix C-6): replay = stored rows +
   hashes (tamper-evidence) + revision-pinned result rows. Because results are
   revisioned, result-based queries can be re-executed as-of a revision set;
@@ -141,19 +159,25 @@ Four components, one repo:
   calibration_evidence_id (mechanically forces consulting past accuracy),
   rationale_evidence_ids[], prompt_version, lessons_version, model_id, status.
 - **`prediction_resolutions`** — staged: scored at provisional result entry,
-  **automatically re-scored at settlement** via database trigger (not app-invoked;
-  critique fix C-2). Grading runs **transactionally decoupled** from result entry
-  (queued after commit): a grading bug can never block entering today's numbers
-  (critique fix C-8).
+  **automatically re-scored at settlement** (not app-invoked; critique fix C-2).
+  Mechanism: the trigger on result revisions only **enqueues** a grading job
+  (INSERT into a `learn.grading_queue` table); a post-commit worker (scheduled
+  Edge Function) grades and retries. Grading is therefore **transactionally
+  decoupled** from result entry: a grading bug can never block entering today's
+  numbers (critique fix C-8).
 - **`reflections`** — fixed-schema answers captured at the prediction-vs-actual
   card: 권고를 따랐나요? (예/부분/아니오) · 왜 그렇게 결정했나요? ·
   그 결정이 어떤 변화를 만들었나요? Adherence is recorded to keep calibration
   honest about selection bias (critique fix C-9).
-- **`lessons`** — user-ratified only: a monthly job drafts candidate lessons from
-  resolved predictions + reflections, each citing prediction_ids and evidence and
-  carrying a **validation SQL** that must keep holding as data grows; the owner
-  approves/edits/rejects in-app; approved sets are versioned and injected into
-  future recommendation prompts. Learning is never silent drift.
+- **`lessons`** — user-ratified only: a monthly **scheduled Edge Function**
+  drafts candidate lessons from resolved predictions + reflections, each citing
+  prediction_ids and evidence and carrying a **validation SQL** that must keep
+  holding as data grows; the owner approves/edits/rejects in-app; approved sets
+  are versioned and injected into future recommendation prompts. **Approved
+  lesson text must be figure-free** (directional/relational statements only —
+  figures live in the cited validation SQL and evidence), and lesson-derived
+  numbers can never satisfy claim binding — so the "no business figures in the
+  prompt" guarantee survives lessons injection. Learning is never silent drift.
 - **`calibration`** — SQL views over resolutions with **hierarchical fallback**
   (cell → channel → global) and **n displayed everywhere**; minimum-n gates so
   noise is never presented as trend (critique fix C-10).
@@ -161,12 +185,13 @@ Four components, one repo:
 ## 5. Trust model — four structural fences (none is a prompt)
 
 1. **Capability fence.** The model's only data channel is the tool executor,
-   which connects as the `ai_readonly` Postgres role: SELECT on approved views
-   only, no base tables, **no ad-hoc SQL in v1** (catalog templates only),
-   EXECUTE revoked on all functions by default (`REVOKE ... FROM PUBLIC`
-   discipline; critique fix C-4). If the catalog can't answer, the model has
-   nothing to cite and must return `answer_type=refusal` — logged as a catalog
-   gap.
+   and every AI-influenced SQL statement executes under the `ai_readonly`
+   Postgres role (via the `catalog_executor` mechanism in §4.2): SELECT on
+   approved views only, no base tables, **no ad-hoc SQL in v1** (catalog
+   templates only), EXECUTE revoked on all functions by default
+   (`REVOKE ... FROM PUBLIC` discipline; critique fix C-4). If the catalog can't
+   answer, the model has nothing to cite and must return `answer_type=refusal`
+   — logged as a catalog gap.
 2. **Evidence-before-sight fence.** Hash + commit evidence in the same
    transaction that returns rows to the model.
 3. **Contract fence.** Final `propose_answer` is schema-forced:
@@ -185,10 +210,13 @@ Four components, one repo:
      distinct from **사실 (fact)**;
    - a recommendation without a prior `record_prediction` in the same loop is
      rejected — requirement #3 is unbypassable.
-   One regeneration retry with verifier errors as tool_result; then the answer is
-   stored and surfaced as **검증 실패** with partial evidence. **Nothing renders
-   until verified** (검증 중 → 검증됨 badge); no streaming of unverified numbers
-   (critique fix C-11).
+   One regeneration retry, defined as: the loop **continues** with the verifier
+   errors returned as a tool_result — the model may run additional catalog
+   queries (new evidence allowed, bounded to a small fixed number of extra tool
+   calls) before emitting one final `propose_answer`. A second verification
+   failure ends the loop; the answer is stored and surfaced as **검증 실패** with
+   partial evidence. **Nothing renders until verified** (검증 중 → 검증됨 badge);
+   no streaming of unverified numbers (critique fix C-11).
 4. **Immutability + derivation fence.** Trust/learn tables append-only with hash
    chains; business corrections are revisions with reasons; derived metrics exist
    only as tested views.
@@ -202,13 +230,18 @@ string (critique fix C-4).
 1. iOS POSTs `{conversation_id, text}` with the Supabase JWT to `chat`.
 2. Server persists the message, opens an `ai_calls` record, loads the frozen
    system prompt (contract rules + approved-lessons version + tool defs — **no
-   figures ever appear in the prompt**).
+   business figures ever appear in the prompt**; lessons are figure-free by
+   rule, §4.3).
 3. Manual agent loop: `list_catalog` → `run_catalog_query(name, params)`
-   (server validates params against the stored JSON-schema, executes as
-   `ai_readonly`, canonicalizes + hashes + INSERTs evidence, returns
+   (server validates params against the stored JSON-schema, executes the
+   template as `ai_readonly` via the `catalog_executor` mechanism (§4.2),
+   canonicalizes + hashes + INSERTs evidence, returns
    `{rows, evidence_id, row_count}`). Aggregations arrive already computed by
-   Postgres.
-4. Model terminates with `propose_answer` (tool_choice-forced).
+   Postgres, with contributing revision-ids attached (§4.2).
+4. The loop runs with `tool_choice: auto`; a `propose_answer` call terminates
+   it. Forcing (`tool_choice: {type:"tool"}`) is applied only if the model
+   stalls past the loop's tool-call budget — never on turns where catalog
+   queries are still expected.
 5. Verifier gates (§5.3); pass → persist answer + stream to client.
 6. iOS renders narrative with inline citation chips [①②③]; tapping shows the
    query's Korean label, params, rows, executed_at, hash — plus "이 답변의 증거
@@ -221,25 +254,32 @@ string (critique fix C-4).
 tens of seconds (multi-step tool loop + verification; no unverified streaming).
 The UI shows live progress ("실행 중: 채널별 월간 달성률…") so waiting is
 transparent, and dashboards (§9) cover instant lookups so chat is reserved for
-questions worth verifying.
+questions worth verifying. The whole loop (including the one retry) must fit the
+Supabase Edge Function wall-clock cap (verify the current limit at
+implementation; budget the tool-call count accordingly); on timeout, the partial
+`ai_calls` record is persisted and the client receives an honest failure, never
+a truncated answer.
 
 ## 7. Recommendations & the prediction gate (추천 받기)
 
 A distinct flow, not ordinary chat. The server rejects any recommendation unless
-the loop contains, in order: `get_calibration` (a calibration_evidence_id is a
-required field of the prediction) → `get_lessons` → `record_prediction`
-(point + 80% interval + resolution criterion + assumptions, bound to a concrete
-slot/metric) → `propose_answer`. Interval **sharpness is scored** alongside hit
+the loop contains, as an **ordered subsequence** (other tool calls — notably
+`run_catalog_query` — may interleave freely): `get_calibration` (a
+calibration_evidence_id is a required field of the prediction) → `get_lessons`
+→ `record_prediction` (point + 80% interval + resolution criterion +
+assumptions, bound to a concrete slot/metric) → `propose_answer`. Interval **sharpness is scored** alongside hit
 rate so vacuous wide intervals can't game calibration (critique fix C-13).
 Every prediction stores prompt_version + lessons_version + model_id so
 improvement (or regression) across versions is provable (§8).
 
 ## 8. Learning loop
 
-- **At provisional result entry**: the entry flow's response tells the client to
-  present the prediction-vs-actual card (예측 vs 실제, error, interval hit/miss —
-  actuals graded via a catalog query, so even grading is cited) + the 3 reflection
-  questions. Grading is decoupled from the entry transaction (§4.3).
+- **At provisional result entry**: the entry RPC's response returns the matched
+  `prediction_ids` + a card-pending status; the client then fetches the graded
+  prediction-vs-actual card (예측 vs 실제, error, interval hit/miss — actuals
+  graded via a catalog query, so even grading is cited), showing 채점 중 briefly
+  if the queued grading (§4.3) hasn't landed yet, then the 3 reflection
+  questions. The card cannot block the entry itself.
 - **At settlement**: trigger-driven re-scoring; if the story changed materially
   (provisional "miss" → settled "hit"), a follow-up card explains the change.
 - **지능 리포트 dashboard**: calibration (bias, MAPE, interval coverage) with
@@ -255,10 +295,14 @@ improvement (or regression) across versions is provable (§8).
 
 **Entry forms (Korean)** expose ONLY human-keyed fields (the workbook's own
 키인 law, upgraded to enforcement); every derived figure is a read-only live
-preview from the same Postgres formulas. Dual-layer validation: Postgres
-CHECKs/constraints as truth (net ≤ gross, rate bounds per commission model,
-positive targets), mirrored Swift validation for instant UX. Writes only through
-RPCs stamping entered_by/entered_at/source. Slot lifecycle: 계획 → 결과입력
+preview from the same Postgres formulas. Validation is **explicitly
+partitioned** (critique fix C-14, made implementable): (a) **universal
+invariants as table CHECKs/FKs** that all rows — history included — must satisfy
+(valid entity references, non-negative quantities, valid enums); (b)
+**go-forward business validations in the RPC layer** (net ≤ gross, rate bounds
+per commission model, positive targets), which hard-fail form entry but only
+*warn* on `source='excel_import'` rows. Swift mirrors both layers for instant
+UX. Writes only through RPCs stamping entered_by/entered_at/source. Slot lifecycle: 계획 → 결과입력
 (provisional) → 정산 (settled).
 
 **Deterministic dashboards** (pre-AI value): monthly P&L, channel achievement,
@@ -269,13 +313,15 @@ and drills to proof.
 
 1. Archive the original .xlsx to Storage; record its SHA-256 in `trust.evidence`
    as the **import root**.
-2. Parse rows + PPL summary; normalize entities; propose alias merges — **owner
-   approves each merge in a review checklist**; approvals become evidence.
+2. Parse rows + PPL summary; normalize entities; propose alias merges — the
+   approval surface is a **committed checklist artifact** (a markdown/CSV file
+   the owner edits and signs off; no in-app adjudication UI in Phase 1); the
+   signed-off checklist becomes evidence.
 3. Load staging via the same validation RPCs — with **tiered validation for
-   history** (critique fix C-14): go-forward constraints run as warnings on
-   historical rows (returns accounting, promo rates), producing an
-   accepted/warned/rejected report the owner adjudicates, instead of rejecting
-   legitimate history.
+   history** (per the §9 partition): universal CHECKs must pass; go-forward
+   RPC validations run as warnings on `source='excel_import'` rows (returns
+   accounting, promo rates), producing an accepted/warned/rejected report the
+   owner adjudicates, instead of rejecting legitimate history.
 4. Recompute every derived column and **diff against the workbook's own formula
    cells**; reconciliation report proves formula parity or surfaces the
    workbook's own drift, adjudicated row-by-row.
@@ -299,9 +345,11 @@ and drills to proof.
 
 Non-negotiables, run on every change:
 
-1. **Role write-probe** — asserts the tool executor's connection is
-   `ai_readonly` (`SELECT current_user`), probes that INSERT/UPDATE/DELETE and
-   function EXECUTE all fail.
+1. **Role write-probe** — asserts catalog templates execute under `ai_readonly`
+   (`SELECT current_user` evaluated *inside* a template's execution context, i.e.
+   after `SET LOCAL ROLE ai_readonly` — see §4.2), and probes that
+   INSERT/UPDATE/DELETE and function EXECUTE all fail **as that role**; also
+   asserts `catalog_executor` has no grants beyond INSERT on `trust.evidence`.
 2. **Hash-chain integrity check** — recompute chains, compare to stored heads and
    to the external anchor.
 3. **Golden Q&A evaluation** — fixed Korean questions → expected figures against
@@ -313,11 +361,19 @@ Non-negotiables, run on every change:
    (1,234원 / 45% / 약 3.2억 / 5천만…), entity/period mislabeling cases, and
    number-free qualitative cases; both directions (must-pass and must-fail).
 6. **Import parity suite** — recompute-vs-workbook diffs on a fixture copy.
+7. **Prediction-gate test** — a recommendation emitted without a prior
+   `record_prediction` in the loop (and without the calibration/lessons
+   subsequence of §7) must be rejected server-side; asserted against a stubbed
+   loop transcript.
 
 ## 12. Ops, distribution, cost
 
 - **Supabase Pro $25/mo** (daily backups). PITR ($100/mo add-on) skipped at this
-  scale; instead **nightly pg_dump to Storage + periodic verified restore**.
+  scale; instead **nightly pg_dump + periodic verified restore, run by a GitHub
+  Actions scheduled workflow** (pg_dump cannot run inside Supabase itself; the
+  dump credential is a dedicated read-only role stored in GitHub Actions
+  secrets; dumps upload to Supabase Storage or the private anchor repo's
+  releases).
 - **Claude API ~$5–30/mo** at 2-user volume (no warm-cache assumption; usage is
   sporadic).
 - **Apple Developer $99/yr**; TestFlight internal for 2 users. **TestFlight
@@ -331,11 +387,11 @@ Non-negotiables, run on every change:
 
 | # | Phase | Value shipped | Acceptance |
 |---|---|---|---|
-| 1 | Foundation: schema+migrations, Excel import with merge approvals, read-only browse | The workbook, verified and on the phone | Import report clean or fully adjudicated; formula-parity diff signed off; both users browse on devices |
+| 1 | Foundation: schema+migrations, Excel import with merge approvals (committed checklist, §9), read-only browse | The workbook, verified and on the phone | Import report clean or fully adjudicated; formula-parity diff signed off; both users browse — pre-enrollment via Simulator + direct install (7-day re-sign applies until the Apple Developer account lands) |
 | 2 | System of record: entry forms, revisions, audit | Excel retired for new data | A real week's broadcasts entered in-app only; constraints exercised; audit trail visible |
 | 3 | Evidence ledger + query catalog + deterministic dashboards | Trustworthy reporting before any AI | ~15–25 core queries with golden tests; every tile drills to evidence; chain + anchor live |
 | 4 | Grounded chat | Ask anything the catalog covers; only provable answers | Verifier corpus green; golden Q&A green; refusal+gap logging working |
-| 5 | Prediction ledger + learning loop | Every recommendation a graded forecast | Prediction gate unbypassable in tests; resolution card at entry; settled re-scoring demonstrated |
+| 5 | Prediction ledger + learning loop + lessons pipeline + 지능 리포트 | Every recommendation a graded forecast; the app visibly learns | Prediction-gate test (§11.7) green; resolution card at entry; settled re-scoring demonstrated; one lessons draft→ratify→inject cycle completed; 지능 리포트 renders calibration with n |
 | 6 | Hardening + distribution | Safe to depend on | CI non-negotiables enforced; proof-bundle export; TestFlight installed on both phones |
 
 ## 14. Critique-fix traceability
