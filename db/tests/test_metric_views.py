@@ -24,16 +24,18 @@ def _seed_full(db):
 def test_slot_pnl_derivations(db):
     slot = _seed_full(db)
     row = db.execute(
-        """SELECT achievement_rate, conversion_rate, commission_revenue, operating_profit
+        """SELECT achievement_rate, conversion_rate, commission_revenue, operating_profit, bep_ratio
            FROM biz.slot_pnl WHERE slot_id=%s""",
         (slot,),
     ).fetchone()
-    achievement, conversion, commission_revenue, operating_profit = (float(x) for x in row)
+    achievement, conversion, commission_revenue, operating_profit, bep_ratio = (float(x) for x in row)
     assert achievement == 0.5                    # 100M / 200M
     assert conversion == 0.8                     # 80M / 100M
     assert commission_revenue == 20_000_000.0    # 80M * 0.25
     # profit = 20M − 1M fixed − 0 PPL − (80M/100k=800 units * 20k = 16M) − (80M*0.03=2.4M) = 0.6M
     assert operating_profit == 600_000.0
+    # bep: (1M fixed + 0 PPL) / (0.25 - 0.03 - 20000/100000) = 50M net-basis / 200M target
+    assert float(row[4]) == 0.25
 
 
 def test_slot_pnl_survives_missing_result(db):
@@ -59,3 +61,24 @@ def test_ppl_monthly_diff_is_derived(db):
         "SELECT paid_total, alloc_total, diff FROM biz.ppl_monthly WHERE month='2026-05-01'"
     ).fetchone()
     assert [float(x) for x in row] == [437800000.0, 0.0, 437800000.0]
+
+
+def test_flat_fee_slot_pins_null_hypothesis(db):
+    db.execute("INSERT INTO biz.channels(code,name_ko) VALUES ('CJ','CJ온스타일')")
+    db.execute("INSERT INTO biz.products(name_ko) VALUES ('알부민2+1')")
+    slot = db.execute(
+        """INSERT INTO biz.broadcast_slots(broadcast_date, channel_id, product_id, commission_model, fixed_fee, source, entered_by)
+           VALUES ('2026-01-07',(SELECT id FROM biz.channels WHERE code='CJ'),
+                   (SELECT id FROM biz.products WHERE name_ko='알부민2+1'),'정액', 5000000,'excel_import','노부장')
+           RETURNING id"""
+    ).fetchone()[0]
+    db.execute(
+        "INSERT INTO biz.broadcast_results(slot_id, stage, gross_amount, net_amount, source, entered_by)"
+        " VALUES (%s,'provisional', 10000000, 9000000,'excel_import','노부장')",
+        (slot,),
+    )
+    row = db.execute(
+        "SELECT commission_revenue, operating_profit FROM biz.slot_pnl WHERE slot_id=%s", (slot,)
+    ).fetchone()
+    # FORMULA HYPOTHESIS PIN (spec §9.4): 정액 currently yields NULL — resolved at import parity (Task 14)
+    assert row == (None, None)

@@ -1,6 +1,11 @@
 -- migration 5: derived metrics — VIEWS ONLY, single formula source (spec §4.1)
 -- FORMULA STATUS: initial hypothesis pending import parity adjudication (spec §9.4).
 -- Any change to these formulas after parity review is a new migration + test update.
+-- KNOWN HYPOTHESIS LIMITS (resolve at parity, Task 14):
+--   * 정액 slots: commission_rate is NULL → commission_revenue/operating_profit NULL
+--     (their commission lives in fixed_fee; workbook parity decides the real formula).
+--   * ppl_monthly compares air-month (allocations) to pay-month (payments): a nonzero
+--     diff can be payment-timing lag, not a data error — owner adjudicates semantics.
 
 create view biz.slot_pnl as
 with alloc as (
@@ -36,7 +41,8 @@ select
     - coalesce(a.ppl_allocated, 0)
     - ((r.net_amount::numeric / nullif(s.sale_price,0)) * coalesce(s.set_cost, 0))
     - (r.net_amount * coalesce(s.vendor_fee_rate, 0))           as operating_profit,
-  -- B.E.P: gross needed for zero profit ÷ target (proxy, parity-gated)
+  -- B.E.P: NET amount needed for zero profit ÷ target (net-basis proxy, parity-gated;
+  -- note target_amount is gross-basis — mixed bases pending parity adjudication)
   case
     when s.commission_rate is null or s.commission_rate = 0 then null
     else (

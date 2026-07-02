@@ -36,6 +36,11 @@ create trigger evidence_append_only
   before update or delete on trust.evidence
   for each row execute function trust.block_mutation();
 
+-- TRUNCATE bypasses row triggers — block it too (review finding, Task 8)
+create trigger evidence_no_truncate
+  before truncate on trust.evidence
+  for each statement execute function trust.block_mutation();
+
 -- serialize inserts so the chain never forks (2-user scale: contention irrelevant)
 create or replace function trust.evidence_lock() returns trigger
 language plpgsql as $$
