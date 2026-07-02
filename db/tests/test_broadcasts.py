@@ -68,3 +68,15 @@ def test_cross_slot_supersede_is_forbidden(db):
     r1 = _insert_result(db, slot_a, "provisional", 100, 90)
     with pytest.raises(psycopg.errors.RaiseException):
         _insert_result(db, slot_b, "provisional", 100, 80, supersedes=r1, reason="잘못된 참조")
+
+
+def test_second_root_result_per_slot_is_rejected(db):
+    slot = _seed_slot(db)
+    _insert_result(db, slot, "provisional", 100, 90)
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        _insert_result(db, slot, "provisional", 200, 180)   # second ROOT, same slot
+    # but a proper correction chain still works
+    head = db.execute("SELECT id FROM biz.latest_results WHERE slot_id=%s", (slot,)).fetchone()[0]
+    _insert_result(db, slot, "settled", 100, 85, supersedes=head, reason="정산 확정")
+    rows = db.execute("SELECT count(*) FROM biz.latest_results WHERE slot_id=%s", (slot,)).fetchone()[0]
+    assert rows == 1

@@ -39,9 +39,10 @@ def test_evidence_is_append_only(db):
 def test_client_supplied_chain_values_are_overwritten(db):
     row = db.execute(
         "INSERT INTO trust.evidence(kind, payload, content_sha256, prev_hash, chain_hash)"
-        " VALUES ('import_root','{}','aa','FORGED','FORGED') RETURNING prev_hash, chain_hash"
+        " VALUES ('import_root','{}','aa','FORGED','FORGED')"
+        " RETURNING content_sha256, prev_hash, chain_hash"
     ).fetchone()
-    assert row[0] != "FORGED" and row[1] != "FORGED"
+    assert row[0] != "aa" and row[1] != "FORGED" and row[2] != "FORGED"
 
 
 def test_truncate_is_blocked(db):

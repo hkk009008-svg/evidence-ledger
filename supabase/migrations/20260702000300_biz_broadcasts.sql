@@ -37,6 +37,11 @@ create table biz.broadcast_results (
   constraint correction_requires_reason check (supersedes_id is null or reason is not null)
 );
 
+-- one chain per slot: a second ROOT result for the same slot would give
+-- latest_results two heads and double-count P&L (Codex verification finding)
+create unique index one_root_result_per_slot
+  on biz.broadcast_results(slot_id) where supersedes_id is null;
+
 -- immutability: corrections are NEW revisions, never edits (spec §4.1)
 create or replace function biz.block_mutation() returns trigger
 language plpgsql as $$
@@ -47,6 +52,10 @@ end $$;
 create trigger broadcast_results_immutable
   before update or delete on biz.broadcast_results
   for each row execute function biz.block_mutation();
+
+create trigger broadcast_results_no_truncate
+  before truncate on biz.broadcast_results
+  for each statement execute function biz.block_mutation();
 
 -- a supersede must stay within its slot: cross-slot supersede would silently
 -- orphan the target slot in latest_results (review finding, Task 5)

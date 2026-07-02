@@ -10,13 +10,15 @@ create table trust.evidence (
   created_at     timestamptz not null default now()
 );
 
--- chain computed server-side; client-supplied values are ignored/overwritten
+-- chain AND content hash computed server-side; ALL client-supplied hash values
+-- are ignored/overwritten — the chain is bound to the stored payload itself
 create or replace function trust.evidence_chain() returns trigger
 language plpgsql as $$
 declare
   prev text;
 begin
   select chain_hash into prev from trust.evidence order by id desc limit 1;
+  new.content_sha256 := encode(digest(new.payload::text, 'sha256'), 'hex');
   new.prev_hash  := prev;
   new.chain_hash := encode(digest(coalesce(prev, '') || new.content_sha256, 'sha256'), 'hex');
   return new;
