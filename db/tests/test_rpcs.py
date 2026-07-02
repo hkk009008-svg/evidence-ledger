@@ -71,3 +71,22 @@ def test_unknown_entity_is_hard_error_even_for_import(db):
         db.execute(
             "SELECT biz.record_slot(%s::jsonb)", (_slot_payload(channel_code="현대"),)
         )
+
+
+def test_alias_cannot_shadow_canonical(db):
+    _seed_entities(db)
+    db.execute("INSERT INTO biz.channels(code,name_ko) VALUES ('NS','NS홈쇼핑')")
+    # adversarial: an approved alias whose TEXT equals another channel's canonical code
+    db.execute(
+        """INSERT INTO biz.entity_aliases(entity_type, entity_id, alias, source, approved_by)
+           SELECT 'channel', id, 'NS', 'excel_import', '노부장' FROM biz.channels WHERE code='GS'"""
+    )
+    ns_id = db.execute("SELECT id FROM biz.channels WHERE code='NS'").fetchone()[0]
+    # canonical must win under BOTH planner strategies
+    for setting in ("on", "off"):
+        db.execute(f"SET enable_seqscan = {setting}")
+        try:
+            resolved = db.execute("SELECT biz.resolve_channel('NS')").fetchone()[0]
+            assert resolved == ns_id, f"alias shadowed canonical with enable_seqscan={setting}"
+        finally:
+            db.execute("RESET enable_seqscan")

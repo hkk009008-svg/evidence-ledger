@@ -2,20 +2,25 @@
 -- Entity resolution: canonical code/name first, then approved alias; unknown = HARD error
 -- always (an unknown entity means the merge checklist missed it — never guess).
 
+-- precedence must be EXPLICIT: UNION ALL without ORDER BY has no cross-branch
+-- order guarantee — a planner flip could let an alias shadow the canonical row
+-- (empirically demonstrated in review; hence the prec key).
 create or replace function biz.resolve_channel(p_code text) returns bigint
 language sql stable as $$
-  select id from biz.channels where code = p_code
-  union all
-  select entity_id from biz.entity_aliases where entity_type='channel' and alias = p_code
-  limit 1
+  select id from (
+    select id, 0 as prec from biz.channels where code = p_code
+    union all
+    select entity_id, 1 from biz.entity_aliases where entity_type='channel' and alias = p_code
+  ) c order by prec limit 1
 $$;
 
 create or replace function biz.resolve_product(p_name text) returns bigint
 language sql stable as $$
-  select id from biz.products where name_ko = p_name
-  union all
-  select entity_id from biz.entity_aliases where entity_type='product' and alias = p_name
-  limit 1
+  select id from (
+    select id, 0 as prec from biz.products where name_ko = p_name
+    union all
+    select entity_id, 1 from biz.entity_aliases where entity_type='product' and alias = p_name
+  ) p order by prec limit 1
 $$;
 
 create or replace function biz.record_slot(p jsonb) returns jsonb
