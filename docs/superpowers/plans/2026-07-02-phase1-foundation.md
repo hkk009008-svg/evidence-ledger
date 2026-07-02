@@ -273,14 +273,16 @@ def db():
     with psycopg.connect(ADMIN_DSN, autocommit=True) as admin:
         admin.execute(f"CREATE DATABASE {name}")
     dsn = f"postgresql://postgres:postgres@{PGHOST}:{PGPORT}/{name}"
-    conn = psycopg.connect(dsn, autocommit=True)
+    conn = None
     try:
+        conn = psycopg.connect(dsn, autocommit=True)  # inside try: a failed connect must still drop the DB
         assert MIGRATIONS, "no migration files found — did Task 3 create them?"
         for mig in MIGRATIONS:
             conn.execute(mig.read_text())  # no params → multi-statement OK in psycopg3
         yield conn
     finally:
-        conn.close()
+        if conn is not None:
+            conn.close()
         with psycopg.connect(ADMIN_DSN, autocommit=True) as admin:
             admin.execute(f"DROP DATABASE {name} WITH (FORCE)")
 ```
@@ -617,6 +619,27 @@ create trigger broadcast_results_immutable
   before update or delete on biz.broadcast_results
   for each row execute function biz.block_mutation();
 
+-- a supersede must stay within its slot: cross-slot supersede would silently
+-- orphan the target slot in latest_results (review finding, Task 5)
+create or replace function biz.enforce_same_slot_supersede() returns trigger
+language plpgsql as $$
+declare
+  target_slot bigint;
+begin
+  if new.supersedes_id is not null then
+    select slot_id into target_slot from biz.broadcast_results where id = new.supersedes_id;
+    if target_slot is distinct from new.slot_id then
+      raise exception 'cross-slot supersede forbidden: slot % cannot supersede a result of slot %',
+        new.slot_id, target_slot;
+    end if;
+  end if;
+  return new;
+end $$;
+
+create trigger broadcast_results_same_slot_supersede
+  before insert on biz.broadcast_results
+  for each row execute function biz.enforce_same_slot_supersede();
+
 -- "latest" = the revision no other revision supersedes (head of chain, spec §4.1)
 create view biz.latest_results as
 select r.*
@@ -887,6 +910,11 @@ Expected: FAIL — `relation "biz.slot_pnl" does not exist`.
 -- migration 5: derived metrics — VIEWS ONLY, single formula source (spec §4.1)
 -- FORMULA STATUS: initial hypothesis pending import parity adjudication (spec §9.4).
 -- Any change to these formulas after parity review is a new migration + test update.
+-- KNOWN HYPOTHESIS LIMITS (resolve at parity, Task 14):
+--   * 정액 slots: commission_rate is NULL → commission_revenue/operating_profit NULL
+--     (their commission lives in fixed_fee; workbook parity decides the real formula).
+--   * ppl_monthly compares air-month (allocations) to pay-month (payments): a nonzero
+--     diff can be payment-timing lag, not a data error — owner adjudicates semantics.
 
 create view biz.slot_pnl as
 with alloc as (
@@ -922,7 +950,8 @@ select
     - coalesce(a.ppl_allocated, 0)
     - ((r.net_amount::numeric / nullif(s.sale_price,0)) * coalesce(s.set_cost, 0))
     - (r.net_amount * coalesce(s.vendor_fee_rate, 0))           as operating_profit,
-  -- B.E.P: gross needed for zero profit ÷ target (proxy, parity-gated)
+  -- B.E.P: NET amount needed for zero profit ÷ target (net-basis proxy, parity-gated;
+  -- note target_amount is gross-basis — mixed bases pending parity adjudication)
   case
     when s.commission_rate is null or s.commission_rate = 0 then null
     else (
@@ -1082,11 +1111,20 @@ create trigger evidence_append_only
   before update or delete on trust.evidence
   for each row execute function trust.block_mutation();
 
--- serialize inserts so the chain never forks (2-user scale: contention irrelevant)
+-- TRUNCATE bypasses row triggers — block it too (review finding, Task 8)
+create trigger evidence_no_truncate
+  before truncate on trust.evidence
+  for each statement execute function trust.block_mutation();
+
+-- serialize inserts so the chain never forks. ADVISORY lock, not LOCK TABLE:
+-- the INSERT already holds RowExclusive on the table before this trigger fires,
+-- so LOCK TABLE IN EXCLUSIVE MODE is a lock upgrade → deadlock under real
+-- concurrency (proven by the two-connection race test). An advisory xact lock
+-- is acquired fresh — the second writer waits instead of deadlocking.
 create or replace function trust.evidence_lock() returns trigger
 language plpgsql as $$
 begin
-  lock table trust.evidence in exclusive mode;
+  perform pg_advisory_xact_lock(hashtextextended('trust.evidence', 0));
   return new;
 end $$;
 
@@ -1218,20 +1256,25 @@ Expected: FAIL — `function biz.record_slot(jsonb) does not exist`.
 -- Entity resolution: canonical code/name first, then approved alias; unknown = HARD error
 -- always (an unknown entity means the merge checklist missed it — never guess).
 
+-- precedence must be EXPLICIT: UNION ALL without ORDER BY has no cross-branch
+-- order guarantee — a planner flip could let an alias shadow the canonical row
+-- (empirically demonstrated in review; hence the prec key).
 create or replace function biz.resolve_channel(p_code text) returns bigint
 language sql stable as $$
-  select id from biz.channels where code = p_code
-  union all
-  select entity_id from biz.entity_aliases where entity_type='channel' and alias = p_code
-  limit 1
+  select id from (
+    select id, 0 as prec from biz.channels where code = p_code
+    union all
+    select entity_id, 1 from biz.entity_aliases where entity_type='channel' and alias = p_code
+  ) c order by prec limit 1
 $$;
 
 create or replace function biz.resolve_product(p_name text) returns bigint
 language sql stable as $$
-  select id from biz.products where name_ko = p_name
-  union all
-  select entity_id from biz.entity_aliases where entity_type='product' and alias = p_name
-  limit 1
+  select id from (
+    select id, 0 as prec from biz.products where name_ko = p_name
+    union all
+    select entity_id, 1 from biz.entity_aliases where entity_type='product' and alias = p_name
+  ) p order by prec limit 1
 $$;
 
 create or replace function biz.record_slot(p jsonb) returns jsonb
