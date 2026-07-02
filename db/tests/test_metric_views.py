@@ -1,0 +1,61 @@
+def _seed_full(db):
+    db.execute("INSERT INTO biz.channels(code,name_ko) VALUES ('GS','GS홈쇼핑')")
+    db.execute("INSERT INTO biz.products(name_ko) VALUES ('두뇌엔 PS진')")
+    slot = db.execute(
+        """INSERT INTO biz.broadcast_slots
+             (broadcast_date, start_time, channel_id, product_id, commission_model,
+              sale_price, commission_rate, vendor_fee_rate, set_cost, fixed_fee,
+              target_amount, target_qty, source, entered_by)
+           VALUES ('2026-01-02','10:25',
+                   (SELECT id FROM biz.channels WHERE code='GS'),
+                   (SELECT id FROM biz.products WHERE name_ko='두뇌엔 PS진'),
+                   '반특', 100000, 0.25, 0.03, 20000, 1000000,
+                   200000000, 848, 'excel_import', '수환이사')
+           RETURNING id"""
+    ).fetchone()[0]
+    db.execute(
+        """INSERT INTO biz.broadcast_results(slot_id, stage, gross_amount, net_amount, source, entered_by)
+           VALUES (%s,'provisional', 100000000, 80000000, 'excel_import','수환이사')""",
+        (slot,),
+    )
+    return slot
+
+
+def test_slot_pnl_derivations(db):
+    slot = _seed_full(db)
+    row = db.execute(
+        """SELECT achievement_rate, conversion_rate, commission_revenue, operating_profit
+           FROM biz.slot_pnl WHERE slot_id=%s""",
+        (slot,),
+    ).fetchone()
+    achievement, conversion, commission_revenue, operating_profit = (float(x) for x in row)
+    assert achievement == 0.5                    # 100M / 200M
+    assert conversion == 0.8                     # 80M / 100M
+    assert commission_revenue == 20_000_000.0    # 80M * 0.25
+    # profit = 20M − 1M fixed − 0 PPL − (80M/100k=800 units * 20k = 16M) − (80M*0.03=2.4M) = 0.6M
+    assert operating_profit == 600_000.0
+
+
+def test_slot_pnl_survives_missing_result(db):
+    db.execute("INSERT INTO biz.channels(code,name_ko) VALUES ('NS','NS홈쇼핑')")
+    db.execute("INSERT INTO biz.products(name_ko) VALUES ('마그네슘 6+3')")
+    db.execute(
+        """INSERT INTO biz.broadcast_slots(broadcast_date, channel_id, product_id, commission_model, source, entered_by)
+           VALUES ('2026-08-01',(SELECT id FROM biz.channels WHERE code='NS'),
+                   (SELECT id FROM biz.products WHERE name_ko='마그네슘 6+3'),'정률','form','노부장')"""
+    )
+    row = db.execute(
+        "SELECT stage, achievement_rate FROM biz.slot_pnl WHERE broadcast_date='2026-08-01'"
+    ).fetchone()
+    assert row == (None, None)  # planned slot: no result yet, derived metrics NULL not 0
+
+
+def test_ppl_monthly_diff_is_derived(db):
+    db.execute(
+        """INSERT INTO biz.ppl_payments(pay_month, amount, source, entered_by)
+           VALUES ('2026-05-01', 437800000, 'excel_import','노부장')"""
+    )
+    row = db.execute(
+        "SELECT paid_total, alloc_total, diff FROM biz.ppl_monthly WHERE month='2026-05-01'"
+    ).fetchone()
+    assert [float(x) for x in row] == [437800000.0, 0.0, 437800000.0]
