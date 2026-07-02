@@ -60,3 +60,11 @@ def test_universal_checks_reject_negative_money(db):
     slot = _seed_slot(db)
     with pytest.raises(psycopg.errors.CheckViolation):
         _insert_result(db, slot, "provisional", -1, 0)
+
+
+def test_cross_slot_supersede_is_forbidden(db):
+    slot_a = _seed_slot(db)
+    slot_b = _seed_slot(db)   # second slot, same helper
+    r1 = _insert_result(db, slot_a, "provisional", 100, 90)
+    with pytest.raises(psycopg.errors.RaiseException):
+        _insert_result(db, slot_b, "provisional", 100, 80, supersedes=r1, reason="잘못된 참조")

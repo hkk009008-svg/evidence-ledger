@@ -48,6 +48,27 @@ create trigger broadcast_results_immutable
   before update or delete on biz.broadcast_results
   for each row execute function biz.block_mutation();
 
+-- a supersede must stay within its slot: cross-slot supersede would silently
+-- orphan the target slot in latest_results (review finding, Task 5)
+create or replace function biz.enforce_same_slot_supersede() returns trigger
+language plpgsql as $$
+declare
+  target_slot bigint;
+begin
+  if new.supersedes_id is not null then
+    select slot_id into target_slot from biz.broadcast_results where id = new.supersedes_id;
+    if target_slot is distinct from new.slot_id then
+      raise exception 'cross-slot supersede forbidden: slot % cannot supersede a result of slot %',
+        new.slot_id, target_slot;
+    end if;
+  end if;
+  return new;
+end $$;
+
+create trigger broadcast_results_same_slot_supersede
+  before insert on biz.broadcast_results
+  for each row execute function biz.enforce_same_slot_supersede();
+
 -- "latest" = the revision no other revision supersedes (head of chain, spec §4.1)
 create view biz.latest_results as
 select r.*
