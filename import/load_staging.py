@@ -1,0 +1,122 @@
+"""Load parsed rows via the validation RPCs (source='excel_import')."""
+from __future__ import annotations
+
+import dataclasses
+import json
+
+
+@dataclasses.dataclass
+class LoadReport:
+    slots_inserted: int = 0
+    results_inserted: int = 0
+    warnings: list = dataclasses.field(default_factory=list)   # (source_ref, warning)
+    rejects: list = dataclasses.field(default_factory=list)    # (source_ref, error)
+
+
+def _canonical_map(checklist):
+    """(entity_type, variant) -> canonical name."""
+    return {(m.entity_type, m.variant): (m.canonical_suggestion if m.decision == "MERGE" else m.variant)
+            for m in checklist}
+
+
+def _ensure_entities(conn, rows, checklist, entered_by):
+    cmap = _canonical_map(checklist)
+    seen = {"channel": {}, "product": {}, "tv_show": {}, "producer": {}}
+    for r in rows:
+        for etype, raw in (("channel", r.channel_raw), ("product", r.product_raw),
+                           ("tv_show", r.ppl_show_raw), ("producer", r.producer_raw)):
+            if raw:
+                seen[etype][raw] = cmap.get((etype, raw), raw)
+    inserts = {
+        "channel":  "INSERT INTO biz.channels(code, name_ko) VALUES (%s,%s) ON CONFLICT (code) DO NOTHING",
+        "product":  "INSERT INTO biz.products(name_ko) VALUES (%s) ON CONFLICT (name_ko) DO NOTHING",
+        "tv_show":  "INSERT INTO biz.tv_shows(name_ko) VALUES (%s) ON CONFLICT (name_ko) DO NOTHING",
+        "producer": "INSERT INTO biz.producers(name_ko) VALUES (%s) ON CONFLICT (name_ko) DO NOTHING",
+    }
+    id_lookup = {
+        "channel":  "SELECT id FROM biz.channels WHERE code=%s",
+        "product":  "SELECT id FROM biz.products WHERE name_ko=%s",
+        "tv_show":  "SELECT id FROM biz.tv_shows WHERE name_ko=%s",
+        "producer": "SELECT id FROM biz.producers WHERE name_ko=%s",
+    }
+    for etype, mapping in seen.items():
+        for canonical in sorted(set(mapping.values())):
+            if etype == "channel":
+                conn.execute(inserts[etype], (canonical, canonical))
+            else:
+                conn.execute(inserts[etype], (canonical,))
+        for variant, canonical in mapping.items():
+            if variant != canonical:
+                eid = conn.execute(id_lookup[etype], (canonical,)).fetchone()[0]
+                conn.execute(
+                    """INSERT INTO biz.entity_aliases(entity_type, entity_id, alias, source, approved_by)
+                       VALUES (%s,%s,%s,'excel_import',%s)
+                       ON CONFLICT (entity_type, alias) DO NOTHING""",
+                    (etype, eid, variant, entered_by),
+                )
+    return seen
+
+
+def load(conn, rows, ppl_payments, checklist, entered_by) -> LoadReport:
+    rep = LoadReport()
+    seen = _ensure_entities(conn, rows, checklist, entered_by)
+
+    for month, amount in ppl_payments:
+        conn.execute(
+            """INSERT INTO biz.ppl_payments(pay_month, amount, source, source_ref, entered_by)
+               VALUES (%s,%s,'excel_import','PPL 지급 요약',%s) ON CONFLICT (pay_month) DO NOTHING""",
+            (month, amount, entered_by),
+        )
+
+    placement_ids: dict[tuple, int] = {}
+    for r in rows:
+        if not r.weekday_ok:
+            rep.rejects.append((r.source_ref, "요일 불일치 (데이터 손상 의심)"))
+            continue
+        slot_payload = {
+            "broadcast_date": r.broadcast_date.isoformat(),
+            "start_time": r.start_time.isoformat() if r.start_time else None,
+            "channel_code": seen["channel"][r.channel_raw],
+            "product_name_ko": seen["product"][r.product_raw],
+            "commission_model": r.commission_model,
+            "sale_price": r.sale_price, "commission_rate": r.commission_rate,
+            "vendor_fee_rate": r.vendor_fee_rate, "set_cost": r.set_cost,
+            "fixed_fee": r.fixed_fee,
+            "target_amount": r.target_amount, "target_qty": r.target_qty,
+            "source": "excel_import", "source_ref": r.source_ref, "entered_by": entered_by,
+        }
+        res = conn.execute("SELECT biz.record_slot(%s::jsonb)",
+                           (json.dumps(slot_payload, ensure_ascii=False),)).fetchone()[0]
+        slot_id = res["id"]
+        rep.slots_inserted += 1
+        rep.warnings += [(r.source_ref, w) for w in res["warnings"]]
+
+        if r.gross_amount is not None and r.net_amount is not None:
+            res2 = conn.execute("SELECT biz.record_result(%s::jsonb)", (json.dumps({
+                "slot_id": slot_id, "stage": "provisional",
+                "gross_amount": r.gross_amount, "net_amount": r.net_amount,
+                "source": "excel_import", "source_ref": r.source_ref, "entered_by": entered_by,
+            }),)).fetchone()[0]
+            rep.results_inserted += 1
+            rep.warnings += [(r.source_ref, w) for w in res2["warnings"]]
+
+        if r.ppl_show_raw and r.ppl_amount:
+            show = seen["tv_show"][r.ppl_show_raw]
+            key = (show, r.broadcast_date.replace(day=1))
+            if key not in placement_ids:
+                producer = seen["producer"].get(r.producer_raw)
+                placement_ids[key] = conn.execute(
+                    """INSERT INTO biz.ppl_placements(tv_show_id, producer_id, amount, period_month, source, source_ref, entered_by)
+                       VALUES ((SELECT id FROM biz.tv_shows WHERE name_ko=%s),
+                               (SELECT id FROM biz.producers WHERE name_ko=%s),
+                               %s,%s,'excel_import',%s,%s) RETURNING id""",
+                    (show, producer, r.ppl_amount, key[1], r.source_ref, entered_by),
+                ).fetchone()[0]
+            if r.ppl_allocated:
+                conn.execute(
+                    """INSERT INTO biz.ppl_allocations(placement_id, slot_id, amount, method, method_reason, source, source_ref, entered_by)
+                       VALUES (%s,%s,%s,'manual','워크북 안분값 이관','excel_import',%s,%s)
+                       ON CONFLICT (placement_id, slot_id) DO NOTHING""",
+                    (placement_ids[key], slot_id, r.ppl_allocated, r.source_ref, entered_by),
+                )
+    return rep
