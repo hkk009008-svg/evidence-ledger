@@ -41,11 +41,15 @@ create trigger evidence_no_truncate
   before truncate on trust.evidence
   for each statement execute function trust.block_mutation();
 
--- serialize inserts so the chain never forks (2-user scale: contention irrelevant)
+-- serialize inserts so the chain never forks. ADVISORY lock, not LOCK TABLE:
+-- the INSERT already holds RowExclusive on the table before this trigger fires,
+-- so LOCK TABLE IN EXCLUSIVE MODE is a lock upgrade → deadlock under real
+-- concurrency (proven by the two-connection race test). An advisory xact lock
+-- is acquired fresh — the second writer waits instead of deadlocking.
 create or replace function trust.evidence_lock() returns trigger
 language plpgsql as $$
 begin
-  lock table trust.evidence in exclusive mode;
+  perform pg_advisory_xact_lock(hashtextextended('trust.evidence', 0));
   return new;
 end $$;
 

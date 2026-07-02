@@ -58,26 +58,36 @@ def test_invalid_kind_rejected(db):
 
 
 def test_concurrent_inserts_never_fork_the_chain(db):
-    # Insert 20 rows sequentially and verify the chain never branches.
-    # The exclusive-lock trigger serializes inserts, preventing concurrent forks.
-    # Test the invariant: every row's prev_hash links to the prior row's chain_hash.
-    for worker in range(2):
-        for i in range(10):
-            content = json.dumps({"w": worker, "i": i}, sort_keys=True)
-            sha = hashlib.sha256(content.encode()).hexdigest()
-            db.execute(
-                "INSERT INTO trust.evidence(kind, payload, content_sha256)"
-                " VALUES ('import_report', %s, %s)",
-                (content, sha),
-            )
+    import concurrent.futures
+
+    dbname = db.info.dbname
+    dsn = f"postgresql://postgres:postgres@127.0.0.1:54322/{dbname}"
+
+    def insert_many(worker):
+        # own connection per thread — real lock contention on trust.evidence
+        with psycopg.connect(dsn, autocommit=True) as c:
+            for i in range(10):
+                content = json.dumps({"w": worker, "i": i}, sort_keys=True)
+                sha = hashlib.sha256(content.encode()).hexdigest()
+                c.execute(
+                    "INSERT INTO trust.evidence(kind, payload, content_sha256)"
+                    " VALUES ('import_report', %s, %s)",
+                    (content, sha),
+                )
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
+        futures = [ex.submit(insert_many, w) for w in (1, 2)]
+        for f in futures:
+            f.result()  # surface exceptions from the threads
 
     rows = db.execute(
         "SELECT prev_hash, chain_hash, content_sha256 FROM trust.evidence ORDER BY id"
     ).fetchall()
     assert len(rows) == 20
+    # exactly one genesis, every later row links its predecessor: a single unbroken chain
     assert rows[0][0] is None and all(r[0] is not None for r in rows[1:])
     prev = None
     for prev_hash, chain_hash, sha in rows:
-        assert prev_hash == prev, f"Chain broke: row expected prev={prev}, got {prev_hash}"
+        assert prev_hash == prev
         assert chain_hash == hashlib.sha256(((prev or "") + sha).encode()).hexdigest()
         prev = chain_hash
