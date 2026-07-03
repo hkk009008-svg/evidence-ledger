@@ -3080,9 +3080,16 @@ internal real import; owner questions listed in the analysis doc §8).
   stored year nor a window-consistent correction → `weekday_ok=False` + anomaly,
   never silently guessed.
 - Times `≥2400` normalize to next-day `HH−24:MM` with `overnight=True`.
-- Collapse rule: latest-snapshot-wins per slot key `(air_date, channel_raw
-  normalized-upper, start_time)` within a family; earlier-snapshot-only rows are
-  retained in `snapshots` but not in `collapsed`.
+- Collapse rule (amended 2026-07-03 — the original wording was ambiguous and was
+  reasonably read as "latest sheet only"): `collapsed` holds the **latest MENTION
+  of every slot key ever observed** — for each slot key `(air_date, channel_raw
+  normalized-upper, start_time)` within a family, take the row from the newest
+  snapshot that contains that key. Historical slots that dropped out of later
+  forward-schedules KEEP their last-mentioned version (they carry the cost
+  evidence for past months — the reconciliation value of this source). Expected
+  magnitude on the real workbook: one collapsed row per historical slot key
+  (~765), not the ~339 rows of the final sheets alone. Rows superseded by a newer
+  mention of the same key remain in `snapshots` only.
 - Entity-vocab extraction for the Task 12 checklist lane: expose
   `entity_streams(output) -> dict[str, list[str]]` with keys `channel`
   (broadcast-prefix tokens + company codes), `producer` (agency column),
