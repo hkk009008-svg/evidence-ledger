@@ -78,6 +78,21 @@ Downloads copy of the workbook disappeared mid-session 2026-07-03; a SHA-verifie
 identical copy was used (path in `.superpowers/sdd/task-17-report.md`) — owner
 should confirm where the canonical copy lives.
 
+## User manual shipped 2026-07-03 (docs/MANUAL.md)
+
+Korean, layered, no-emoji user manual for both executives: §0 router, §1 첫
+만남 (truth-checked capability markers), §2 four trust promises, §3 data
+journey narrated on the synthetic fixture broadcast with MEASURED slot_pnl
+numbers (instrument: `import/measure_manual_example.py`, committed — rerun it
+at any phase wrap to re-verify §3.5), §4 design reasoning, 부록 A 용어집 /
+B FAQ / C operator procedures (flag-for-flag verified against the CLIs).
+Production: spec `docs/superpowers/specs/2026-07-03-user-manual-design.md`,
+plan `docs/superpowers/plans/2026-07-03-user-manual.md` (Claim-Source Table =
+binding traceability), 7 SDD tasks + adversarial overclaim final review.
+**Maintenance duty (definition-of-done addition): any user-facing behavior
+change and every phase wrap updates MANUAL.md (markers, footer sha) in the
+same change.** Owner read still pending; Word/PDF export on request (no emoji).
+
 ## Standing directives (user-principal)
 
 1. **"For every need for important verification utilize Codex"** — codex-cli

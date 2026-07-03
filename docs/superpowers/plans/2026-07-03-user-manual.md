@@ -187,3 +187,14 @@ Per spec §5: the final whole-branch review for this plan is an **overclaim hunt
 - Spec coverage: §2 audience/language/no-emoji/scope/home → Global Constraints + Tasks 1/6; §3 outline → Tasks 1–5 map one-to-one to layers/appendices; §4 content rules 1–5 → Claim-Source Table, [소유자 확정 전] checks (Tasks 3/6), fixture-only rule (Task 3 Step 4), footer discipline (Tasks 1/6/7), README fix (Task 6); §5 production → sequential tasks + Task 7 + final overclaim review; §6 non-goals — no export/CI/in-app tasks included. No gaps found.
 - Placeholder scan: Task 3 Step 1 contains a deliberately skeletal script block with explicit instructions to adapt the named e2e test helpers — that is the instruction, not a TBD; all other steps carry exact content/commands.
 - Consistency: marker set, anchor counts (## = 8, ### 3.N = 9, 약속 = 4, 참조 = 9, 가설 = 3) used identically across Tasks 3–7 lints.
+
+## Production record postscript (2026-07-03, post-completion)
+
+Executed subagent-driven: 7 tasks + final overclaim review, 2 review-blocking
+findings fixed (T1 marker truthfulness — plan-authored; T2 formula-verification
+overclaim), 1 Blocking final-review fix resolved by COMMITTING the measurement
+instrument (`import/measure_manual_example.py`) so §4's measured-claim is true.
+NOTE: the `[소유자 확정 전]` lint expectation changed 3 → 4 after the final fix
+wave added the marker to the line-3 legend (3 in §3.5 + 1 legend definition) —
+future re-lints should expect 4. Footer convention: sha = pre-commit HEAD at
+verification; bump at each phase wrap.
