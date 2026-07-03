@@ -27,6 +27,10 @@ final class BroadcastListModel {
                 .data
             rows = try JSONDecoder.postgrest.decode([SlotPnl].self, from: data)
             errorMessage = nil
+        } catch is CancellationError {
+            return   // tab switch / interrupted refresh — not a failure (defer resets loading)
+        } catch let urlError as URLError where urlError.code == .cancelled {
+            return   // supabase-swift surfaces mid-flight URLSession cancellation as URLError.cancelled
         } catch {
             errorMessage = "불러오기 실패: \(error.localizedDescription)"
         }

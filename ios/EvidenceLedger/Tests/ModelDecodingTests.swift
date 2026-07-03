@@ -34,9 +34,32 @@ final class ModelDecodingTests: XCTestCase {
     }
 
     func testKRWFormatting() {
-        XCTAssertEqual(KRW.compact(600000), "+60만원")
-        XCTAssertEqual(KRW.compact(-3298841), "-330만원")
-        XCTAssertEqual(KRW.compact(437800000), "+4.4억원")
+        // Signed mode (P&L: 영업이익, PPL 차이) keeps direction.
+        XCTAssertEqual(KRW.compact(600000, signed: true), "+60만원")
+        XCTAssertEqual(KRW.compact(-3298841, signed: true), "-330만원")
+        XCTAssertEqual(KRW.compact(437800000, signed: true), "+4.4억원")
         XCTAssertEqual(KRW.compact(nil), "—")
+    }
+
+    func testKRWUnsignedMode() {
+        // Amounts (판매가/목표금액/총주문 …) get no "+" — a "+" would read as a delta.
+        XCTAssertEqual(KRW.compact(380000), "38만원")
+        XCTAssertEqual(KRW.compact(90000000), "9000만원")
+        XCTAssertEqual(KRW.compact(437800000), "4.4억원")
+        // A genuinely negative amount still shows the minus.
+        XCTAssertEqual(KRW.compact(-3298841), "-330만원")
+    }
+
+    func testKRWSignedZeroHasNoSign() {
+        // Exact zero and break-even print "0만원" with no sign in signed mode.
+        XCTAssertEqual(KRW.compact(0, signed: true), "0만원")
+        // Values that ROUND to 0만원 (magnitude < 5000) also drop the sign.
+        XCTAssertEqual(KRW.compact(4999, signed: true), "0만원")       // rounds down to 0
+        XCTAssertEqual(KRW.compact(-4999, signed: true), "0만원")      // was "-0만원"
+    }
+
+    func testKRWSignedPositiveKeepsPlus() {
+        // Smallest value that rounds to a non-zero magnitude keeps its "+".
+        XCTAssertEqual(KRW.compact(5000, signed: true), "+1만원")
     }
 }

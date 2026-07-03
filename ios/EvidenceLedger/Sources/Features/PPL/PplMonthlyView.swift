@@ -17,7 +17,7 @@ struct PplMonthlyView: View {
                             Text("지급 \(KRW.compact(r.paidTotal))").font(.caption)
                             Text("안분 \(KRW.compact(r.allocTotal))").font(.caption)
                             Spacer()
-                            Text("차이 \(KRW.compact(r.diff))").font(.caption)
+                            Text("차이 \(KRW.compact(r.diff, signed: true))").font(.caption)
                                 .foregroundStyle(abs(r.diff) > 0 ? .orange : .secondary)
                         }
                     }
@@ -35,6 +35,10 @@ struct PplMonthlyView: View {
                 .select().order("month", ascending: false).execute().data
             rows = try JSONDecoder.postgrest.decode([PplMonthly].self, from: data)
             errorMessage = nil
+        } catch is CancellationError {
+            return   // tab switch / interrupted refresh — not a failure
+        } catch let urlError as URLError where urlError.code == .cancelled {
+            return   // supabase-swift surfaces mid-flight URLSession cancellation as URLError.cancelled
         } catch {
             errorMessage = "불러오기 실패: \(error.localizedDescription)"
         }
