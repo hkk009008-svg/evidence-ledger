@@ -1,0 +1,17 @@
+# placeholder_allowlist.txt — files still allowed to carry adoption-placeholder
+# tokens (the angle-bracket skeleton markers; see TOKENS in scripts/check_placeholders.py).
+#
+# Adoption note: filling a skeleton doc means REMOVING its path from this list.
+# When this list is empty and check_placeholders is clean, the repo is fully bound.
+#
+# Baseline re-generated 2026-07-03 (round-1 acceptance) after Slice-D doctrine
+# binding: AGENTS.md / CLAUDE.md / DECISIONS.md fully bound and removed.
+# Each remaining entry verified to still contain >=1 token via grep.
+.claude/skills/create-regression-pin/SKILL.md
+ARCHITECTURE.md
+OPERATIONS.md
+coordination/bin/claim-lock
+coordination/presence/README.md
+docs/PROTOCOL-RULES-LOG.md
+docs/protocol/claude/core.md
+tests/unit/test_check_placeholders.py  # intentional: raw tokens are this test's fixture data

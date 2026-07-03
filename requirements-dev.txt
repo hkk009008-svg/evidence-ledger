@@ -1,0 +1,4 @@
+# Dev / CI dependencies: the test runner only.
+# Product (import-pipeline + db-test) deps live in import/requirements.txt —
+# CI jobs that touch those lanes install that file alongside (or instead of) this one.
+pytest>=8.0

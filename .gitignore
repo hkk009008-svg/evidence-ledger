@@ -16,3 +16,20 @@ DerivedData/
 # --- supabase local ---
 supabase/.temp/
 .env
+
+# --- governance runtime state (never committed) ---
+# (python basics __pycache__/, *.pyc, .venv/ already covered above)
+.pytest_cache/
+.DS_Store
+
+# Subagent-driven-development scratch ledger (skill-owned, never committed)
+.superpowers/
+
+# Coordination runtime instances. coordination/bin/claim-lock writes
+# coordination/locks/<wave>-<module>.lock; seats publish <seat>.md +
+# <seat>-heartbeat.ts under coordination/presence/. Only the presence README
+# and SEAT.md.template stay tracked (SEAT.md.template does not match *.md).
+coordination/locks/*.lock
+coordination/presence/*.md
+coordination/presence/*-heartbeat.ts
+!coordination/presence/README.md
