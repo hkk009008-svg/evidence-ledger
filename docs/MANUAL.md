@@ -503,4 +503,4 @@ collapsed=<건수> anomalies=<건수> merges=<건수>`가 출력되고, 지정�
 PPL 편성), `agency_anomalies.csv`(이상 기록)가 생성됩니다.
 
 ---
-*Last verified: 2026-07-03 @ 1648b3a*
+*Last verified: 2026-07-03 @ 6948cfb*

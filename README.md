@@ -10,4 +10,6 @@ that gets graded against reality.
 — the approved design (architecture, data model, trust fences, learning loop,
 build phases).
 
-Status: design approved 2026-07-02; implementation not started.
+사용 설명서: [docs/MANUAL.md](docs/MANUAL.md) — 사용자용 (한국어).
+
+Status: Phase 1 진행 중 — DB 스키마·가져오기 파이프라인 완성 및 검증(테스트 그린), 화면(iOS)은 설계 완료·개발 전.
