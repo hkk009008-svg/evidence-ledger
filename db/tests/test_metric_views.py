@@ -52,6 +52,50 @@ def test_slot_pnl_survives_missing_result(db):
     assert row == (None, None)  # planned slot: no result yet, derived metrics NULL not 0
 
 
+def test_slot_pnl_projects_provenance(db):
+    # T14 item 7 (owner decision 2026-07-04): spec §4.1 wants source/entered_by
+    # provenance visible on the detail screen — the view must project the slot's
+    # AND the latest result's provenance under distinct names.
+    slot = _seed_full(db)
+    row = db.execute(
+        """SELECT slot_source, slot_entered_by, result_source, result_entered_by
+           FROM biz.slot_pnl WHERE slot_id=%s""",
+        (slot,),
+    ).fetchone()
+    assert row == ("excel_import", "수환이사", "excel_import", "수환이사")
+
+    # A correction (new head revision) shows ITS provenance; the slot's is unchanged.
+    root = db.execute("SELECT id FROM biz.latest_results WHERE slot_id=%s", (slot,)).fetchone()[0]
+    db.execute(
+        """INSERT INTO biz.broadcast_results
+             (slot_id, stage, gross_amount, net_amount, supersedes_id, reason, source, entered_by)
+           VALUES (%s,'settled', 100000000, 79000000, %s, '정산서 확정', 'form', '노부장')""",
+        (slot, root),
+    )
+    row = db.execute(
+        """SELECT slot_source, slot_entered_by, result_source, result_entered_by
+           FROM biz.slot_pnl WHERE slot_id=%s""",
+        (slot,),
+    ).fetchone()
+    assert row == ("excel_import", "수환이사", "form", "노부장")
+
+
+def test_slot_pnl_provenance_null_for_planned_slot(db):
+    # Planned slot (no result yet): slot provenance present, result provenance NULL.
+    db.execute("INSERT INTO biz.channels(code,name_ko) VALUES ('NS','NS홈쇼핑')")
+    db.execute("INSERT INTO biz.products(name_ko) VALUES ('마그네슘 6+3')")
+    db.execute(
+        """INSERT INTO biz.broadcast_slots(broadcast_date, channel_id, product_id, commission_model, source, entered_by)
+           VALUES ('2026-08-01',(SELECT id FROM biz.channels WHERE code='NS'),
+                   (SELECT id FROM biz.products WHERE name_ko='마그네슘 6+3'),'정률','form','노부장')"""
+    )
+    row = db.execute(
+        """SELECT slot_source, slot_entered_by, result_source, result_entered_by
+           FROM biz.slot_pnl WHERE broadcast_date='2026-08-01'"""
+    ).fetchone()
+    assert row == ("form", "노부장", None, None)
+
+
 def test_ppl_monthly_diff_is_derived(db):
     db.execute(
         """INSERT INTO biz.ppl_payments(pay_month, amount, source, entered_by)

@@ -21,10 +21,42 @@ struct SlotPnl: Codable, Identifiable, Hashable {
     let commissionRevenue: Double?
     let operatingProfit: Double?
     let bepRatio: Double?
+    // Provenance (spec §4.1 / T14 item 7). Optional: payloads from a pre-provenance
+    // view (or cached responses) lack these keys and must still decode.
+    let slotSource: String?
+    let slotEnteredBy: String?
+    let resultSource: String?
+    let resultEnteredBy: String?
 
     var id: Int { slotId }
     var monthKey: String { String(broadcastDate.prefix(7)) }   // "2026-01"
     var formattedProfit: String { KRW.compact(operatingProfit, signed: true) }
+
+    /// Korean provenance footer line(s) for the detail screen (spec §4.1):
+    /// "편성 출처: … · 입력: …" plus a "결과 …" line when a result revision exists.
+    /// nil when the payload carries no provenance at all (old view / cached data).
+    var provenanceLine: String? {
+        let lines = [
+            Self.provenancePart(prefix: "편성", source: slotSource, enteredBy: slotEnteredBy),
+            Self.provenancePart(prefix: "결과", source: resultSource, enteredBy: resultEnteredBy),
+        ].compactMap { $0 }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
+    }
+
+    private static func provenancePart(prefix: String, source: String?, enteredBy: String?) -> String? {
+        guard source != nil || enteredBy != nil else { return nil }
+        return "\(prefix) 출처: \(source.map(sourceLabelKo) ?? "—") · 입력: \(enteredBy ?? "—")"
+    }
+
+    /// DB `source` enum ('form' | 'excel_import') → Korean label; unknown values
+    /// pass through verbatim rather than being hidden (trust-first: never launder).
+    private static func sourceLabelKo(_ source: String) -> String {
+        switch source {
+        case "form": return "직접 입력"
+        case "excel_import": return "엑셀 가져오기"
+        default: return source
+        }
+    }
 }
 
 enum KRW {
