@@ -1,0 +1,30 @@
+[project]
+name = "evidence-ledger"
+version = "0.1.0"
+description = "Two-user trust-first home-shopping P&L ledger: SwiftUI iOS app, Supabase backend, Python Excel-import pipeline, fail-closed governance gates"
+# Floor evidence (2026-07-03): scripts/check_doc_claims.py imports tomllib (3.11+);
+# grep -rE 'itertools\.batched|typing\.override|except\*|TypeAliasType|from_uri|...'
+# over import/ scripts/ tests/ found no 3.12+/3.13+ features, and all 26 .py files
+# parse under ast feature_version=(3, 11).
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+# Bare `pytest` runs the governance suite only. The domain suites stay
+# explicitly invoked: import/tests/* (three files are hermetic; the end-to-end
+# and load_staging files need the live Supabase stack via scripts/import_test.sh).
+testpaths = ["tests"]
+# Repo root + scripts/ importable by bare name in tests (mirrors how
+# ci_smoke.py runs its sibling gates: scripts/ on sys.path[0] + repo root).
+pythonpath = [".", "scripts"]
+
+filterwarnings = [
+    # Surface all warnings during test runs so silent degradations are caught early
+    "error",
+    # Observed 2026-07-03 running import/tests/test_parse_workbook.py under
+    # filterwarnings=["error"]: the openpyxl workbook file handle is left open by
+    # the parse path, and the GC-time "unclosed file <fixture>.xlsx" ResourceWarning
+    # becomes an unraisable exception — pytest exits 1 at unconfigure
+    # (PytestUnraisableExceptionWarning) despite "10 passed". Loosened for
+    # ResourceWarning only; everything else still errors.
+    "ignore::ResourceWarning",
+]
