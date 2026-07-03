@@ -27,6 +27,11 @@ struct BroadcastDetailView: View {
                 LabeledContent("B.E.P", value: row.bepRatio.map { String(format: "%.2f", $0) } ?? "—")
             }
             Section {
+                // Provenance (spec §4.1 / T14 item 7): who entered this row, via which lane.
+                if let provenance = row.provenanceLine {
+                    Text(provenance)
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
                 Text("모든 자동계산 값은 데이터베이스 공식에서 파생됩니다 (spec §4.1)")
                     .font(.caption2).foregroundStyle(.secondary)
             }
