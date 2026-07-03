@@ -91,7 +91,12 @@ plan `docs/superpowers/plans/2026-07-03-user-manual.md` (Claim-Source Table =
 binding traceability), 7 SDD tasks + adversarial overclaim final review.
 **Maintenance duty (definition-of-done addition): any user-facing behavior
 change and every phase wrap updates MANUAL.md (markers, footer sha) in the
-same change.** Owner read still pending; Word/PDF export on request (no emoji).
+same change.** **OWNER-APPROVED 2026-07-03** (post final overclaim review + fix
+wave 8793e90/74b1525). PDF export generated and delivered 2026-07-03 (16pp,
+cover pinned to cdcb167; artifact NOT committed per spec — regenerate from
+MANUAL.md via Chrome headless when needed). Also landed post-review:
+parse_agency_schedule silent-drop fix (302058f — 118 real rows now surface as
+loud unparseable_date anomalies; collapsed stays 1,014).
 
 ## Standing directives (user-principal)
 
