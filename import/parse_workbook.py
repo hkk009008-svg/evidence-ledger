@@ -1,0 +1,166 @@
+"""Pure parser: 홈쇼핑분석.xlsx → normalized rows. No DB access here."""
+from __future__ import annotations
+
+import dataclasses
+import datetime
+import pathlib
+import re
+
+import openpyxl
+
+WEEKDAYS = "월화수목금토일"
+DATE_RE = re.compile(r"^(\d{2})/(\d{2})\(([월화수목금토일])\)$")
+
+
+@dataclasses.dataclass
+class BroadcastRow:
+    source_ref: str
+    broadcast_date: datetime.date
+    weekday_ok: bool
+    start_time: datetime.time | None
+    channel_raw: str
+    product_raw: str
+    commission_model: str
+    sale_price: float | None
+    commission_rate: float | None
+    vendor_fee_rate: float | None
+    set_cost: float | None
+    fixed_fee: float | None
+    target_amount: float | None
+    target_qty: float | None
+    gross_amount: float | None
+    net_amount: float | None
+    ppl_show_raw: str
+    producer_raw: str
+    ppl_amount: float | None
+    ppl_allocated: float | None
+    responsible: str
+    derived_cells: dict
+
+
+@dataclasses.dataclass
+class WorkbookAnomaly:
+    """A row the internal parser dropped, made loud (Finding 2 — parity with
+    the agency parser's Anomaly contract). `kind` values:
+      - `missing_required_field`: a plausible data row (carries a 방송일자 OR a
+        운영상품, but not both) dropped because a required field is blank.
+      - `unparseable_date`: both required fields present, but 방송일자 does not
+        match the MM/DD(요일) form -- air date cannot be derived, row dropped.
+    Field naming mirrors the agency parser's Anomaly (source_ref/kind/detail),
+    with `sheet`/`row`/`raw_date`/`raw_product` added for provenance. A
+    genuinely empty row (no 방송일자 AND no 운영상품) is NOT an anomaly."""
+    source_ref: str
+    sheet: str
+    row: int
+    kind: str
+    detail: str
+    raw_date: object = None
+    raw_product: object = None
+
+
+@dataclasses.dataclass
+class ParseOutput:
+    rows: list[BroadcastRow]
+    ppl_payments: list[tuple[datetime.date, int]]
+    anomalies: list[WorkbookAnomaly] = dataclasses.field(default_factory=list)
+    rows_scanned: int = 0
+    rows_emitted: int = 0
+    rows_dropped: int = 0
+    dropped_by_reason: dict = dataclasses.field(default_factory=dict)
+
+
+def _clean(h) -> str:
+    return str(h).replace("\n", "").strip() if h is not None else ""
+
+
+def parse(path: pathlib.Path, year: int) -> ParseOutput:
+    wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    ws = wb["방송스케줄"]
+    all_rows = list(ws.iter_rows(values_only=True))
+
+    header_idx = next(
+        i for i, r in enumerate(all_rows)
+        if "방송구분" in {_clean(c) for c in r} and "운영상품" in {_clean(c) for c in r}
+    )
+    hdr = [_clean(c) for c in all_rows[header_idx]]
+    col = {name: idx for idx, name in enumerate(hdr)}
+
+    def get(row, name):
+        idx = col.get(name)
+        return row[idx] if idx is not None and idx < len(row) else None
+
+    rows: list[BroadcastRow] = []
+    anomalies: list[WorkbookAnomaly] = []
+    dropped_by_reason: dict[str, int] = {}
+    rows_scanned = 0
+    sheet_name = "방송스케줄"
+
+    def _drop(row_no, kind, raw_date, product, detail):
+        dropped_by_reason[kind] = dropped_by_reason.get(kind, 0) + 1
+        anomalies.append(WorkbookAnomaly(
+            source_ref=f"{sheet_name}!r{row_no}", sheet=sheet_name, row=row_no,
+            kind=kind, detail=detail, raw_date=raw_date, raw_product=product))
+
+    for i, r in enumerate(all_rows[header_idx + 1:], start=header_idx + 2):
+        raw_date, product = get(r, "방송일자"), get(r, "운영상품")
+        if not raw_date and not product:
+            continue  # genuinely empty row -> quiet, not an anomaly (parity w/ agency)
+        if not raw_date or not product:
+            # Finding 2: a plausible data row missing a required field must be
+            # LOUD, not silently dropped (this is the exact defect class 302058f
+            # fixed on the agency side).
+            rows_scanned += 1
+            missing = "방송일자" if not raw_date else "운영상품"
+            _drop(i, "missing_required_field", raw_date, product,
+                  f"missing={missing!r} raw_date={raw_date!r} product={product!r}")
+            continue
+        rows_scanned += 1
+        m = DATE_RE.match(str(raw_date).strip())
+        if not m:
+            # unparseable 방송일자 -> air date cannot be derived; loud drop.
+            _drop(i, "unparseable_date", raw_date, product,
+                  f"raw_date={raw_date!r} product={product!r}")
+            continue
+        d = datetime.date(year, int(m.group(1)), int(m.group(2)))
+        st = get(r, "시작시간")
+        rows.append(BroadcastRow(
+            source_ref=f"방송스케줄!r{i}",
+            broadcast_date=d,
+            weekday_ok=WEEKDAYS[d.weekday()] == m.group(3),
+            start_time=st if isinstance(st, datetime.time) else None,
+            channel_raw=str(get(r, "홈사") or "").strip(),
+            product_raw=str(product).strip(),
+            commission_model=str(get(r, "방송구분") or "").strip(),
+            sale_price=get(r, "판매가"),
+            commission_rate=get(r, "수수료"),
+            vendor_fee_rate=get(r, "밴더수수료"),
+            set_cost=get(r, "세트원가"),
+            fixed_fee=get(r, "정액비(+)"),
+            target_amount=get(r, "목표금액"),
+            target_qty=get(r, "목표수량"),
+            gross_amount=get(r, "총주문(+)"),
+            net_amount=get(r, "순주문(+)"),
+            ppl_show_raw=str(get(r, "PPL명") or "").strip(),
+            producer_raw=str(get(r, "제작사") or "").strip(),
+            ppl_amount=get(r, "PPL금액"),
+            ppl_allocated=get(r, "PPL안분비용"),
+            responsible=str(get(r, "비고") or "").strip(),
+            derived_cells={
+                "achievement_rate": get(r, "종합달성률"),
+                "conversion_rate": get(r, "전환률"),
+                "operating_profit": get(r, "영업이익"),
+            },
+        ))
+
+    payments: list[tuple[datetime.date, int]] = []
+    ws2 = wb["PPL 지급 요약"]
+    for r in ws2.iter_rows(values_only=True):
+        m = re.match(r"^(\d{1,2})월$", str(r[0]).strip()) if r and r[0] else None
+        if m and isinstance(r[1], (int, float)):
+            payments.append((datetime.date(year, int(m.group(1)), 1), int(r[1])))
+    return ParseOutput(
+        rows=rows, ppl_payments=payments, anomalies=anomalies,
+        rows_scanned=rows_scanned, rows_emitted=len(rows),
+        rows_dropped=rows_scanned - len(rows),
+        dropped_by_reason=dropped_by_reason,
+    )

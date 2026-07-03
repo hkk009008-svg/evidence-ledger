@@ -1,0 +1,6 @@
+session: <descriptive-session-name>   # e.g. controller-phase2, governance-binding-fill
+status: <one line: what you are doing right now>
+tree: <HEAD sha at write-start>; branch <branch>; <main checkout | worktree path>
+scope: <paths you intend to touch this session>
+owed-next: <what you owe next, or the condition under which you go idle>
+updated: <ISO-8601 timestamp — refresh as you work; a stale timestamp means the session is probably gone>

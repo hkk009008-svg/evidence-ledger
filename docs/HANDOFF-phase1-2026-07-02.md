@@ -1,0 +1,131 @@
+# HANDOFF — Phase 1 (2026-07-02; rewritten 2026-07-03 late session — T15/T16 complete, final review + fix waves landed, T14 owner gate is the next stop)
+
+**Remote:** https://github.com/hkk009008-svg/evidence-ledger (PRIVATE; owner-authorized
+creation). Branches `main` (spec baseline) and `phase1-foundation` (all work).
+
+**Read first:** spec `docs/superpowers/specs/2026-07-02-evidence-ledger-design.md`
+(approved by owner) → plan `docs/superpowers/plans/2026-07-02-phase1-foundation.md`
+(kept in sync with all review-mandated fixes; NOTE: a structural corruption —
+T17 pasted inside T16 Step 7's fence — was repaired in f0fb669) → SDD ledger
+`.superpowers/sdd/progress.md` (git-ignored scratch; per-task briefs/reports/diffs
+live beside it).
+
+## Where things stand
+
+All Phase-1 implementation tasks are COMPLETE and review-approved. Suites:
+**db 37/37, import 64/64, iOS 6/6** (counts grew through the session: auth
+posture probes +2, final-review fix tests +13, KRW tests +3).
+
+| Plan task | State |
+|---|---|
+| T1–T13, T17 | complete + review-approved (see ledger for fix-round detail) |
+| T15 iOS scaffold | **complete** — c0ebc80 + review fix 3a0adef (session-driven auth: .signedOut flips isAuthenticated); 3-lens review + re-review approved; interactive login verified on iPhone 17 Pro sim |
+| T16 read-only browse | **complete** — 2810c08; 3-lens review incl. live-integration payload check approved; browse/detail/PPL verified live on sim with fixture data |
+| Final whole-branch review | **done** — Codex (148k tokens) + 5-lens workflow (12 agents, 945k tokens). Runtime unanimously green. 4 import defects + 2 display must-fixes confirmed → fix waves 335b9ec (ios, re-review APPROVED) + 548d07b (import, re-review + narrow Codex GO-flip: check ledger tail for final verdicts) + docs 428ad42 |
+| T14 real import | **OWNER GATE — the next step** (7-item agenda below) |
+| T16 Step 6 acceptance run | owner-gated, rides T14 |
+
+## Trust surface (verified state)
+
+- Codex final review independently re-ran suites, probed auth (wrong-password →
+  `invalid_credentials`, signup → `signup_disabled`), audited iOS write surface
+  (zero mutation calls). db-trust lens live-probed ALL signup vectors (email/
+  anonymous/phone/OTP/admin-invite — closed) and hammered the evidence chain
+  (6 writers × 240 rows, zero forks).
+- **Auth regression fixed 2026-07-03 (2a78ec4):** ea1aec7's `[auth.email]
+  enable_signup = false` maps to GOTRUE_EXTERNAL_EMAIL_ENABLED and killed
+  password LOGIN (422 email_provider_disabled), invisible until T15's curl
+  check. Fix: top-level `[auth] enable_signup = false` carries the no-self-signup
+  posture; `[auth.email] enable_signup = true` restores the provider. Pinned by
+  seeding-independent posture tests (db/tests/test_auth_posture.py).
+- **Evidence binding hardened (548d07b):** import evidence no longer truncates
+  (caps removed) AND report CSVs' sha256 are bound into the hash-chained
+  payloads (`report_files` map); CSVs written inside the txn.
+- **Both parsers now drop loudly (548d07b):** agency `missing_date` kind closes
+  the 302058f residual hole; internal parser gained its first anomaly channel
+  (missing_required_field/unparseable_date + scan/emit/drop accounting into
+  import_root evidence).
+
+## Standing directives (user-principal)
+
+1. **"For every important verification utilize Codex"** — codex-cli 0.142.3 at
+   `~/.local/bin/codex`, `codex exec --sandbox read-only`. After any codex
+   background run, verify the process actually exited (one zombied 2026-07-02).
+2. Ask the owner at every stage what's needed (T14 gate is the mandatory stop).
+3. **Opus for implementation** (2026-07-03): every implementer/fix subagent
+   dispatches on opus.
+4. **Maximum parallel workflows** (2026-07-03): fan out all independent work
+   concurrently (fixers on disjoint trees with explicit-path staging +
+   index.lock retry; reviews pipeline per-item; Codex + docs alongside code).
+   Serialize only true conflicts (same files, one Simulator, contending DB
+   suites).
+
+## T14 owner-gate agenda (batch these — don't drip questions)
+
+1. Merge-checklist sign-off (`data/merges.csv` after `--propose-only` run) +
+   reconciliation-diff adjudication (checkpoint 2 — may force a formula
+   migration + re-import).
+2. `entity_aliases.entity_id` has no FK (polymorphic over 4 tables) — orphaned
+   alias resolves to a dangling id (contained by downstream FKs at record_slot).
+   Options: validation trigger / append-only entity rule / accept.
+3. Spec §9 "rate bounds per commission model" narrowed to flat
+   `commission_rate ≤ 1` — per-model bounds are a business-rule decision.
+4. Formula-hypothesis items: 정액 NULL P&L rows, net-basis B.E.P vs gross
+   target, `ppl_monthly` air-vs-pay month. **Briefing note:** payment-timing
+   lag produces documented phantom ±diff row pairs in PPL 월별 — semantics, not
+   data errors; owner must know before reading the reconciliation.
+5. Agency-source questions (analysis doc §8): 비용 unit (만원?), 루템 identity,
+   product mapping 알부민/PS/PS MAX/마그네슘 → canonical `biz.products`,
+   cross-month package deals' `period_month` (interacts with item 4).
+6. Agency real import + cross-source cost reconciliation sign-off. NOTE: no
+   agency→DB load path exists yet by design (T17 is propose-only) — building
+   the load lane is part of this item once adjudicated.
+7. **Provenance footer contradiction (from final review):** spec prose wants
+   `source`/`entered_by` on the detail screen; shipped footer is the §4.1
+   disclaimer; `biz.slot_pnl` doesn't project those columns. Either extend the
+   Task-7 view + SlotPnl + footer, or amend the spec.
+
+Also: confirm where the canonical agency workbook (`TalkFile_루템 편성 공유.xlsx`,
+SHA-256 `7db343a6…39c39`) lives — the Downloads copy disappeared 2026-07-03.
+
+## Accepted-Minor roll-up (final review, cross-cutting seat's triage)
+
+All triaged accept_documented — full 21-item list with reasons in the ledger.
+Notable: TRUNCATE fence asymmetry on non-immutable tables (privilege posture
+covers), PostgREST max_rows=1000 future truncation, channels name_ko=code
+cosmetic seeding, KRW 억-boundary rendering gap (99,995,000–99,999,999 →
+"10000만원"), checklist CSV Korean-Excel re-save encoding, planned-slot detail
+section titled "결과 (잠정)", AppConfig force-unwrap generic crash messages,
+month labels "2026년 01월", empty-state/loading polish.
+
+## Resume protocol (next session, in order)
+
+1. `supabase start` if down (Docker via DMG workaround). Ports: REST 54321,
+   DB `postgresql://postgres:postgres@127.0.0.1:54322/postgres`, Studio 54323.
+   Users: `user1@evidence-ledger.local` / `user2@…` (`test-password-1/2`,
+   LOCAL DEV ONLY). **`supabase db reset` silently wipes auth.users** — re-seed
+   via `scripts/seed_users.sh` (posture tests are seeding-independent by design).
+2. `scripts/db_test.sh` → 37/37; `scripts/import_test.sh` → 64/64;
+   `SIM_DEVICE="iPhone 17 Pro" scripts/ci_local.sh` for the full lane (no plain
+   "iPhone 17" device exists on this machine).
+3. T14 owner gate (agenda above) — includes the T16 Step 6 acceptance run and
+   possibly a formula migration + re-import, then the agency load lane.
+4. After T14: merge decision for phase1-foundation → main
+   (superpowers:finishing-a-development-branch), then Phase 2 planning.
+
+## Environment cautions
+
+- **User-interrupting the main conversation can kill in-flight background
+  agents silently** (import fixer died at 18:58 2026-07-03 with complete green
+  work in the tree; salvaged by controller after owner approval — check
+  `git status` + suites before assuming loss).
+- Simulator typing drops characters — use clipboard paste (cmd+v) for
+  credentials. xcodebuild test may boot a second simulator instance; shut down
+  duplicates before interactive work (`xcrun simctl list devices | grep Booted`).
+- The harness action-safety classifier can block stack restarts (shared infra)
+  — owner runs `supabase stop && supabase start` or grants inline.
+- `.superpowers/` is git-excluded — recover from `git log` + this handoff.
+- Real workbook: `~/Desktop/Homes/홈쇼핑분석.xlsx` (year 2026 verified). NEVER
+  commit real data (`data/`, `*.xlsx` gitignored).
+- Apple Developer enrollment still pending (T16 device install → 7-day free
+  provisioning; Simulator path fine).

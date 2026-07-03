@@ -10,4 +10,16 @@ that gets graded against reality.
 — the approved design (architecture, data model, trust fences, learning loop,
 build phases).
 
-Status: design approved 2026-07-02; implementation not started.
+사용 설명서: [docs/MANUAL.md](docs/MANUAL.md) — 사용자용 (한국어).
+
+Status: Phase 1 진행 중 — DB 스키마·가져오기 파이프라인 완성 및 검증(테스트 그린), 화면(iOS)은 로그인·조회(방송 목록·상세, PPL 월별)까지 개발·검증 완료(합성 데이터). 실데이터 반영은 소유자 승인 게이트(T14) 대기.
+
+## Quickstart (local dev)
+
+    brew install supabase/tap/supabase xcodegen && brew install --cask docker
+    supabase start                         # local stack
+    scripts/seed_users.sh <pw1> <pw2>      # the two accounts
+    scripts/ci_local.sh                    # db + import + ios tests
+    cd ios/EvidenceLedger && xcodegen generate && open EvidenceLedger.xcodeproj
+
+Status: Phase 1 (foundation) — see docs/superpowers/plans/2026-07-02-phase1-foundation.md

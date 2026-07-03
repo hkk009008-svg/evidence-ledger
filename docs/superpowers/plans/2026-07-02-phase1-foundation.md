@@ -273,14 +273,16 @@ def db():
     with psycopg.connect(ADMIN_DSN, autocommit=True) as admin:
         admin.execute(f"CREATE DATABASE {name}")
     dsn = f"postgresql://postgres:postgres@{PGHOST}:{PGPORT}/{name}"
-    conn = psycopg.connect(dsn, autocommit=True)
+    conn = None
     try:
+        conn = psycopg.connect(dsn, autocommit=True)  # inside try: a failed connect must still drop the DB
         assert MIGRATIONS, "no migration files found — did Task 3 create them?"
         for mig in MIGRATIONS:
             conn.execute(mig.read_text())  # no params → multi-statement OK in psycopg3
         yield conn
     finally:
-        conn.close()
+        if conn is not None:
+            conn.close()
         with psycopg.connect(ADMIN_DSN, autocommit=True) as admin:
             admin.execute(f"DROP DATABASE {name} WITH (FORCE)")
 ```
@@ -606,6 +608,11 @@ create table biz.broadcast_results (
   constraint correction_requires_reason check (supersedes_id is null or reason is not null)
 );
 
+-- one chain per slot: a second ROOT result for the same slot would give
+-- latest_results two heads and double-count P&L (Codex verification finding)
+create unique index one_root_result_per_slot
+  on biz.broadcast_results(slot_id) where supersedes_id is null;
+
 -- immutability: corrections are NEW revisions, never edits (spec §4.1)
 create or replace function biz.block_mutation() returns trigger
 language plpgsql as $$
@@ -616,6 +623,27 @@ end $$;
 create trigger broadcast_results_immutable
   before update or delete on biz.broadcast_results
   for each row execute function biz.block_mutation();
+
+-- a supersede must stay within its slot: cross-slot supersede would silently
+-- orphan the target slot in latest_results (review finding, Task 5)
+create or replace function biz.enforce_same_slot_supersede() returns trigger
+language plpgsql as $$
+declare
+  target_slot bigint;
+begin
+  if new.supersedes_id is not null then
+    select slot_id into target_slot from biz.broadcast_results where id = new.supersedes_id;
+    if target_slot is distinct from new.slot_id then
+      raise exception 'cross-slot supersede forbidden: slot % cannot supersede a result of slot %',
+        new.slot_id, target_slot;
+    end if;
+  end if;
+  return new;
+end $$;
+
+create trigger broadcast_results_same_slot_supersede
+  before insert on biz.broadcast_results
+  for each row execute function biz.enforce_same_slot_supersede();
 
 -- "latest" = the revision no other revision supersedes (head of chain, spec §4.1)
 create view biz.latest_results as
@@ -887,6 +915,11 @@ Expected: FAIL — `relation "biz.slot_pnl" does not exist`.
 -- migration 5: derived metrics — VIEWS ONLY, single formula source (spec §4.1)
 -- FORMULA STATUS: initial hypothesis pending import parity adjudication (spec §9.4).
 -- Any change to these formulas after parity review is a new migration + test update.
+-- KNOWN HYPOTHESIS LIMITS (resolve at parity, Task 14):
+--   * 정액 slots: commission_rate is NULL → commission_revenue/operating_profit NULL
+--     (their commission lives in fixed_fee; workbook parity decides the real formula).
+--   * ppl_monthly compares air-month (allocations) to pay-month (payments): a nonzero
+--     diff can be payment-timing lag, not a data error — owner adjudicates semantics.
 
 create view biz.slot_pnl as
 with alloc as (
@@ -922,7 +955,8 @@ select
     - coalesce(a.ppl_allocated, 0)
     - ((r.net_amount::numeric / nullif(s.sale_price,0)) * coalesce(s.set_cost, 0))
     - (r.net_amount * coalesce(s.vendor_fee_rate, 0))           as operating_profit,
-  -- B.E.P: gross needed for zero profit ÷ target (proxy, parity-gated)
+  -- B.E.P: NET amount needed for zero profit ÷ target (net-basis proxy, parity-gated;
+  -- note target_amount is gross-basis — mixed bases pending parity adjudication)
   case
     when s.commission_rate is null or s.commission_rate = 0 then null
     else (
@@ -1056,13 +1090,16 @@ create table trust.evidence (
   created_at     timestamptz not null default now()
 );
 
--- chain computed server-side; client-supplied values are ignored/overwritten
+-- chain AND content hash computed server-side; ALL client-supplied hash values
+-- are ignored/overwritten — the chain is bound to the stored payload itself
+-- (Codex finding: a client-supplied sha proves sequence, not payload integrity)
 create or replace function trust.evidence_chain() returns trigger
 language plpgsql as $$
 declare
   prev text;
 begin
   select chain_hash into prev from trust.evidence order by id desc limit 1;
+  new.content_sha256 := encode(digest(new.payload::text, 'sha256'), 'hex');
   new.prev_hash  := prev;
   new.chain_hash := encode(digest(coalesce(prev, '') || new.content_sha256, 'sha256'), 'hex');
   return new;
@@ -1082,11 +1119,20 @@ create trigger evidence_append_only
   before update or delete on trust.evidence
   for each row execute function trust.block_mutation();
 
--- serialize inserts so the chain never forks (2-user scale: contention irrelevant)
+-- TRUNCATE bypasses row triggers — block it too (review finding, Task 8)
+create trigger evidence_no_truncate
+  before truncate on trust.evidence
+  for each statement execute function trust.block_mutation();
+
+-- serialize inserts so the chain never forks. ADVISORY lock, not LOCK TABLE:
+-- the INSERT already holds RowExclusive on the table before this trigger fires,
+-- so LOCK TABLE IN EXCLUSIVE MODE is a lock upgrade → deadlock under real
+-- concurrency (proven by the two-connection race test). An advisory xact lock
+-- is acquired fresh — the second writer waits instead of deadlocking.
 create or replace function trust.evidence_lock() returns trigger
 language plpgsql as $$
 begin
-  lock table trust.evidence in exclusive mode;
+  perform pg_advisory_xact_lock(hashtextextended('trust.evidence', 0));
   return new;
 end $$;
 
@@ -1218,20 +1264,25 @@ Expected: FAIL — `function biz.record_slot(jsonb) does not exist`.
 -- Entity resolution: canonical code/name first, then approved alias; unknown = HARD error
 -- always (an unknown entity means the merge checklist missed it — never guess).
 
+-- precedence must be EXPLICIT: UNION ALL without ORDER BY has no cross-branch
+-- order guarantee — a planner flip could let an alias shadow the canonical row
+-- (empirically demonstrated in review; hence the prec key).
 create or replace function biz.resolve_channel(p_code text) returns bigint
 language sql stable as $$
-  select id from biz.channels where code = p_code
-  union all
-  select entity_id from biz.entity_aliases where entity_type='channel' and alias = p_code
-  limit 1
+  select id from (
+    select id, 0 as prec from biz.channels where code = p_code
+    union all
+    select entity_id, 1 from biz.entity_aliases where entity_type='channel' and alias = p_code
+  ) c order by prec limit 1
 $$;
 
 create or replace function biz.resolve_product(p_name text) returns bigint
 language sql stable as $$
-  select id from biz.products where name_ko = p_name
-  union all
-  select entity_id from biz.entity_aliases where entity_type='product' and alias = p_name
-  limit 1
+  select id from (
+    select id, 0 as prec from biz.products where name_ko = p_name
+    union all
+    select entity_id, 1 from biz.entity_aliases where entity_type='product' and alias = p_name
+  ) p order by prec limit 1
 $$;
 
 create or replace function biz.record_slot(p jsonb) returns jsonb
@@ -1789,7 +1840,7 @@ git commit -m "feat(import): synthetic fixture generator + pure workbook parser 
 - Produces:
   - `propose_merges.propose(rows: list[BroadcastRow]) -> list[MergeRow]` — `MergeRow` dataclass: `entity_type ('channel'|'product'|'tv_show'|'producer'), canonical_suggestion, variant, decision ('' initially), note`.
   - `propose_merges.write_checklist(merges, path)` / `read_checklist(path)` — CSV with UTF-8 BOM, columns `entity_type,canonical,variant,decision,note`. **Owner fills `decision` with `MERGE` / `KEEP`** (KEEP = the variant is its own canonical entity). `read_checklist` raises `ValueError` listing rows whose decision is blank — the import cannot run on an unsigned checklist (spec §9.2).
-- Grouping rule: two raw strings are merge candidates when their space-stripped forms match, one is a prefix of the other (`GS`/`GS입고`, `488`/`488스튜디오`, `재방`/`재방(15회)` — the dominant real-data pattern), or `difflib.SequenceMatcher.ratio() >= 0.8` on space-stripped forms. Over-grouping is safe: the owner's `KEEP` decision splits a wrong group. The most frequent spelling becomes `canonical_suggestion`.
+- Grouping rule: two raw strings are merge candidates when their space-stripped forms match, one is a prefix of the other (`GS`/`GS입고`, `488`/`488스튜디오`, `재방`/`재방(15회)` — the dominant real-data pattern), or `difflib.SequenceMatcher.ratio() >= 0.66` on space-stripped forms. (Threshold ratified at 0.66 during execution: the spec §2 requires 잘살면좋자나 ≡ 잘살면 좋잖아 to group, and that pair scores 0.667 — the originally drafted 0.8 contradicted the plan's own test.) Over-grouping is safe: the owner's `KEEP` decision splits a wrong group. The most frequent spelling becomes `canonical_suggestion`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -2424,7 +2475,11 @@ targets:
   EvidenceLedger:
     type: application
     platform: iOS
-    sources: [Sources]
+    sources:
+      # Config.sample.plist is a placeholder template, never read at runtime —
+      # keep it in the repo but out of the app's Resources build phase (T15 review fix).
+      - path: Sources
+        excludes: ["Config.sample.plist"]
     dependencies:
       - package: Supabase
         product: Supabase
@@ -2506,14 +2561,13 @@ struct EvidenceLedgerApp: App {
                 if isAuthenticated {
                     ContentTabs()
                 } else {
-                    LoginView(onLogin: { isAuthenticated = true })
+                    LoginView()
                 }
             }
             .task {
+                // T15 review fix: session-driven — .signedOut must flip isAuthenticated false.
                 for await state in Supa.client.auth.authStateChanges {
-                    if [.initialSession, .signedIn].contains(state.event) {
-                        isAuthenticated = state.session != nil
-                    }
+                    isAuthenticated = state.session != nil
                 }
             }
         }
@@ -2533,7 +2587,6 @@ struct ContentTabs: View {
 import SwiftUI
 
 struct LoginView: View {
-    let onLogin: () -> Void
     @State private var email = ""
     @State private var password = ""
     @State private var errorMessage: String?
@@ -2564,8 +2617,8 @@ struct LoginView: View {
         busy = true
         defer { busy = false }
         do {
+            // On success the auth stream emits .signedIn, which flips isAuthenticated (T15 review fix).
             _ = try await Supa.client.auth.signIn(email: email, password: password)
-            onLogin()
         } catch {
             errorMessage = "로그인 실패: \(error.localizedDescription)"
         }
@@ -2999,6 +3052,100 @@ cd /Users/hyungkoookkim/evidence-ledger
 git add ios/EvidenceLedger README.md
 git commit -m "feat(ios): read-only browse — 방송 실적 list/detail + PPL 월별 (Phase 1 complete)"
 ```
+
+### Task 17: Agency-schedule workbook parser (편성 공유 family — propose-only, no DB writes)
+
+**Added 2026-07-03.** A second external data source arrived: an agency-shared PPL
+schedule workbook (`TalkFile_루템 편성 공유.xlsx` family — versioned snapshot sheets
+of the forward PPL/broadcast schedule, with per-placement costs and agencies).
+Full analysis: `docs/data-sources/2026-07-03-agency-schedule-analysis.md`;
+profiling instrument: `import/profile_agency_workbook.py`. This task builds the
+parser + entity-vocab proposal lane ONLY. Loading real agency data into the DB is
+NOT in this task — it is batched into the Task 14 owner gate (same gate as the
+internal real import; owner questions listed in the analysis doc §8).
+
+**Files:**
+- Create: `import/parse_agency_schedule.py`
+- Create: `import/tests/make_agency_fixture.py`
+- Create: `import/tests/test_parse_agency_schedule.py`
+
+**Interfaces:**
+- Consumes: nothing from the DB (pure Python, like Task 11).
+- `make_agency_fixture.build(path: pathlib.Path) -> None` — synthetic workbook
+  (NO real data) replicating the real quirks: ≥3 snapshot sheets across 2
+  families (e.g. `테스트A 0102`, `테스트A 0105`, `테스트B 0105 및 부가` with an
+  `아이템` column); header row at r2 in one sheet and r3 in another; one sheet
+  with duplicated `홈쇼핑` header columns; rows covering — year-bug (datetime cell
+  stored with prior year whose weekday annotation proves the next year),
+  far-forward booking (correct stored year ~9 months out, must NOT be
+  "corrected"), overnight string date `01/16->17` with `요일` `금->토` and a
+  `2500`-style time, `NO PPL` row, noise-token broadcast cell (`삭제됨`),
+  package-deal note (`01/17+01/25`), 보상건-style row with NULL cost, PPL name
+  with embedded qualifier (`드라마X (12/31)`), one whole-row one-column shift
+  (cost landing in the agency column).
+- `parse_agency_schedule.parse(path: pathlib.Path) -> AgencyParseOutput`, dataclasses:
+  - `AgencyParseOutput(snapshots: list[SnapshotSheet], collapsed: list[AgencyPlacementRow], anomalies: list[Anomaly])`
+  - `SnapshotSheet(sheet_name, family, snapshot_date: datetime.date | None, n_rows)`
+  - `AgencyPlacementRow(source_ref, family, item_raw, air_date: datetime.date | None,
+    overnight: bool, weekday_ok: bool, ppl_show_raw, ppl_qualifier, channel_raw,
+    start_time_raw, company_raw, issue_raw, cost: int | None, agency_raw,
+    note_raw, snapshot_date)` — `source_ref` = `<sheet>!r<row>` (provenance
+    convention from Task 5 fixtures).
+  - `Anomaly(source_ref, kind, detail)` — kinds at minimum: `year_ambiguous`,
+    `column_shift_suspect`, `noise_channel_token`, `non_numeric_cost`,
+    `sheet_unparseable` (no header row found), `same_snapshot_date_tie` (two+
+    sheets in a family collapse to the same `snapshot_date` — T17 review fix),
+    `unparseable_date` (non-blank 날짜 cell yielding no date → row excluded from
+    `collapsed`, so this anomaly is its only trace — overclaim-review fix).
+- Snapshot date from sheet name `MMDD` (Dec → prior year); rows resolve years via
+  weekday annotation + snapshot-date prior window (air dates fall in
+  `[snapshot−45d, snapshot+400d]`); a datetime whose weekday matches neither the
+  stored year nor a window-consistent correction → `weekday_ok=False` + anomaly,
+  never silently guessed.
+- Times `≥2400` normalize to next-day `HH−24:MM` with `overnight=True`.
+- Collapse rule (amended 2026-07-03 — the original wording was ambiguous and was
+  reasonably read as "latest sheet only"): `collapsed` holds the **latest MENTION
+  of every slot key ever observed** — for each slot key `(air_date, channel_raw
+  normalized-upper, start_time)` within a family, take the row from the newest
+  snapshot that contains that key. Historical slots that dropped out of later
+  forward-schedules KEEP their last-mentioned version (they carry the cost
+  evidence for past months — the reconciliation value of this source). Expected
+  magnitude on the real workbook: one collapsed row per historical slot key
+  PER FAMILY — measured 1,026 after the 9602f5c date-variant fix (initial
+  measure 1,014 = 879 global-distinct keys + 135 keys legitimately shared
+  across the two families via 알부민↔PS reschedule swaps), not the ~339
+  rows of the final sheets alone. (An earlier "~765" note here came from the
+  family-AGNOSTIC `uniq_slots` metric in profile_agency_workbook.py — wrong
+  instrument for a family-scoped rule.) Rows superseded by a newer
+  mention of the same key remain in `snapshots` only.
+- Entity-vocab extraction for the Task 12 checklist lane: expose
+  `entity_streams(output) -> dict[str, list[str]]` with keys `channel`
+  (broadcast-prefix tokens + company codes), `producer` (agency column),
+  `tv_show` (PPL names, qualifier stripped) — consumable by
+  `propose_merges._group()` (source-agnostic by design, Task 12).
+- CLI (propose-only, mirrors Task 13 orchestrator conventions):
+  `python import/parse_agency_schedule.py <xlsx> --out-dir data/agency/` writes
+  `agency_merges.csv` (via `propose_merges.write_checklist`),
+  `agency_placements.csv` (collapsed rows), `agency_anomalies.csv`. All outputs
+  under `data/` (gitignored). **No DB connection imports anywhere in this module.**
+
+- [ ] **Step 1 (TDD):** `test_parse_agency_schedule.py` against the synthetic
+  fixture — minimum tests: snapshot-date-from-name (incl. December→prior-year);
+  header-drift mapping (r2/r3 + duplicated 홈쇼핑 header); year-bug corrected via
+  weekday+window; far-forward booking untouched; overnight string + 2500 time
+  normalization; latest-snapshot-wins (updated row supersedes, dropped row
+  absent from collapsed); NO-PPL row yields `ppl_show_raw=None` but keeps the
+  slot; noise token → anomaly not channel; shifted row → `column_shift_suspect`
+  (cost NOT swallowed into agency vocab); qualifier stripped into
+  `ppl_qualifier`; `entity_streams` groups feed `propose_merges` roundtrip.
+- [ ] **Step 2:** implement parser to green; run `bash scripts/import_test.sh`
+  (existing tests must stay green).
+- [ ] **Step 3:** CLI propose-only run wiring + checklist write; self-review; commit.
+
+**Global-constraint notes:** real workbook NEVER committed (fixtures synthetic,
+generated by committed script); pure-Python task — no migrations, no RPC calls;
+validation stance follows the Task 12/13 lane (owner-signed checklist before any
+future load).
 
 ---
 

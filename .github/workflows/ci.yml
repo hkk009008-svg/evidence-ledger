@@ -1,0 +1,196 @@
+# CI for evidence-ledger (Python lanes only). Four verification jobs run in
+# parallel on push/PR; all must pass for the workflow to succeed.
+#
+# Single source of truth for the smoke invariants: scripts/ci_smoke.py — if the
+# invariants change, update that script + ARCHITECTURE.md §15 together.
+#
+# Lanes:
+#   - smoke           — governance gates + project runtime smoke (ci_smoke.py).
+#   - pytest-unit     — unit tests for the governance gate scripts, plus the
+#                       --runxfail pin-execution step and the no-ceremony detector.
+#   - import-hermetic — the 3 hermetic import-pipeline suites (no DB required).
+#   - db-tests        — pytest db/tests against a live local Supabase stack
+#                       (Postgres 54322 + GoTrue 54321 via `supabase start`).
+#
+# Scope intentionally NOT included:
+#   - Linting (ruff, swiftlint)     - Deployment / release / changelog workflows
+#   - Code coverage reporting       - Matrix builds
+#   - iOS/macOS: omitted per adaptation decision #7 (no paid macOS runner);
+#     iOS tests stay local in scripts/ci_local.sh — see the commented stub at
+#     the bottom of this file.
+#
+# Action majors pinned at v6 (Node-24 runtimes, per GitHub's 2026-06-16 forcing).
+#
+# Security review:
+#   - No untrusted-input interpolation in `run:` blocks.
+#   - Only ${{ github.workflow }} + ${{ github.ref }} appear in the concurrency
+#     group key (the canonical GitHub pattern); ref is not used in any shell command.
+#   - No reference to github.event.*, github.head_ref, or commit messages.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    name: ci_smoke (governance gates + runtime invariants)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # check_arch_freshness resolves a merge-base: full history required.
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: 'pip'
+
+      - name: Install dependencies
+        # BOTH files: requirements-dev.txt supplies the test runner; the
+        # project-runtime half of ci_smoke.py imports the import-pipeline deps
+        # (psycopg, openpyxl), which live in import/requirements.txt.
+        run: pip install -r requirements-dev.txt -r import/requirements.txt
+
+      - name: Run ci_smoke (single source of truth for §15 invariants)
+        run: python scripts/ci_smoke.py
+
+  pytest-unit:
+    name: pytest tests/unit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: 'pip'
+
+      - name: Install dependencies
+        # BOTH files: tests/unit/test_imports_smoke.py imports the import-pipeline
+        # modules, which need psycopg + openpyxl from import/requirements.txt
+        # (maiden-run failure 2026-07-04: ModuleNotFoundError without them).
+        run: pip install -r requirements-dev.txt -r import/requirements.txt
+
+      - name: Run unit tests
+        run: python -m pytest tests/unit --tb=short -q
+
+      - name: Execute strict-xfail regression pins (--runxfail)
+        # ADR-027 FIX-2: run any strict-xfail regression pins with --runxfail so a
+        # landed fix (XPASS) fails CI rather than passing silently. This step also
+        # satisfies check_no_ceremony R4, which hard-fails unless a workflow file
+        # runs pytest with --runxfail — do NOT remove or rename the flag.
+        run: python -m pytest tests/unit --runxfail -q
+
+      - name: Run no-ceremony detector (ADR-028)
+        run: python scripts/check_no_ceremony.py
+
+  import-hermetic:
+    name: pytest import/tests (hermetic suites only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: 'pip'
+
+      - name: Install import-pipeline dependencies
+        run: pip install -r import/requirements.txt
+
+      - name: Run hermetic import tests
+        # Only the 4 hermetic suites run here (pure parse/match/propose logic
+        # on generated fixtures). test_load_staging.py, test_import_end_to_end.py
+        # and test_agency_load.py are EXCLUDED: all hardcode the live local
+        # Supabase DSN (postgresql://postgres:postgres@127.0.0.1:54322) and need
+        # the running stack — locally they run via scripts/import_test.sh.
+        run: >-
+          python -m pytest
+          import/tests/test_parse_workbook.py
+          import/tests/test_parse_agency_schedule.py
+          import/tests/test_propose_merges.py
+          import/tests/test_load_agency_unit.py
+          --tb=short -q
+
+  db-tests:
+    name: pytest db/tests (live local Supabase stack)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: 'pip'
+
+      - name: Install test dependencies
+        # import/requirements.txt carries everything db/tests needs:
+        # pytest (runner) + psycopg[binary] (db/tests/conftest.py).
+        run: pip install -r import/requirements.txt
+
+      - uses: supabase/setup-cli@v1
+        with:
+          # Pinned to the version the local stack was verified against.
+          # 'latest' resolves via unauthenticated GitHub API and was
+          # rate-limited out on the maiden run (2026-07-04); the token is
+          # passed for the same reason.
+          version: 2.109.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Start local Supabase stack
+        # Provides Postgres on 54322 (ADMIN_DSN in db/tests/conftest.py) and
+        # GoTrue on 54321 (probed by db/tests/test_auth_posture.py). Migrations
+        # are NOT applied to the default database here: the conftest `db`
+        # fixture creates a fresh database per test and applies
+        # supabase/migrations/*.sql itself.
+        run: supabase start
+
+      - name: Run db tests
+        # No repo secrets and no seeded users required: test_auth_posture.py
+        # deliberately probes with inputs guaranteed to fail auth and uses the
+        # public local demo anon key (see its module docstring), and every other
+        # suite goes through the conftest `db` fixture against the stack's
+        # default postgres/postgres superuser. scripts/seed_users.sh is a
+        # local-operator convenience, intentionally NOT a CI dependency — if a
+        # future test ever needs seeded users, seed them in an explicit step
+        # here rather than skipping silently.
+        run: python -m pytest db/tests --tb=short -q
+
+  # ios-tests: OMITTED per adaptation decision #7 — no paid macOS runner is
+  # budgeted for this repo, so iOS unit/UI tests stay in the local harness:
+  # scripts/ci_local.sh runs xcodebuild against the XcodeGen-generated project
+  # (ios/EvidenceLedger) on the developer machine. If a macOS runner is ever
+  # budgeted, add a macos-latest job here mirroring that xcodebuild invocation.
+  # ios-tests:
+  #   runs-on: macos-latest
+  #   steps:
+  #     - uses: actions/checkout@v6
+  #     - run: brew install xcodegen && (cd ios/EvidenceLedger && xcodegen generate)
+  #     - run: |
+  #         xcodebuild -project ios/EvidenceLedger/EvidenceLedger.xcodeproj \
+  #           -scheme EvidenceLedger \
+  #           -destination "platform=iOS Simulator,name=iPhone 17" test
