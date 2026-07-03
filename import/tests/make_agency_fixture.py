@@ -1,0 +1,178 @@
+"""Builds a synthetic agency-schedule workbook (편성 공유 family). NO real data.
+
+Replicates the quirks documented in
+docs/data-sources/2026-07-03-agency-schedule-analysis.md §4-5:
+  - 3 snapshot sheets across 2 families, header row at r2 in one sheet and r3
+    in another
+  - a sheet with duplicated 홈쇼핑 header columns (company appears twice)
+  - a sheet with BOTH 홈쇼핑 방송 and a separate bare 홈쇼핑 header (company,
+    not a broadcast duplicate -- distinct from the duplicated-bare-홈쇼핑 case)
+  - year-entry bug (weekday-corrected) vs. far-forward booking (untouched)
+  - overnight string date with 요일 X->Y and a >=2400 time
+  - NO PPL row, noise-token broadcast cell, package-deal note
+  - 보상건-style NULL-cost row
+  - PPL name with embedded qualifier
+  - whole-row one-column shift (cost lands in the agency column)
+  - latest-snapshot-wins collapse (a slot updated between snapshots, and a
+    slot present only in the earlier snapshot)
+"""
+import datetime
+import pathlib
+
+import openpyxl
+
+# ---------------------------------------------------------------------------
+# Sheet 1: 테스트A 0102 — snapshot 2026-01-02, header at row 2, plain columns.
+# ---------------------------------------------------------------------------
+SHEET1_HEADER = ["날짜", "요일", "PPL 명", "종료시간", "홈쇼핑 방송", "홈쇼핑사", "비용", "대행사"]
+
+# This slot is present in 0102 but ABSENT from 0105 -> earlier-snapshot-only,
+# must survive in `snapshots` but NOT appear in `collapsed`.
+SHEET1_DROPPED_SLOT = [
+    datetime.datetime(2026, 1, 3), "토", "새아침드라마", "09:00", "NS 0900", "농", 1200, "유안",
+]
+# This slot is present in BOTH 0102 and 0105 with a DIFFERENT cost in 0105 ->
+# latest-snapshot-wins: the 0105 version must be the one in `collapsed`.
+SHEET1_SUPERSEDED_SLOT_OLD = [
+    datetime.datetime(2026, 1, 4), "일", "장수의품격", "10:00", "GS 1000", "지", 2000, "이안",
+]
+
+SHEET1_ROWS = [SHEET1_DROPPED_SLOT, SHEET1_SUPERSEDED_SLOT_OLD]
+
+# ---------------------------------------------------------------------------
+# Sheet 2: 테스트A 0105 — snapshot 2026-01-05, header at row 3 (drift), adds
+# 이슈사항 (issue notes -- appears only in later sheets per analysis §5.3).
+# Same family as sheet 1 -> supersede/collapse together.
+# ---------------------------------------------------------------------------
+SHEET2_HEADER = ["날짜", "요일", "PPL 명", "종료시간", "홈쇼핑 방송", "이슈사항", "홈쇼핑사", "비용", "대행사"]
+
+# Row shape: 날짜, 요일, PPL 명, 종료시간, 홈쇼핑 방송, 이슈사항, 홈쇼핑사, 비용, 대행사
+
+# Updated version of the slot from sheet 1 (same air_date/channel/start_time,
+# different cost) -> this row wins the collapse.
+SHEET2_SUPERSEDED_SLOT_NEW = [
+    datetime.datetime(2026, 1, 4), "일", "장수의품격", "10:00", "GS 1000", "", "지", 2500, "이안",
+]
+# Year-entry bug: cell stores 2025 but 요일=목 only matches if the date is
+# actually 2026-01-08 (Thu). 2025-01-08 was a Wednesday.
+SHEET2_YEAR_BUG = [
+    datetime.datetime(2025, 1, 8), "목", "채널A 밤하늘의별", "11:00", "KT 1100", "", "케이", 1800, "센",
+]
+# Far-forward booking: correct stored year, ~9 months out from snapshot
+# (2026-01-05) -> weekday matches the STORED year already; must NOT be
+# "corrected" to a later year.
+SHEET2_FAR_FORWARD = [
+    datetime.datetime(2026, 10, 6), "화", "가을특집드라마", "12:00", "SK 1200", "", "에스", 3000, "미디어레인",
+]
+# Overnight string date + overnight weekday annotation + a >=2400 time
+# (2500 = 25:00 = next-day 01:00).
+SHEET2_OVERNIGHT = [
+    "01/16->17", "금->토", "심야PPL드라마", "2500", "SSG 2500", "", "슥", 900, "유림",
+]
+# NO PPL row: broadcast slot airs with no PPL feed.
+SHEET2_NO_PPL = [
+    datetime.datetime(2026, 1, 9), "금", "NO PPL", "", "LT 1400", "", "롯", None, "",
+]
+# Noise-token broadcast cell: must classify as noise, not as a channel.
+SHEET2_NOISE = [
+    datetime.datetime(2026, 1, 10), "토", "정체불명방송", "13:00", "삭제됨", "", "", None, "",
+]
+# Package-deal note: one negotiated amount covering several air dates, held
+# in 이슈사항 (matches real-file pattern of package notes as free text).
+SHEET2_PACKAGE = [
+    datetime.datetime(2026, 1, 17), "토", "패키지드라마", "14:00", "CJ 1400", "01/17+01/25", "씨", 4500, "웨일즈",
+]
+# 보상건 (compensation) row: cost NULL by design, not missing data.
+SHEET2_COMPENSATION = [
+    datetime.datetime(2026, 1, 11), "일", "보상건 재편성", "15:00", "NS 1500", "", "농", None, "디엔",
+]
+# PPL name with embedded qualifier (original-air date of the rerun segment).
+SHEET2_QUALIFIER = [
+    datetime.datetime(2026, 1, 12), "월", "드라마X (12/31)", "16:00", "HNS 1600", "", "홈앤", 1600, "아이원",
+]
+# Plain (non-string) date, weekday-consistent, no overnight date/weekday
+# annotation -- but the broadcast cell's OWN time token is >=2400. This must
+# still yield overnight=True + next-day HH-24:MM, independent of the date
+# cell's overnight signal (real-file rows like "NS 2500" on a plain datetime
+# date -- 298/686 such rows were missed before this was wired through).
+SHEET2_PLAIN_DATE_LATE_TIME = [
+    datetime.datetime(2026, 1, 13), "화", "심야단독쇼", "17:00", "NS 2500", "", "농", 2000, "센",
+]
+
+SHEET2_ROWS = [
+    SHEET2_SUPERSEDED_SLOT_NEW, SHEET2_YEAR_BUG, SHEET2_FAR_FORWARD, SHEET2_OVERNIGHT,
+    SHEET2_NO_PPL, SHEET2_NOISE, SHEET2_PACKAGE, SHEET2_COMPENSATION, SHEET2_QUALIFIER,
+    SHEET2_PLAIN_DATE_LATE_TIME,
+]
+
+# ---------------------------------------------------------------------------
+# Sheet 3: 테스트B 0105 및 부가 — snapshot 2026-01-05, DIFFERENT family
+# ("테스트B"), header at row 2, 아이템 column present, duplicated 홈쇼핑
+# header (H2 and I2 both literally "홈쇼핑"), plus a whole-row one-column
+# shift (cost lands in the agency column, agency column holds issue text).
+# ---------------------------------------------------------------------------
+SHEET3_HEADER = [
+    "아이템", "날짜", "요일", "PPL 명", "종료시간", "홈쇼핑", "홈쇼핑", "비용", "대행사",
+]
+# Note: two literal "홈쇼핑" headers -- first (index 5, col F) is the
+# broadcast column (channel+time string like "NS 0530"); second (index 6,
+# col G) is the company short-code column. Both are labelled "홈쇼핑".
+
+SHEET3_NORMAL = [
+    "테스트B", datetime.datetime(2026, 1, 6), "화", "부가아이템쇼", "17:00", "NS 1700", "농", 2200, "센",
+]
+# Whole-row one-column shift: everything shifted one column to the right of
+# where it belongs, so 비용 (numeric) lands in the 대행사 column, and the
+# 대행사 column's issue-text ("NS 불가") lands where cost should read -- i.e.
+# the row's actual cell-by-cell values: 홈쇼핑(company) cell holds issue text,
+# 비용 cell is empty/non-numeric, 대행사 cell holds a bare number.
+SHEET3_SHIFTED = [
+    "테스트B", datetime.datetime(2026, 1, 7), "수", "이동아이템쇼", "18:00", "GS 1800", "NS 불가", None, 1600,
+]
+
+SHEET3_ROWS = [SHEET3_NORMAL, SHEET3_SHIFTED]
+
+# ---------------------------------------------------------------------------
+# Sheet 4: 테스트C 0109 — snapshot 2026-01-09, its OWN family (isolated from
+# 테스트A's collapse/supersede tests). Header drift variant seen on real
+# sheets (e.g. "알부민 1226 오전"): BOTH "홈쇼핑 방송" (broadcast string) AND a
+# separate bare "홈쇼핑" (company code) headers present -- NOT a
+# duplicated-bare-홈쇼핑 pair. The bare 홈쇼핑 column must map to company, not
+# collide with the broadcast column (regression fixture for a header-mapping
+# bug found against the real workbook).
+# ---------------------------------------------------------------------------
+SHEET4_HEADER = ["날짜", "요일", "PPL 명", "종료시간", "홈쇼핑 방송", "홈쇼핑", "비용", "대행사"]
+SHEET4_ROWS = [
+    [datetime.datetime(2026, 1, 9), "금", "동거동락", "18:00", "SK 1800", "에스", 2600, "이안"],
+]
+
+
+def _write_sheet(ws, header, header_row, rows):
+    for _ in range(header_row - 1):
+        ws.append([])
+    ws.append(header)
+    for row in rows:
+        ws.append(list(row))
+
+
+def build(path: pathlib.Path) -> None:
+    wb = openpyxl.Workbook()
+    ws1 = wb.active
+    ws1.title = "테스트A 0102"
+    _write_sheet(ws1, SHEET1_HEADER, header_row=2, rows=SHEET1_ROWS)
+
+    ws2 = wb.create_sheet("테스트A 0105")
+    _write_sheet(ws2, SHEET2_HEADER, header_row=3, rows=SHEET2_ROWS)
+
+    ws3 = wb.create_sheet("테스트B 0105 및 부가")
+    _write_sheet(ws3, SHEET3_HEADER, header_row=2, rows=SHEET3_ROWS)
+
+    ws4 = wb.create_sheet("테스트C 0109")
+    _write_sheet(ws4, SHEET4_HEADER, header_row=2, rows=SHEET4_ROWS)
+
+    wb.save(path)
+
+
+if __name__ == "__main__":
+    import sys
+    build(pathlib.Path(sys.argv[1]))

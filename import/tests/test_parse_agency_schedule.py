@@ -1,0 +1,238 @@
+import datetime
+import pathlib
+import sys
+
+import pytest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+from propose_merges import _group, write_checklist, MergeRow  # noqa: E402
+import make_agency_fixture  # noqa: E402
+from parse_agency_schedule import (  # noqa: E402
+    parse, sheet_snapshot_date, entity_streams, AgencyParseOutput,
+)
+
+
+@pytest.fixture(scope="module")
+def fixture_path(tmp_path_factory):
+    p = tmp_path_factory.mktemp("wb") / "agency_fixture.xlsx"
+    make_agency_fixture.build(p)
+    return p
+
+
+@pytest.fixture(scope="module")
+def output(fixture_path) -> AgencyParseOutput:
+    return parse(fixture_path)
+
+
+# ---------------------------------------------------------------------------
+# snapshot-date-from-name
+# ---------------------------------------------------------------------------
+
+def test_snapshot_date_from_sheet_name():
+    assert sheet_snapshot_date("테스트A 0102") == datetime.date(2026, 1, 2)
+    assert sheet_snapshot_date("테스트A 0105") == datetime.date(2026, 1, 5)
+    assert sheet_snapshot_date("테스트B 0105 및 부가") == datetime.date(2026, 1, 5)
+
+
+def test_snapshot_date_december_is_prior_year():
+    assert sheet_snapshot_date("알부민 1222") == datetime.date(2025, 12, 22)
+    assert sheet_snapshot_date("PS 1231_오후") == datetime.date(2025, 12, 31)
+
+
+def test_output_has_four_snapshot_sheets(output):
+    assert len(output.snapshots) == 4
+    names = {s.sheet_name for s in output.snapshots}
+    assert names == {"테스트A 0102", "테스트A 0105", "테스트B 0105 및 부가", "테스트C 0109"}
+
+
+# ---------------------------------------------------------------------------
+# header-drift mapping (r2 / r3 + duplicated 홈쇼핑 header)
+# ---------------------------------------------------------------------------
+
+def test_header_drift_r2_and_r3_both_parsed(output):
+    by_sheet = {s.sheet_name: s.n_rows for s in output.snapshots}
+    assert by_sheet["테스트A 0102"] == 2       # header at r2
+    assert by_sheet["테스트A 0105"] == 10      # header at r3
+    assert by_sheet["테스트B 0105 및 부가"] == 2
+
+
+def test_duplicated_homeshopping_header_maps_broadcast_and_company(output):
+    rows = [r for r in output.all_rows if r.source_ref.startswith("테스트B 0105 및 부가")]
+    normal = next(r for r in rows if r.channel_raw and r.channel_raw.upper().startswith("NS")
+                  and r.company_raw == "농")
+    assert normal.channel_raw.upper().startswith("NS")
+    assert normal.start_time_raw is not None
+    assert normal.company_raw == "농"
+
+
+def test_separate_broadcast_and_bare_homeshopping_headers_dont_collide(output):
+    """Regression: a sheet with BOTH '홈쇼핑 방송' and a separate bare '홈쇼핑'
+    header must map the bare column to company, not re-collide it with
+    broadcast (found against the real workbook's '알부민 1226 오전'-shaped
+    sheets, where this previously duplicated the channel string into
+    start_time_raw)."""
+    row = next(r for r in output.all_rows if r.ppl_show_raw == "동거동락")
+    assert row.channel_raw == "SK"
+    assert row.start_time_raw == "18:00"
+    assert row.company_raw == "에스"
+
+
+# ---------------------------------------------------------------------------
+# year-bug corrected via weekday+window; far-forward booking untouched
+# ---------------------------------------------------------------------------
+
+def test_year_bug_corrected_via_weekday_and_window(output):
+    row = next(r for r in output.all_rows if r.ppl_show_raw and "밤하늘의별" in r.ppl_show_raw)
+    assert row.air_date == datetime.date(2026, 1, 8)
+    assert row.weekday_ok is True
+
+
+def test_far_forward_booking_not_corrected(output):
+    row = next(r for r in output.all_rows if r.ppl_show_raw == "가을특집드라마")
+    assert row.air_date == datetime.date(2026, 10, 6)
+    assert row.weekday_ok is True
+
+
+# ---------------------------------------------------------------------------
+# overnight string + 2500 time normalization
+# ---------------------------------------------------------------------------
+
+def test_overnight_string_date_and_2500_time(output):
+    row = next(r for r in output.all_rows if r.ppl_show_raw == "심야PPL드라마")
+    assert row.air_date == datetime.date(2026, 1, 16)
+    assert row.overnight is True
+    assert row.weekday_ok is True
+    # 2500 -> next-day 01:00
+    assert row.start_time_raw in ("01:00", "0100", "01:00:00") or "01:00" in str(row.start_time_raw)
+
+
+def test_plain_date_with_late_broadcast_time_is_overnight(output):
+    """A plain (non-string) weekday-consistent date whose broadcast cell's OWN
+    time token is >=2400 must still yield overnight=True (independent of any
+    overnight signal on the date cell itself)."""
+    row = next(r for r in output.all_rows if r.ppl_show_raw == "심야단독쇼")
+    assert row.air_date == datetime.date(2026, 1, 13)
+    assert row.overnight is True
+    assert "01:00" in str(row.start_time_raw)
+
+
+# ---------------------------------------------------------------------------
+# latest-snapshot-wins
+# ---------------------------------------------------------------------------
+
+def test_latest_snapshot_wins_updated_row_supersedes(output):
+    matches = [r for r in output.collapsed if r.ppl_show_raw == "장수의품격"]
+    assert len(matches) == 1
+    assert matches[0].cost == 2500          # 0105 value, not the 2000 from 0102
+    assert matches[0].source_ref.startswith("테스트A 0105")
+
+
+def test_earlier_snapshot_only_row_dropped_from_collapsed(output):
+    collapsed_shows = {r.ppl_show_raw for r in output.collapsed}
+    assert "새아침드라마" not in collapsed_shows
+    # but retained in the full per-snapshot row list
+    snap_shows = {r.ppl_show_raw for r in output.all_rows}
+    assert "새아침드라마" in snap_shows
+
+
+# ---------------------------------------------------------------------------
+# NO-PPL row
+# ---------------------------------------------------------------------------
+
+def test_no_ppl_row_keeps_slot_with_none_show(output):
+    row = next(r for r in output.all_rows if r.channel_raw and r.channel_raw.upper().startswith("LT"))
+    assert row.ppl_show_raw is None
+    assert row.air_date == datetime.date(2026, 1, 9)
+
+
+# ---------------------------------------------------------------------------
+# noise token -> anomaly, not channel
+# ---------------------------------------------------------------------------
+
+def test_noise_token_becomes_anomaly_not_channel(output):
+    row = next(r for r in output.all_rows if r.ppl_show_raw == "정체불명방송")
+    assert row.channel_raw is None or row.channel_raw == ""
+    kinds = {a.kind for a in output.anomalies if a.source_ref == row.source_ref}
+    assert "noise_channel_token" in kinds
+
+
+# ---------------------------------------------------------------------------
+# shifted row -> column_shift_suspect; cost not swallowed into agency vocab
+# ---------------------------------------------------------------------------
+
+def test_shifted_row_flagged_and_cost_not_in_agency_vocab(output):
+    row = next(r for r in output.all_rows if r.ppl_show_raw == "이동아이템쇼")
+    kinds = {a.kind for a in output.anomalies if a.source_ref == row.source_ref}
+    assert "column_shift_suspect" in kinds
+    streams = entity_streams(output)
+    for producer in streams["producer"]:
+        assert producer != "1600" and producer != 1600
+
+
+# ---------------------------------------------------------------------------
+# non-numeric cost anomaly (issue text landed in the cost-adjacent column)
+# ---------------------------------------------------------------------------
+
+def test_non_numeric_cost_flagged(output):
+    row = next(r for r in output.all_rows if r.ppl_show_raw == "이동아이템쇼")
+    assert row.cost is None
+    kinds = {a.kind for a in output.anomalies if a.source_ref == row.source_ref}
+    assert "non_numeric_cost" in kinds or "column_shift_suspect" in kinds
+
+
+# ---------------------------------------------------------------------------
+# compensation row -> NULL cost by design (no anomaly required, just no crash)
+# ---------------------------------------------------------------------------
+
+def test_compensation_row_null_cost(output):
+    row = next(r for r in output.all_rows if r.ppl_show_raw == "보상건 재편성")
+    assert row.cost is None
+
+
+# ---------------------------------------------------------------------------
+# qualifier stripped into ppl_qualifier
+# ---------------------------------------------------------------------------
+
+def test_ppl_qualifier_stripped(output):
+    row = next(r for r in output.all_rows if r.source_ref.startswith("테스트A 0105")
+               and r.ppl_show_raw and r.ppl_show_raw.startswith("드라마X"))
+    assert row.ppl_show_raw == "드라마X"
+    assert row.ppl_qualifier == "12/31"
+
+
+# ---------------------------------------------------------------------------
+# package-deal note retained
+# ---------------------------------------------------------------------------
+
+def test_package_deal_note_retained(output):
+    row = next(r for r in output.all_rows if r.ppl_show_raw == "패키지드라마")
+    assert row.note_raw and "01/17" in row.note_raw and "01/25" in row.note_raw
+
+
+# ---------------------------------------------------------------------------
+# entity_streams feeds propose_merges._group() roundtrip
+# ---------------------------------------------------------------------------
+
+def test_entity_streams_groups_feed_propose_merges_roundtrip(output, tmp_path):
+    streams = entity_streams(output)
+    assert set(streams) == {"channel", "producer", "tv_show"}
+    assert all(isinstance(v, list) for v in streams.values())
+
+    merges: list[MergeRow] = []
+    for etype, values in streams.items():
+        for canonical, variants in _group(values).items():
+            for v in variants:
+                merges.append(MergeRow(etype, canonical, v))
+    assert merges
+    path = tmp_path / "agency_merges.csv"
+    write_checklist(merges, path)
+    assert path.exists()
+    content = path.read_text(encoding="utf-8-sig")
+    assert "entity_type" in content.splitlines()[0]
+
+
+def test_source_ref_convention(output):
+    for row in output.all_rows:
+        assert "!r" in row.source_ref
+        sheet, _, rest = row.source_ref.partition("!r")
+        assert rest.isdigit()
