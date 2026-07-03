@@ -47,7 +47,7 @@ numbers → §2; how it works inside → §3; why it was built this way → §4.
 
 **1. 증거원장은 무엇인가 (첫 만남)** — one-paragraph definition (2인용 홈쇼핑
 P&L system-of-record + 증거 기반 AI 조수); capability list with status markers
-(방송 목록/상세 보기 [개발 중], PPL 월별 요약 [개발 중], 데이터 입력 폼 [예정],
+(방송 목록/상세 보기 [예정], PPL 월별 요약 [예정], 데이터 입력 폼 [예정],
 질문/근거 채팅 [예정], 추천/예측 게이트 [예정], 엑셀 이력 가져오기 [사용 가능]
 — 운영자 도구); honest 지금 상태 paragraph (Phase 1 진행 중).
 
