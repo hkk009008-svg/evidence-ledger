@@ -216,11 +216,11 @@ the underlying pytest command with an explicit interpreter instead.
 
 | Suite | Command | Expected | Status this session |
 |-------|---------|----------|---------------------|
-| db (live stack) | `.venv/bin/python -m pytest db/tests -q` (or `scripts/db_test.sh`) | 37 passed | **RAN** — `37 passed in 1.98s` |
+| db (live stack) | `.venv/bin/python -m pytest db/tests -q` (or `scripts/db_test.sh`) | 50 passed | **RAN** — `50 passed in 3.20s` (T14 items 2+7 added 13 tests) |
 | import (live stack; 51 hermetic + 13 live-DB) | `.venv/bin/python -m pytest import/tests -q` (or `scripts/import_test.sh`) | 64 passed | **RAN** — `64 passed in 3.09s` |
 | governance unit | `.venv/bin/python -m pytest tests/unit -q` | 47 passed | **RAN** — `47 passed in 0.22s` |
 | import hermetic only (no stack) | `.venv/bin/python -m pytest import/tests/test_parse_workbook.py import/tests/test_parse_agency_schedule.py import/tests/test_propose_merges.py -q` | 51 passed | **RAN** — `51 passed in 0.11s` |
-| iOS (6 XCTest) | `SIM_DEVICE="iPhone 17 Pro" scripts/ci_local.sh` (runs db + import first, then xcodebuild) | 6/6 | **DOCUMENTED-ONLY** — xcodebuild not runnable in this session; evidence: `docs/HANDOFF-phase1-2026-07-02.md:16-17` (db 37/37, import 64/64, iOS 6/6) and CI run 28669957605 for the Python lanes |
+| iOS (7 XCTest) | `SIM_DEVICE="iPhone 17 Pro" scripts/ci_local.sh` (runs db + import first, then xcodebuild) | 7/7 | **RAN in the T14 task-B worktree session** (commit e388576 evidence body); earlier baseline: `docs/HANDOFF-phase1-2026-07-02.md:16-17` and CI run 28669957605 for the Python lanes |
 | governance smoke (all-in-one) | `.venv/bin/python scripts/ci_smoke.py` | exit 0, final line `OK` | **RAN** — HALF A OK, gates PASS, `OK`, exit 0 |
 
 (The RAN rows above were executed 2026-07-04 from the governance-binding git
@@ -278,7 +278,7 @@ hand and bump the footer yourself:
 SIM_DEVICE="iPhone 17 Pro" scripts/ci_local.sh
 ```
 
-Expected: db 37 passed, import 64 passed, then xcodebuild runs the 6 iOS tests
+Expected: db 50 passed, import 64 passed, then xcodebuild runs the 7 iOS tests
 (`scripts/ci_local.sh:4-10`; skips iOS with a message if the project is not
 generated). Requires repo-root `.venv`, Docker/stack, Xcode. (Not run in this
 session — xcodebuild unavailable; Python lanes verified directly, see §5.)
