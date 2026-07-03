@@ -1,7 +1,6 @@
 import SwiftUI
 
 struct LoginView: View {
-    let onLogin: () -> Void
     @State private var email = ""
     @State private var password = ""
     @State private var errorMessage: String?
@@ -32,8 +31,8 @@ struct LoginView: View {
         busy = true
         defer { busy = false }
         do {
+            // On success the auth stream emits .signedIn, which flips isAuthenticated (T15 review fix).
             _ = try await Supa.client.auth.signIn(email: email, password: password)
-            onLogin()
         } catch {
             errorMessage = "로그인 실패: \(error.localizedDescription)"
         }

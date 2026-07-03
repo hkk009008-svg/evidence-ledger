@@ -10,14 +10,13 @@ struct EvidenceLedgerApp: App {
                 if isAuthenticated {
                     ContentTabs()
                 } else {
-                    LoginView(onLogin: { isAuthenticated = true })
+                    LoginView()
                 }
             }
             .task {
+                // T15 review fix: session-driven — .signedOut must flip isAuthenticated false.
                 for await state in Supa.client.auth.authStateChanges {
-                    if [.initialSession, .signedIn].contains(state.event) {
-                        isAuthenticated = state.session != nil
-                    }
+                    isAuthenticated = state.session != nil
                 }
             }
         }

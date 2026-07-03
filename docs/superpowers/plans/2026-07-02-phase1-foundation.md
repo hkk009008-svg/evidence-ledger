@@ -2475,7 +2475,11 @@ targets:
   EvidenceLedger:
     type: application
     platform: iOS
-    sources: [Sources]
+    sources:
+      # Config.sample.plist is a placeholder template, never read at runtime —
+      # keep it in the repo but out of the app's Resources build phase (T15 review fix).
+      - path: Sources
+        excludes: ["Config.sample.plist"]
     dependencies:
       - package: Supabase
         product: Supabase
@@ -2557,14 +2561,13 @@ struct EvidenceLedgerApp: App {
                 if isAuthenticated {
                     ContentTabs()
                 } else {
-                    LoginView(onLogin: { isAuthenticated = true })
+                    LoginView()
                 }
             }
             .task {
+                // T15 review fix: session-driven — .signedOut must flip isAuthenticated false.
                 for await state in Supa.client.auth.authStateChanges {
-                    if [.initialSession, .signedIn].contains(state.event) {
-                        isAuthenticated = state.session != nil
-                    }
+                    isAuthenticated = state.session != nil
                 }
             }
         }
@@ -2584,7 +2587,6 @@ struct ContentTabs: View {
 import SwiftUI
 
 struct LoginView: View {
-    let onLogin: () -> Void
     @State private var email = ""
     @State private var password = ""
     @State private var errorMessage: String?
@@ -2615,8 +2617,8 @@ struct LoginView: View {
         busy = true
         defer { busy = false }
         do {
+            // On success the auth stream emits .signedIn, which flips isAuthenticated (T15 review fix).
             _ = try await Supa.client.auth.signIn(email: email, password: password)
-            onLogin()
         } catch {
             errorMessage = "로그인 실패: \(error.localizedDescription)"
         }

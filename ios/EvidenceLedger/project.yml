@@ -11,7 +11,11 @@ targets:
   EvidenceLedger:
     type: application
     platform: iOS
-    sources: [Sources]
+    sources:
+      # Config.sample.plist is a placeholder template, never read at runtime —
+      # keep it in the repo but out of the app's Resources build phase (T15 review fix).
+      - path: Sources
+        excludes: ["Config.sample.plist"]
     dependencies:
       - package: Supabase
         product: Supabase
