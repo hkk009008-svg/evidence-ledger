@@ -608,6 +608,11 @@ create table biz.broadcast_results (
   constraint correction_requires_reason check (supersedes_id is null or reason is not null)
 );
 
+-- one chain per slot: a second ROOT result for the same slot would give
+-- latest_results two heads and double-count P&L (Codex verification finding)
+create unique index one_root_result_per_slot
+  on biz.broadcast_results(slot_id) where supersedes_id is null;
+
 -- immutability: corrections are NEW revisions, never edits (spec §4.1)
 create or replace function biz.block_mutation() returns trigger
 language plpgsql as $$
@@ -1085,13 +1090,16 @@ create table trust.evidence (
   created_at     timestamptz not null default now()
 );
 
--- chain computed server-side; client-supplied values are ignored/overwritten
+-- chain AND content hash computed server-side; ALL client-supplied hash values
+-- are ignored/overwritten — the chain is bound to the stored payload itself
+-- (Codex finding: a client-supplied sha proves sequence, not payload integrity)
 create or replace function trust.evidence_chain() returns trigger
 language plpgsql as $$
 declare
   prev text;
 begin
   select chain_hash into prev from trust.evidence order by id desc limit 1;
+  new.content_sha256 := encode(digest(new.payload::text, 'sha256'), 'hex');
   new.prev_hash  := prev;
   new.chain_hash := encode(digest(coalesce(prev, '') || new.content_sha256, 'sha256'), 'hex');
   return new;
