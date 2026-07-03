@@ -32,7 +32,14 @@ from propose_merges import MergeRow, _group, write_checklist  # noqa: E402
 WEEKDAYS = "월화수목금토일"
 WD = {c: i for i, c in enumerate(WEEKDAYS)}
 
-_OVERNIGHT_DATE_RE = re.compile(r"^\s*(\d{1,2})[/.](\d{1,2})\s*(?:->|→)\s*\d{1,2}\s*$")
+# Overnight date: right side is either a bare DD ('01/16->17') or a full
+# MM/DD -- possibly month-crossing ('04/30->05/01'); arrow spellings seen in
+# the real file: '->', '→', '=>' (the last with a stray space: '1/31 =>2/1').
+_OVERNIGHT_DATE_RE = re.compile(
+    r"^\s*(\d{1,2})[/.](\d{1,2})\s*(?:->|→|=>)\s*(?:\d{1,2}[/.])?\d{1,2}\s*$")
+_KOREAN_DATE_RE = re.compile(r"^\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일\s*$")
+# Plain MM/DD string; [/.]{1,2} also absorbs the real-file '09//15' typo.
+_PLAIN_MMDD_RE = re.compile(r"^\s*(\d{1,2})\s*[/.]{1,2}\s*(\d{1,2})\s*$")
 _OVERNIGHT_WD_RE = re.compile(r"^\s*([월화수목금토일])\s*(?:->|→)\s*([월화수목금토일])\s*$")
 _CHAN_RE = re.compile(r"^\s*([A-Za-z가-힣&]+)")
 _TIME_RE = re.compile(r"(\d{3,4})")
@@ -80,7 +87,8 @@ class Anomaly:
     """`kind` values emitted by this module: `year_ambiguous` (neither the
     stored year nor a window-consistent +1-year correction matches the
     weekday annotation), `unparseable_date` (non-blank 날짜 cell that parses
-    as neither a date nor an overnight 'MM/DD->DD' string -- air_date stays
+    as none of the recognized forms: datetime, overnight 'MM/DD->[MM/]DD'
+    (arrows ->, →, =>), Korean 'MM월 DD일', or plain 'MM/DD' -- air_date stays
     None, so the row is excluded from `collapsed`/the placements CSV and
     this anomaly is its only trace in any output), `column_shift_suspect`
     (whole-row one-column shift heuristic), `noise_channel_token` (broadcast
@@ -229,11 +237,18 @@ def _resolve_date(raw_date, wd_raw, snapshot: datetime.date | None):
     """Return (air_date, overnight, weekday_ok, anomaly_kind|None).
 
     Handles: datetime cell (with year-bug correction via weekday + snapshot
-    window), overnight string 'MM/DD->DD' with weekday 'X->Y', plain string
-    dates. Any NON-BLANK cell that yields no date -> air_date=None +
-    `unparseable_date`: such rows can never earn a slot key, so they are
-    excluded from `collapsed` (the placements CSV) -- the anomaly is the only
-    output that records them. Truly empty/blank cells stay quiet.
+    window), overnight string 'MM/DD->[MM/]DD' (bare-DD or full-MM/DD right
+    side, incl. month-crossing; arrows '->', '→', '=>') with weekday 'X->Y',
+    Korean 'MM월 DD일', and plain 'MM/DD' strings (incl. the '09//15'
+    double-slash typo) -- a plain-form date whose weekday annotation is the
+    overnight 'X->Y' form is still an overnight row. String dates always take
+    air_date from the LEFT/only date and validate its weekday against the X
+    of 'X->Y' (or the plain annotation), with the same +1-year weekday+window
+    correction as the datetime branch. Any NON-BLANK cell that yields no date
+    -> air_date=None + `unparseable_date`: such rows can never earn a slot
+    key, so they are excluded from `collapsed` (the placements CSV) -- the
+    anomaly is the only output that records them. Truly empty/blank cells
+    stay quiet.
     """
     overnight = False
 
@@ -244,13 +259,19 @@ def _resolve_date(raw_date, wd_raw, snapshot: datetime.date | None):
         m_date = _OVERNIGHT_DATE_RE.match(raw_date)
         if m_date:
             overnight = True
+        else:
+            m_date = _KOREAN_DATE_RE.match(raw_date) or _PLAIN_MMDD_RE.match(raw_date)
+            # plain-form date + overnight weekday annotation ('09//15' 화->수):
+            # the X->Y weekday alone carries the overnight signal
+            overnight = m_date is not None and m_wd is not None
+        if m_date:
             mo, d = int(m_date.group(1)), int(m_date.group(2))
             year = 2025 if mo == 12 else 2026
             try:
                 cand = datetime.date(year, mo, d)
             except ValueError:
                 return None, overnight, False, "year_ambiguous"
-            start_wd = m_wd.group(1) if m_wd else None
+            start_wd = m_wd.group(1) if m_wd else wd_raw
             ok = _weekday_matches(cand, start_wd)
             if ok is None:
                 return cand, overnight, True, None  # no annotation to contradict it

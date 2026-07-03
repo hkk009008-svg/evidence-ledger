@@ -9,6 +9,9 @@ docs/data-sources/2026-07-03-agency-schedule-analysis.md §4-5:
     not a broadcast duplicate -- distinct from the duplicated-bare-홈쇼핑 case)
   - year-entry bug (weekday-corrected) vs. far-forward booking (untouched)
   - overnight string date with 요일 X->Y and a >=2400 time
+  - real-file overnight/plain string-date variants (full MM/DD right side
+    incl. month-crossing, '=>' arrow, Korean 'MM월 DD일', '09//15' double-slash
+    typo, +1-year-corrected Korean form) -> all parse, none unparseable
   - NO PPL row, noise-token broadcast cell, package-deal note
   - unparseable string date (stray free text in the 날짜 cell) -> loud
     unparseable_date anomaly, row excluded from collapsed
@@ -128,10 +131,55 @@ SHEET2_UNPARSEABLE_DATE = [
     "미정", "", "날짜미정쇼", "21:00", "CJ 2100", "", "씨", 1000, "유안",
 ]
 
+# --- Real-file overnight/plain string-date variants the original
+# _OVERNIGHT_DATE_RE (right side = bare DD only) missed. After 302058f made
+# unparseable_date loud, 118 real-workbook rows surfaced -- all of them one
+# of the shapes below (counts from data/agency/agency_anomalies.csv). Each
+# must parse (weekday/window validation semantics identical to the existing
+# overnight branch) and reach `collapsed`, NOT emit unparseable_date. ---
+
+# Overnight with the FULL MM/DD repeated on the right side, month-crossing
+# (real shape '04/30->05/01' 목->금, 34 rows). air_date = LEFT side.
+SHEET2_OVERNIGHT_FULL_RIGHT_MONTH_CROSS = [
+    "04/30->05/01", "목->금", "월말심야쇼", "23:00", "GS 2300", "", "지", 800, "유안",
+]
+# Overnight with full MM/DD right side, same month ('02/17->02/18', 29 rows).
+SHEET2_OVERNIGHT_FULL_RIGHT_SAME_MONTH = [
+    "02/17->02/18", "화->수", "이월심야쇼", "22:00", "NS 2200", "", "농", 850, "이안",
+]
+# Single-digit month/day variant ('3/24->3/25', 14 rows).
+SHEET2_OVERNIGHT_FULL_RIGHT_SINGLE_DIGIT = [
+    "3/24->3/25", "화->수", "삼월심야쇼", "21:00", "CJ 2100", "", "씨", 900, "센",
+]
+# '=>' arrow variant with a space before the arrow, month-crossing
+# ('1/31 =>2/1' 토->일, 32 rows).
+SHEET2_OVERNIGHT_FAT_ARROW = [
+    "1/31 =>2/1", "토->일", "월경계심야쇼", "23:30", "SK 2330", "", "에스", 950, "유림",
+]
+# Korean-form plain date, no overnight ('04월 16일' 목, 5 rows).
+SHEET2_KOREAN_DATE = [
+    "04월 16일", "목", "한글날짜쇼", "10:00", "LT 1000", "", "롯", 1000, "디엔",
+]
+# Double-slash typo, plain date form but with an overnight 요일 annotation
+# ('09//15' 화->수, 3 rows) -- the X->Y weekday carries the overnight signal.
+SHEET2_DOUBLE_SLASH_DATE = [
+    "09//15", "화->수", "이중슬래시쇼", "20:00", "HNS 2000", "", "홈앤", 1050, "아이원",
+]
+# Korean-form date whose weekday only matches the +1-year correction:
+# 2026-01-20 is 화, 요일 says 수 -> corrected 2027-01-20 (수) is inside the
+# snapshot window (2026-01-05 + 400d) -> same year-correction semantics as
+# the datetime branch must apply to the new string forms too.
+SHEET2_KOREAN_DATE_YEAR_CORRECTED = [
+    "01월 20일", "수", "한글연도보정쇼", "11:00", "MK 1100", "", "명품", 1100, "리버",
+]
+
 SHEET2_ROWS = [
     SHEET2_SUPERSEDED_SLOT_NEW, SHEET2_YEAR_BUG, SHEET2_FAR_FORWARD, SHEET2_OVERNIGHT,
     SHEET2_NO_PPL, SHEET2_NOISE, SHEET2_PACKAGE, SHEET2_COMPENSATION, SHEET2_QUALIFIER,
     SHEET2_PLAIN_DATE_LATE_TIME, SHEET2_YEAR_IRRESOLVABLE, SHEET2_UNPARSEABLE_DATE,
+    SHEET2_OVERNIGHT_FULL_RIGHT_MONTH_CROSS, SHEET2_OVERNIGHT_FULL_RIGHT_SAME_MONTH,
+    SHEET2_OVERNIGHT_FULL_RIGHT_SINGLE_DIGIT, SHEET2_OVERNIGHT_FAT_ARROW,
+    SHEET2_KOREAN_DATE, SHEET2_DOUBLE_SLASH_DATE, SHEET2_KOREAN_DATE_YEAR_CORRECTED,
 ]
 
 # ---------------------------------------------------------------------------

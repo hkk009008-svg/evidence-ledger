@@ -53,7 +53,7 @@ def test_output_has_four_snapshot_sheets(output):
 def test_header_drift_r2_and_r3_both_parsed(output):
     by_sheet = {s.sheet_name: s.n_rows for s in output.snapshots}
     assert by_sheet["테스트A 0102"] == 2       # header at r2
-    assert by_sheet["테스트A 0105"] == 12      # header at r3
+    assert by_sheet["테스트A 0105"] == 19      # header at r3
     assert by_sheet["테스트B 0105 및 부가"] == 2
 
 
@@ -105,6 +105,84 @@ def test_overnight_string_date_and_2500_time(output):
     assert row.weekday_ok is True
     # 2500 -> next-day 01:00
     assert row.start_time_raw in ("01:00", "0100", "01:00:00") or "01:00" in str(row.start_time_raw)
+
+
+def _row_and_anomaly_kinds(output, show_name):
+    row = next(r for r in output.all_rows if r.ppl_show_raw == show_name)
+    kinds = {a.kind for a in output.anomalies if a.source_ref == row.source_ref}
+    return row, kinds
+
+
+def test_overnight_full_mmdd_right_side_month_crossing_parses(output):
+    """'04/30->05/01' (full MM/DD on the right side, crossing a month
+    boundary; 34 real rows) -- air_date = the LEFT side, overnight=True,
+    weekday validated against the X of 'X->Y', no unparseable_date."""
+    row, kinds = _row_and_anomaly_kinds(output, "월말심야쇼")
+    assert row.air_date == datetime.date(2026, 4, 30)
+    assert row.overnight is True
+    assert row.weekday_ok is True
+    assert "unparseable_date" not in kinds
+    assert any(r.ppl_show_raw == "월말심야쇼" for r in output.collapsed)
+
+
+def test_overnight_full_mmdd_right_side_same_month_parses(output):
+    """'02/17->02/18' (full MM/DD right side, same month; 29 real rows)."""
+    row, kinds = _row_and_anomaly_kinds(output, "이월심야쇼")
+    assert row.air_date == datetime.date(2026, 2, 17)
+    assert row.overnight is True
+    assert row.weekday_ok is True
+    assert "unparseable_date" not in kinds
+
+
+def test_overnight_single_digit_full_right_side_parses(output):
+    """'3/24->3/25' (single-digit month/day, full right side; 14 real rows)."""
+    row, kinds = _row_and_anomaly_kinds(output, "삼월심야쇼")
+    assert row.air_date == datetime.date(2026, 3, 24)
+    assert row.overnight is True
+    assert row.weekday_ok is True
+    assert "unparseable_date" not in kinds
+
+
+def test_overnight_fat_arrow_variant_parses(output):
+    """'1/31 =>2/1' ('=>' arrow with a space before it, month-crossing;
+    32 real rows)."""
+    row, kinds = _row_and_anomaly_kinds(output, "월경계심야쇼")
+    assert row.air_date == datetime.date(2026, 1, 31)
+    assert row.overnight is True
+    assert row.weekday_ok is True
+    assert "unparseable_date" not in kinds
+
+
+def test_korean_month_day_date_parses_not_overnight(output):
+    """'04월 16일' with a plain 요일 (5 real rows) -- a plain date, NOT
+    overnight; weekday validated against the plain annotation."""
+    row, kinds = _row_and_anomaly_kinds(output, "한글날짜쇼")
+    assert row.air_date == datetime.date(2026, 4, 16)
+    assert row.overnight is False
+    assert row.weekday_ok is True
+    assert "unparseable_date" not in kinds
+    assert any(r.ppl_show_raw == "한글날짜쇼" for r in output.collapsed)
+
+
+def test_double_slash_typo_date_parses_overnight_via_weekday(output):
+    """'09//15' (double-slash typo; 3 real rows) with an overnight 요일
+    '화->수' -- parses as 09/15, and the X->Y weekday annotation alone
+    carries the overnight signal."""
+    row, kinds = _row_and_anomaly_kinds(output, "이중슬래시쇼")
+    assert row.air_date == datetime.date(2026, 9, 15)
+    assert row.overnight is True
+    assert row.weekday_ok is True
+    assert "unparseable_date" not in kinds
+
+
+def test_korean_date_year_corrected_via_weekday_and_window(output):
+    """The datetime branch's +1-year weekday/window correction must apply to
+    the new string forms too: '01월 20일' 요일=수 mismatches 2026-01-20 (화)
+    but matches 2027-01-20 (수), which is inside the snapshot window."""
+    row, kinds = _row_and_anomaly_kinds(output, "한글연도보정쇼")
+    assert row.air_date == datetime.date(2027, 1, 20)
+    assert row.weekday_ok is True
+    assert "unparseable_date" not in kinds and "year_ambiguous" not in kinds
 
 
 def test_plain_date_with_late_broadcast_time_is_overnight(output):
