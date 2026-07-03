@@ -35,7 +35,14 @@ Load semantics (mirrors load_staging.py's trust mechanics):
     a source_ref'd Korean warning + an ``allocations_skipped_no_slot`` count
     that run_import.py binds into the import_report evidence. The agency
     lane NEVER fabricates slots (it has no commission economics to put on
-    them);
+    them). start_time_raw is gated by ``_time_ok`` before the ::time cast:
+    the T17 parser falls back to the RAW broadcast string when the cell has
+    no time token ('NS 불가'), and such costed rows take the same loud
+    kept-placement path (``allocations_skipped_bad_time``) — never a psycopg
+    InvalidDatetimeFormat crash (T14 build review round 1);
+  - dual-loading both lanes into one DB is SAFE: P&L views count internal-lane
+    allocations only; agency-lane sums surface as separate reconciliation
+    columns (migration 10 / ADR-002 — cross-lane double-count guard).
   - rejects (weekday mismatch, costed row without PPL name / channel) are
     loud and abort the one-transaction load in run_import.py.
 """
@@ -79,6 +86,7 @@ class AgencyLoadReport:
     placements_inserted: int = 0
     allocations_inserted: int = 0
     allocations_skipped_no_slot: int = 0
+    allocations_skipped_bad_time: int = 0
     rows_without_cost: int = 0
     warnings: list = dataclasses.field(default_factory=list)   # (source_ref, msg)
     rejects: list = dataclasses.field(default_factory=list)    # (source_ref, msg)
@@ -282,11 +290,32 @@ def _ensure_entities(conn, rows, checklist, entered_by):
     return seen, channel_ids
 
 
+# Strict HH:MM — exactly what _find_slot's ::time cast may see (besides None).
+_HHMM_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+
+
+def _time_ok(start_time_raw) -> bool:
+    """Gate before the ::time cast in _find_slot: None (no time cell — matches
+    NULL-start_time slots via IS NOT DISTINCT FROM) or strict HH:MM only.
+
+    The T17 parser's _normalize_time (parse_agency_schedule.py) returns the
+    RAW broadcast string when the cell carries no 3-4 digit time token
+    (real rows: 'NS 불가', 'GSD 확인중', 'SSG체크해볼것', 'Gs 가부킹중'), and a
+    9900-style token yields an out-of-range hour ('75:00' — hh>=24 is
+    decremented only once). Unchecked, either shape crashed the whole load
+    with psycopg.errors.InvalidDatetimeFormat inside the row loop, so the
+    reject/warning report was never printed or persisted (T14 build review
+    round 1, trust parity (b)). Non-conforming costed rows instead take the
+    loud kept-placement / skipped-linkage path in load_agency()."""
+    return start_time_raw is None or bool(_HHMM_RE.match(start_time_raw))
+
+
 def _find_slot(conn, air_date, channel_id, start_time_raw):
     """('one', id) | ('none', None) | ('many', count). Linkage key = the
     parser-normalized (air_date, channel, HH:MM start time) — analysis §6's
     join key. Same-day rebroadcasts can legitimately duplicate a key (C-15):
-    ambiguity is reported, never guessed."""
+    ambiguity is reported, never guessed. Callers must pre-gate
+    start_time_raw with _time_ok (the ::time cast is unguarded here)."""
     rows = conn.execute(
         """SELECT id FROM biz.broadcast_slots
             WHERE broadcast_date = %s AND channel_id = %s
@@ -396,6 +425,19 @@ def load_agency(conn, output, checklist, entered_by) -> AgencyLoadReport:
             package_seen[pkg_key] = (placement_id, krw, tuple(dates_all))
 
         for d, amt in zip(dates_all, amounts):
+            if not _time_ok(r.start_time_raw):
+                # parser fallback left a non-HH:MM string (e.g. the raw
+                # broadcast cell 'NS 불가') — never castable to ::time. Same
+                # kept-placement semantics as the no-slot path, distinct
+                # accounting, loud source_ref'd warning.
+                rep.allocations_skipped_bad_time += 1
+                rep.warnings.append((
+                    r.source_ref,
+                    f"홈쇼핑 방송 셀에서 시간(HH:MM)을 추출하지 못함 "
+                    f"(원본 {r.start_time_raw!r}) — 슬롯 연결 불가로 안분 보류, "
+                    f"placement는 반영됨 ({d.isoformat()} "
+                    f"{seen['channel'][r.channel_raw]})"))
+                continue
             status, slot = _find_slot(conn, d, chan_id, r.start_time_raw)
             if status == "none":
                 rep.allocations_skipped_no_slot += 1

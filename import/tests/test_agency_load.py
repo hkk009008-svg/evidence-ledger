@@ -146,9 +146,10 @@ def test_agency_load_converts_manwon_to_krw_and_uses_collapse_winner(fresh_db, t
                  JOIN biz.tv_shows t ON t.id = pl.tv_show_id
                 ORDER BY pl.id""").fetchall()
     by_show = {show: (int(amount), month, source) for show, amount, month, source in rows}
-    # 10 placements: 7 알부민-family costed groups (both packages dedup their
-    # two member rows to ONE placement each) + 3 PS-family costed rows
-    assert len(rows) == 10
+    # 11 placements: 8 알부민-family costed groups (both packages dedup their
+    # two member rows to ONE placement each; incl. the time-less 무시간쇼 row)
+    # + 3 PS-family costed rows
+    assert len(rows) == 11
     # Q1: 만원 x 10,000 -> KRW (2500 -> 25,000,000), collapse winner not 2000
     assert by_show["장수의품격"][0] == 25_000_000
     assert by_show["새아침드라마"][0] == 12_000_000
@@ -265,6 +266,37 @@ def test_agency_orphan_slot_is_loud_and_placement_kept(fresh_db, tmp_path, monke
 
 
 # ---------------------------------------------------------------------------
+# Costed row whose broadcast cell has NO time token: parser fallback hands the
+# RAW cell string ('NS 불가') to the load as start_time_raw. Before the round-1
+# fix this crashed the whole run inside the row loop (psycopg
+# InvalidDatetimeFormat on the %s::time cast) — no reject/warning report at
+# all. It must instead take the LOUD skipped-linkage path.
+# ---------------------------------------------------------------------------
+
+def test_agency_costed_row_without_time_token_is_loud_not_a_crash(fresh_db, tmp_path, monkeypatch):
+    _, dsn, _ = _loaded(fresh_db, tmp_path, monkeypatch)
+    with psycopg.connect(dsn) as conn:
+        rows = conn.execute(
+            """SELECT pl.id, pl.amount FROM biz.ppl_placements pl
+                 JOIN biz.tv_shows t ON t.id = pl.tv_show_id
+                WHERE t.name_ko = '무시간쇼'""").fetchall()
+        assert len(rows) == 1                          # placement (cost evidence) kept
+        assert int(rows[0][1]) == 5_600_000            # Q1: 560만원 -> KRW
+        n_alloc = conn.execute(
+            "SELECT count(*) FROM biz.ppl_allocations WHERE placement_id=%s",
+            (rows[0][0],)).fetchone()[0]
+        assert n_alloc == 0                            # no castable time -> no linkage
+        report = conn.execute(
+            "SELECT payload FROM trust.evidence WHERE kind='import_report'"
+        ).fetchone()[0]
+    # distinct accounting: bad-time skips are NOT folded into no-slot skips
+    assert report["allocations_skipped_bad_time"] == 1
+    assert report["allocations_skipped_no_slot"] == 1  # still only the 무연결쇼 row
+    # loud, source_ref'd Korean warning quoting the raw cell value
+    assert any("NS 불가" in msg and "시간" in msg for _ref, msg in report["warnings"])
+
+
+# ---------------------------------------------------------------------------
 # Evidence parity: sha-bound reports, uncapped lists, anomaly accounting
 # ---------------------------------------------------------------------------
 
@@ -300,8 +332,9 @@ def test_agency_evidence_binding_full_parity(fresh_db, tmp_path, monkeypatch):
     assert disk.exists()
     assert report["report_files"][fname] == hashlib.sha256(disk.read_bytes()).hexdigest()
     # load accounting is in the evidence, not just stdout
-    assert report["placements"] == 10
+    assert report["placements"] == 11
     assert report["allocations"] == 11        # 4 single + 2+2 package + 3 PS-family
+    assert report["allocations_skipped_bad_time"] == 1  # the 무시간쇼 row
     assert report["rows_without_cost"] == 3   # NO PPL + 보상건 + noise row
 
 

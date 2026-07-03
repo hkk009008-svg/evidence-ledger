@@ -148,6 +148,7 @@ def _agency_main(args) -> None:
             "placements": rep.placements_inserted,
             "allocations": rep.allocations_inserted,
             "allocations_skipped_no_slot": rep.allocations_skipped_no_slot,
+            "allocations_skipped_bad_time": rep.allocations_skipped_bad_time,
             "rows_without_cost": rep.rows_without_cost,
             "warning_count": len(rep.warnings), "warnings": rep.warnings,
             "report_files": {"agency_import_report.csv": report_sha},
@@ -161,6 +162,7 @@ def _agency_main(args) -> None:
     print(f"완료 (agency): placements={rep.placements_inserted} "
           f"allocations={rep.allocations_inserted} "
           f"skipped_no_slot={rep.allocations_skipped_no_slot} "
+          f"skipped_bad_time={rep.allocations_skipped_bad_time} "
           f"rows_without_cost={rep.rows_without_cost} "
           f"warnings={len(rep.warnings)}")
 

@@ -88,3 +88,39 @@ verification, not four concurrent seats. Baked defaults recorded with the bind:
 ---
 
 <!-- Append new ADR entries below this line. Do not edit entries above. -->
+
+## ADR-002: Agency-lane allocations never enter P&L arithmetic (source-aware views) (2026-07-04)
+
+**Status:** Accepted
+
+**Context:**
+The T14 item 6 agency load lane made `source='agency_excel_import'` a second
+writer into `biz.ppl_allocations`, deliberately linking to the same
+internal-lane `broadcast_slots` — but the agency 편성 공유 workbook is a second,
+independent EVIDENCE source for the same real-world PPL cost the internal
+workbook already models (analysis doc §6: cross-source reconciliation).
+Migration 5's views summed all allocations with no source discrimination, so
+dual-loading both lanes into one DB would double-subtract PPL from
+`operating_profit` on every doubly-allocated slot and make `ppl_monthly`'s
+paid-vs-alloc `diff` meaningless (T14 build review round 1, confirmed by live
+repro: one slot, 12M KRW from each lane → `ppl_allocated = 24M`).
+
+**Decision:**
+P&L arithmetic counts internal-lane allocations only
+(`source <> 'agency_excel_import'` — the formulas' effective meaning before the
+agency source existed); agency-lane sums surface as separate reconciliation
+columns (`slot_pnl.agency_ppl_allocated`, `ppl_monthly.agency_alloc_total`)
+appended to the same views (migration
+`20260704001000_source_aware_ppl_views.sql`). No view arithmetic ever adds the
+two sources together, so dual-loading is safe by construction.
+
+**Consequences:**
+- Dual-loading both lanes needs no operational "never load both" guard; the
+  reconciliation comparison the analysis doc intends is a per-slot/per-month
+  column pair, queryable without a separate report artifact.
+- The §9.4 formula hypotheses are untouched (this pins their pre-agency
+  semantics); any true formula change remains a new migration + test update.
+- A future third source label must decide at introduction whether it is
+  P&L-bearing (internal-style) or evidence-only (agency-style) — the views now
+  discriminate on the specific agency label, not on a general source taxonomy.
+- Regression pinned by `db/tests/test_metric_views.py::test_pnl_views_never_double_count_agency_lane`.

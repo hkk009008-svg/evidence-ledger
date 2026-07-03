@@ -352,6 +352,15 @@ LOAD_S2_ROWS = [
     # orphan: costed row with NO matching internal slot -> placement loads,
     # allocation is loudly skipped
     [datetime.datetime(2026, 1, 9), "금", "무연결쇼", "19:00", "NS 1900", "", "농", 700, "디엔"],
+    # costed row whose 홈쇼핑 방송 cell carries a channel token but NO 3-4 digit
+    # time ('NS 불가' — 4 such costed rows in the real workbook, e.g.
+    # '알부민 0324!r83'). The T17 parser's _normalize_time falls back to the
+    # RAW cell string, so start_time_raw='NS 불가' reaches the load; the load
+    # must route it to the LOUD skipped-linkage path (placement kept,
+    # allocation withheld) — never a psycopg InvalidDatetimeFormat crash that
+    # kills the whole run and its reject/warning report (T14 build review
+    # round 1, trust parity (b)).
+    [datetime.datetime(2026, 1, 18), "일", "무시간쇼", "", "NS 불가", "", "농", 560, "디엔"],
 ]
 
 LOAD_S3_NAME = "PS 0105"

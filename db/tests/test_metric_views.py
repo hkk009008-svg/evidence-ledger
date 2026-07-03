@@ -82,3 +82,43 @@ def test_flat_fee_slot_pins_null_hypothesis(db):
     ).fetchone()
     # FORMULA HYPOTHESIS PIN (spec §9.4): 정액 currently yields NULL — resolved at import parity (Task 14)
     assert row == (None, None)
+
+
+def test_pnl_views_never_double_count_agency_lane(db):
+    """Cross-lane double-count guard (migration 10 / ADR-002, T14 build review
+    round 1): the agency lane (source='agency_excel_import') is a SECOND
+    evidence source for the SAME real-world PPL cost the internal lane already
+    carries, deliberately allocated onto the SAME broadcast_slots. P&L math
+    must count internal-lane allocations only; agency-lane sums surface as
+    separate reconciliation columns — never added into operating_profit or
+    alloc_total. Seeds the reviewer's repro: one slot, 12M KRW from each lane."""
+    slot = _seed_full(db)
+    db.execute("INSERT INTO biz.tv_shows(name_ko) VALUES ('교차검증드라마')")
+    for src in ("excel_import", "agency_excel_import"):
+        pid = db.execute(
+            """INSERT INTO biz.ppl_placements(tv_show_id, amount, period_month, source, entered_by)
+               VALUES ((SELECT id FROM biz.tv_shows WHERE name_ko='교차검증드라마'),
+                       12000000, '2026-01-01', %s, '테스트') RETURNING id""",
+            (src,),
+        ).fetchone()[0]
+        db.execute(
+            """INSERT INTO biz.ppl_allocations(placement_id, slot_id, amount, method, method_reason, source, entered_by)
+               VALUES (%s, %s, 12000000, 'manual', '교차레인 이중계상 회귀 시드', %s, '테스트')""",
+            (pid, slot, src),
+        )
+    ppl_allocated, agency_ppl_allocated, operating_profit = db.execute(
+        """SELECT ppl_allocated, agency_ppl_allocated, operating_profit
+           FROM biz.slot_pnl WHERE slot_id=%s""",
+        (slot,),
+    ).fetchone()
+    assert float(ppl_allocated) == 12_000_000.0         # internal lane ONLY (not 24M)
+    assert float(agency_ppl_allocated) == 12_000_000.0  # agency lane surfaced separately
+    # baseline profit without PPL is 600_000 (test_slot_pnl_derivations);
+    # the 12M real cost is subtracted exactly ONCE
+    assert float(operating_profit) == 600_000.0 - 12_000_000.0
+    alloc_total, agency_alloc_total, diff = db.execute(
+        "SELECT alloc_total, agency_alloc_total, diff FROM biz.ppl_monthly WHERE month='2026-01-01'"
+    ).fetchone()
+    assert float(alloc_total) == 12_000_000.0            # internal lane ONLY (not 24M)
+    assert float(agency_alloc_total) == 12_000_000.0
+    assert float(diff) == -12_000_000.0                  # paid(0) - internal alloc, agency excluded

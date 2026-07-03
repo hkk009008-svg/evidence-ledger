@@ -17,6 +17,7 @@ from load_agency import (  # noqa: E402
     AGENCY_CHANNEL_ALIASES,
     MANWON,
     _equal_split,
+    _time_ok,
     package_dates,
     product_of,
     propose_agency,
@@ -167,6 +168,28 @@ def test_propose_agency_emits_producer_and_show_streams():
     merges = propose_agency(_output(rows))
     types = {m.entity_type for m in merges}
     assert {"channel", "product", "tv_show", "producer"} <= types
+
+
+# ---------------------------------------------------------------------------
+# start_time gate before the ::time cast (T14 build review round 1)
+# ---------------------------------------------------------------------------
+
+def test_time_ok_accepts_none_and_strict_hhmm_only():
+    """_find_slot's %s::time cast may only ever see None or strict HH:MM.
+    The T17 parser's _normalize_time falls back to the RAW broadcast string
+    when the cell has no 3-4 digit token ('NS 불가'), and a 9900-style token
+    yields an out-of-range hour ('75:00' — hh>=24 is decremented only once):
+    both crashed the load with psycopg InvalidDatetimeFormat before the gate."""
+    assert _time_ok(None)            # no time cell: NULL-start_time linkage is defined
+    assert _time_ok("00:00")
+    assert _time_ok("09:00")
+    assert _time_ok("23:59")
+    assert not _time_ok("NS 불가")      # raw-cell fallback (real row 알부민 0324!r83)
+    assert not _time_ok("GSD 확인중")   # raw-cell fallback (real row 알부민 1224 오전!r32)
+    assert not _time_ok("75:00")        # 9900-token fallout from _normalize_time
+    assert not _time_ok("24:00")        # parser never emits it; reject anyway
+    assert not _time_ok("9:00")         # parser always zero-pads; reject anyway
+    assert not _time_ok("")
 
 
 # ---------------------------------------------------------------------------
