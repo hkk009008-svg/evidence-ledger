@@ -34,7 +34,7 @@ Copied/derived verbatim from the spec (`2026-07-03-user-manual-design.md`) — e
 | Evidence append-only, server-computed `content_sha256 = sha256(payload::text)`, `chain_hash = sha256(coalesce(prev_hash,'') || content_sha256)`, advisory-lock serialization | spec §4.2; migration `20260702000600_trust_evidence.sql:2–60` |
 | 6 commission models 정률/반특/완특/직매입/반반특/정액 | spec §2; migration `20260702000300` CHECK list |
 | Entities as lookup rows + owner-approved aliases; resolver precedence | spec §4.1 §9.2; migration `20260702000200_entities.sql:2–38`, `20260702000700_rpcs.sql:8–24` |
-| Client SELECT-only, signups disabled, write RPCs revoked | spec §3.1; migrations `20260702000700:97–100`, `20260702000800` (RLS/grants); `supabase/config.toml` `[auth.email] enable_signup = false` |
+| Client SELECT-only, signups disabled, write RPCs revoked | spec §3.1; migrations `20260702000700:97–100`, `20260702000800` (RLS/grants); `supabase/config.toml` `[auth] enable_signup = false` (top-level; `[auth.email] enable_signup`은 2a78ec4부터 의도적으로 `true` — CLI가 GOTRUE_EXTERNAL_EMAIL_ENABLED로 매핑해 `false`면 가입만이 아니라 비밀번호 로그인까지 막힘) |
 | Import lane: one transaction, propose-only, signed checklist, re-run guard (sha256+year, advisory lock), evidence kinds, reconciliation 0.5% tolerance | `import/run_import.py` (guard ~:53–76), `import/propose_merges.py:24–76`, `import/reconcile.py:15–40`; spec §9 |
 | Placement dedup key (show, producer, month) | `import/load_staging.py:104–121` |
 | Agency 편성공유 lane: 48 snapshots, per-placement costs, latest-mention collapse (1,014), tie-break anomalies, propose-only | `docs/data-sources/2026-07-03-agency-schedule-analysis.md`; `import/parse_agency_schedule.py`; plan Task 17 |

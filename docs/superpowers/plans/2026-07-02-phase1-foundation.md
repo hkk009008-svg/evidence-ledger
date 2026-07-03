@@ -3111,8 +3111,9 @@ internal real import; owner questions listed in the analysis doc §8).
   forward-schedules KEEP their last-mentioned version (they carry the cost
   evidence for past months — the reconciliation value of this source). Expected
   magnitude on the real workbook: one collapsed row per historical slot key
-  PER FAMILY — measured 1,014 (879 global-distinct keys + 135 keys legitimately
-  shared across the two families via 알부민↔PS reschedule swaps), not the ~339
+  PER FAMILY — measured 1,026 after the 9602f5c date-variant fix (initial
+  measure 1,014 = 879 global-distinct keys + 135 keys legitimately shared
+  across the two families via 알부민↔PS reschedule swaps), not the ~339
   rows of the final sheets alone. (An earlier "~765" note here came from the
   family-AGNOSTIC `uniq_slots` metric in profile_agency_workbook.py — wrong
   instrument for a family-scoped rule.) Rows superseded by a newer
