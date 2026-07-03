@@ -83,7 +83,10 @@ jobs:
           cache: 'pip'
 
       - name: Install dependencies
-        run: pip install -r requirements-dev.txt
+        # BOTH files: tests/unit/test_imports_smoke.py imports the import-pipeline
+        # modules, which need psycopg + openpyxl from import/requirements.txt
+        # (maiden-run failure 2026-07-04: ModuleNotFoundError without them).
+        run: pip install -r requirements-dev.txt -r import/requirements.txt
 
       - name: Run unit tests
         run: python -m pytest tests/unit --tb=short -q
@@ -149,7 +152,13 @@ jobs:
 
       - uses: supabase/setup-cli@v1
         with:
-          version: latest
+          # Pinned to the version the local stack was verified against.
+          # 'latest' resolves via unauthenticated GitHub API and was
+          # rate-limited out on the maiden run (2026-07-04); the token is
+          # passed for the same reason.
+          version: 2.109.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Start local Supabase stack
         # Provides Postgres on 54322 (ADMIN_DSN in db/tests/conftest.py) and
