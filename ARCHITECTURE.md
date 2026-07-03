@@ -6,7 +6,7 @@
 > this file disagree about a fact, this file wins. Fix staleness in the same
 > commit that exposes it.
 
-*Last verified: 2026-07-04 @ 3a427a2*
+*Last verified: 2026-07-04 @ 4e8abee*
 
 ---
 
@@ -109,7 +109,7 @@ Excel sources (gitignored; NEVER committed)
 one place; the evidence chain is computed server-side and can never fork; the
 client role can read everything and write nothing.
 
-Schema source of truth = the 8 timestamp-prefixed migrations in
+Schema source of truth = the 10 timestamp-prefixed migrations in
 `supabase/migrations/` (applied in sorted order by every test harness). Fences,
 each with its ground truth:
 
@@ -365,4 +365,4 @@ runs the script itself at session start.
 
 ---
 
-*Last verified: 2026-07-04 @ 3a427a2*
+*Last verified: 2026-07-04 @ 4e8abee*
