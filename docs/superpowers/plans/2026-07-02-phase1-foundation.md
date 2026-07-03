@@ -3088,7 +3088,11 @@ internal real import; owner questions listed in the analysis doc §8).
   forward-schedules KEEP their last-mentioned version (they carry the cost
   evidence for past months — the reconciliation value of this source). Expected
   magnitude on the real workbook: one collapsed row per historical slot key
-  (~765), not the ~339 rows of the final sheets alone. Rows superseded by a newer
+  PER FAMILY — measured 1,014 (879 global-distinct keys + 135 keys legitimately
+  shared across the two families via 알부민↔PS reschedule swaps), not the ~339
+  rows of the final sheets alone. (An earlier "~765" note here came from the
+  family-AGNOSTIC `uniq_slots` metric in profile_agency_workbook.py — wrong
+  instrument for a family-scoped rule.) Rows superseded by a newer
   mention of the same key remain in `snapshots` only.
 - Entity-vocab extraction for the Task 12 checklist lane: expose
   `entity_streams(output) -> dict[str, list[str]]` with keys `channel`
