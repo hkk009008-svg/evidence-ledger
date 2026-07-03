@@ -16,6 +16,6 @@ at once — which this repo has already near-missed twice (DECISIONS.md ADR-001)
   path-scoped mutual exclusion.
 
 This repo runs a single controller session with ephemeral subagents plus
-independent Codex verification (see CLAUDE.md, "Operating model"). The origin
-bundle's multi-seat presence/mailbox protocol was deliberately not bound here
-(ADR-001); this directory keeps only the collision-signal atom.
+independent Codex verification (see CLAUDE.md, "Operating model"). Of the
+origin bundle's multi-seat machinery, this directory keeps only the
+collision-signal atom (ADR-001 records what was and wasn't bound).
