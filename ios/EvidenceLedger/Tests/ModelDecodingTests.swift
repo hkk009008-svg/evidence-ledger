@@ -10,12 +10,21 @@ final class ModelDecodingTests: XCTestCase {
          "target_amount": 100000000, "target_qty": 848, "stage": "provisional",
          "gross_amount": 90000000, "net_amount": 80000000, "ppl_allocated": 5000000,
          "achievement_rate": 0.9, "conversion_rate": 0.888888,
-         "commission_revenue": 20000000, "operating_profit": 600000, "bep_ratio": 0.42}
+         "commission_revenue": 20000000, "operating_profit": 600000, "bep_ratio": 0.42,
+         "slot_source": "excel_import", "slot_entered_by": "수환이사",
+         "result_source": "form", "result_entered_by": "노부장"}
         """.data(using: .utf8)!
         let row = try JSONDecoder.postgrest.decode(SlotPnl.self, from: json)
         XCTAssertEqual(row.channelCode, "GS")
         XCTAssertEqual(row.achievementRate, 0.9)
         XCTAssertEqual(row.formattedProfit, "+60만원")
+        // T14 item 7: provenance decodes and renders as Korean footer lines.
+        XCTAssertEqual(row.slotSource, "excel_import")
+        XCTAssertEqual(row.slotEnteredBy, "수환이사")
+        XCTAssertEqual(row.resultSource, "form")
+        XCTAssertEqual(row.resultEnteredBy, "노부장")
+        XCTAssertEqual(row.provenanceLine,
+                       "편성 출처: 엑셀 가져오기 · 입력: 수환이사\n결과 출처: 직접 입력 · 입력: 노부장")
     }
 
     func testSlotPnlDecodesPlannedRowWithNulls() throws {
@@ -31,6 +40,28 @@ final class ModelDecodingTests: XCTestCase {
         let row = try JSONDecoder.postgrest.decode(SlotPnl.self, from: json)
         XCTAssertNil(row.achievementRate)
         XCTAssertEqual(row.formattedProfit, "—")
+        // Old payload: NO provenance keys at all — must still decode (backward compat).
+        XCTAssertNil(row.slotSource)
+        XCTAssertNil(row.resultEnteredBy)
+        XCTAssertNil(row.provenanceLine)
+    }
+
+    func testSlotPnlProvenanceLinePlannedSlot() throws {
+        // Planned slot from the NEW view: slot provenance present, result_* null →
+        // only the 편성 line renders; unknown source values pass through verbatim.
+        let json = """
+        {"slot_id": 3, "broadcast_date": "2026-09-01", "start_time": null,
+         "channel_code": "CJ", "channel_name_ko": "CJ온스타일", "product_name_ko": "알부민2+1",
+         "commission_model": "정액", "sale_price": null, "commission_rate": null,
+         "target_amount": null, "target_qty": null, "stage": null,
+         "gross_amount": null, "net_amount": null, "ppl_allocated": null,
+         "achievement_rate": null, "conversion_rate": null,
+         "commission_revenue": null, "operating_profit": null, "bep_ratio": null,
+         "slot_source": "form", "slot_entered_by": "노부장",
+         "result_source": null, "result_entered_by": null}
+        """.data(using: .utf8)!
+        let row = try JSONDecoder.postgrest.decode(SlotPnl.self, from: json)
+        XCTAssertEqual(row.provenanceLine, "편성 출처: 직접 입력 · 입력: 노부장")
     }
 
     func testKRWFormatting() {
