@@ -76,3 +76,43 @@ def test_full_import_on_fixture(fresh_db, tmp_path, monkeypatch):
     diff_csv = tmp_path / "data" / "reports" / "reconciliation_diff.csv"
     assert diff_csv.exists()
     assert "achievement_rate" in diff_csv.read_text(encoding="utf-8-sig")
+
+
+def test_rerun_on_same_workbook_aborts_and_does_not_duplicate(fresh_db, tmp_path, monkeypatch):
+    """Second import of the same workbook must abort before writing anything (review finding a)."""
+    name, dsn = fresh_db
+    monkeypatch.chdir(tmp_path)
+    wb = tmp_path / "fixture.xlsx"
+    make_fixture.build(wb)
+    checklist = tmp_path / "merges.csv"
+
+    run_import.main(["--workbook", str(wb), "--year", "2026",
+                     "--checklist", str(checklist), "--propose-only",
+                     "--entered-by", "테스트", "--db-name", name])
+    _decide_all(checklist)
+    run_import.main(["--workbook", str(wb), "--year", "2026",
+                     "--checklist", str(checklist),
+                     "--entered-by", "테스트", "--db-name", name])
+
+    with psycopg.connect(dsn) as conn:
+        counts_before = {
+            "slots": conn.execute("SELECT count(*) FROM biz.broadcast_slots").fetchone()[0],
+            "results": conn.execute("SELECT count(*) FROM biz.broadcast_results").fetchone()[0],
+            "placements": conn.execute("SELECT count(*) FROM biz.ppl_placements").fetchone()[0],
+            "evidence": conn.execute("SELECT count(*) FROM trust.evidence").fetchone()[0],
+        }
+
+    with pytest.raises(SystemExit) as exc_info:
+        run_import.main(["--workbook", str(wb), "--year", "2026",
+                         "--checklist", str(checklist),
+                         "--entered-by", "테스트", "--db-name", name])
+    assert exc_info.value.code != 0
+
+    with psycopg.connect(dsn) as conn:
+        counts_after = {
+            "slots": conn.execute("SELECT count(*) FROM biz.broadcast_slots").fetchone()[0],
+            "results": conn.execute("SELECT count(*) FROM biz.broadcast_results").fetchone()[0],
+            "placements": conn.execute("SELECT count(*) FROM biz.ppl_placements").fetchone()[0],
+            "evidence": conn.execute("SELECT count(*) FROM trust.evidence").fetchone()[0],
+        }
+    assert counts_after == counts_before

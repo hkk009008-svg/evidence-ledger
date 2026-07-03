@@ -50,6 +50,17 @@ def main(argv=None) -> None:
 
     dsn = f"postgresql://postgres:postgres@127.0.0.1:54322/{args.db_name}"
     with psycopg.connect(dsn) as conn:  # ONE transaction: reject → rollback (spec §9.5)
+        existing = conn.execute(
+            """SELECT id FROM trust.evidence
+                WHERE kind = 'import_root'
+                  AND payload->>'workbook_sha256' = %s
+                  AND (payload->>'year')::int = %s
+                LIMIT 1""",
+            (workbook_sha, args.year),
+        ).fetchone()
+        if existing is not None:
+            print(f"재실행 차단: 동일 워크북이 이미 반영됨 (trust.evidence id={existing[0]})")
+            raise SystemExit(1)
         _evidence(conn, "import_root",
                   {"workbook_file": wb_path.name, "workbook_sha256": workbook_sha,
                    "year": args.year, "row_count": len(out.rows)})

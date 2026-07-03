@@ -102,15 +102,16 @@ def load(conn, rows, ppl_payments, checklist, entered_by) -> LoadReport:
 
         if r.ppl_show_raw and r.ppl_amount:
             show = seen["tv_show"][r.ppl_show_raw]
-            key = (show, r.broadcast_date.replace(day=1))
+            month = r.broadcast_date.replace(day=1)
+            producer = seen["producer"].get(r.producer_raw)
+            key = (show, producer, month)
             if key not in placement_ids:
-                producer = seen["producer"].get(r.producer_raw)
                 placement_ids[key] = conn.execute(
                     """INSERT INTO biz.ppl_placements(tv_show_id, producer_id, amount, period_month, source, source_ref, entered_by)
                        VALUES ((SELECT id FROM biz.tv_shows WHERE name_ko=%s),
                                (SELECT id FROM biz.producers WHERE name_ko=%s),
                                %s,%s,'excel_import',%s,%s) RETURNING id""",
-                    (show, producer, r.ppl_amount, key[1], r.source_ref, entered_by),
+                    (show, producer, r.ppl_amount, month, r.source_ref, entered_by),
                 ).fetchone()[0]
             if r.ppl_allocated:
                 conn.execute(
