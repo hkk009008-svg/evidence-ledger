@@ -3034,6 +3034,84 @@ Expected: `** TEST SUCCEEDED **` (3 decoding/formatting tests + baseline).
 
 Append to `README.md`:
 ```markdown
+### Task 17: Agency-schedule workbook parser (편성 공유 family — propose-only, no DB writes)
+
+**Added 2026-07-03.** A second external data source arrived: an agency-shared PPL
+schedule workbook (`TalkFile_루템 편성 공유.xlsx` family — versioned snapshot sheets
+of the forward PPL/broadcast schedule, with per-placement costs and agencies).
+Full analysis: `docs/data-sources/2026-07-03-agency-schedule-analysis.md`;
+profiling instrument: `import/profile_agency_workbook.py`. This task builds the
+parser + entity-vocab proposal lane ONLY. Loading real agency data into the DB is
+NOT in this task — it is batched into the Task 14 owner gate (same gate as the
+internal real import; owner questions listed in the analysis doc §8).
+
+**Files:**
+- Create: `import/parse_agency_schedule.py`
+- Create: `import/tests/make_agency_fixture.py`
+- Create: `import/tests/test_parse_agency_schedule.py`
+
+**Interfaces:**
+- Consumes: nothing from the DB (pure Python, like Task 11).
+- `make_agency_fixture.build(path: pathlib.Path) -> None` — synthetic workbook
+  (NO real data) replicating the real quirks: ≥3 snapshot sheets across 2
+  families (e.g. `테스트A 0102`, `테스트A 0105`, `테스트B 0105 및 부가` with an
+  `아이템` column); header row at r2 in one sheet and r3 in another; one sheet
+  with duplicated `홈쇼핑` header columns; rows covering — year-bug (datetime cell
+  stored with prior year whose weekday annotation proves the next year),
+  far-forward booking (correct stored year ~9 months out, must NOT be
+  "corrected"), overnight string date `01/16->17` with `요일` `금->토` and a
+  `2500`-style time, `NO PPL` row, noise-token broadcast cell (`삭제됨`),
+  package-deal note (`01/17+01/25`), 보상건-style row with NULL cost, PPL name
+  with embedded qualifier (`드라마X (12/31)`), one whole-row one-column shift
+  (cost landing in the agency column).
+- `parse_agency_schedule.parse(path: pathlib.Path) -> AgencyParseOutput`, dataclasses:
+  - `AgencyParseOutput(snapshots: list[SnapshotSheet], collapsed: list[AgencyPlacementRow], anomalies: list[Anomaly])`
+  - `SnapshotSheet(sheet_name, family, snapshot_date: datetime.date | None, n_rows)`
+  - `AgencyPlacementRow(source_ref, family, item_raw, air_date: datetime.date | None,
+    overnight: bool, weekday_ok: bool, ppl_show_raw, ppl_qualifier, channel_raw,
+    start_time_raw, company_raw, issue_raw, cost: int | None, agency_raw,
+    note_raw, snapshot_date)` — `source_ref` = `<sheet>!r<row>` (provenance
+    convention from Task 5 fixtures).
+  - `Anomaly(source_ref, kind, detail)` — kinds at minimum: `year_ambiguous`,
+    `column_shift_suspect`, `noise_channel_token`, `non_numeric_cost`.
+- Snapshot date from sheet name `MMDD` (Dec → prior year); rows resolve years via
+  weekday annotation + snapshot-date prior window (air dates fall in
+  `[snapshot−45d, snapshot+400d]`); a datetime whose weekday matches neither the
+  stored year nor a window-consistent correction → `weekday_ok=False` + anomaly,
+  never silently guessed.
+- Times `≥2400` normalize to next-day `HH−24:MM` with `overnight=True`.
+- Collapse rule: latest-snapshot-wins per slot key `(air_date, channel_raw
+  normalized-upper, start_time)` within a family; earlier-snapshot-only rows are
+  retained in `snapshots` but not in `collapsed`.
+- Entity-vocab extraction for the Task 12 checklist lane: expose
+  `entity_streams(output) -> dict[str, list[str]]` with keys `channel`
+  (broadcast-prefix tokens + company codes), `producer` (agency column),
+  `tv_show` (PPL names, qualifier stripped) — consumable by
+  `propose_merges._group()` (source-agnostic by design, Task 12).
+- CLI (propose-only, mirrors Task 13 orchestrator conventions):
+  `python import/parse_agency_schedule.py <xlsx> --out-dir data/agency/` writes
+  `agency_merges.csv` (via `propose_merges.write_checklist`),
+  `agency_placements.csv` (collapsed rows), `agency_anomalies.csv`. All outputs
+  under `data/` (gitignored). **No DB connection imports anywhere in this module.**
+
+- [ ] **Step 1 (TDD):** `test_parse_agency_schedule.py` against the synthetic
+  fixture — minimum tests: snapshot-date-from-name (incl. December→prior-year);
+  header-drift mapping (r2/r3 + duplicated 홈쇼핑 header); year-bug corrected via
+  weekday+window; far-forward booking untouched; overnight string + 2500 time
+  normalization; latest-snapshot-wins (updated row supersedes, dropped row
+  absent from collapsed); NO-PPL row yields `ppl_show_raw=None` but keeps the
+  slot; noise token → anomaly not channel; shifted row → `column_shift_suspect`
+  (cost NOT swallowed into agency vocab); qualifier stripped into
+  `ppl_qualifier`; `entity_streams` groups feed `propose_merges` roundtrip.
+- [ ] **Step 2:** implement parser to green; run `bash scripts/import_test.sh`
+  (existing tests must stay green).
+- [ ] **Step 3:** CLI propose-only run wiring + checklist write; self-review; commit.
+
+**Global-constraint notes:** real workbook NEVER committed (fixtures synthetic,
+generated by committed script); pure-Python task — no migrations, no RPC calls;
+validation stance follows the Task 12/13 lane (owner-signed checklist before any
+future load).
+
 ## Quickstart (local dev)
 
     brew install supabase/tap/supabase xcodegen && brew install --cask docker
