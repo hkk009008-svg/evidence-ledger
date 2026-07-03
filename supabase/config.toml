@@ -218,7 +218,11 @@ web3 = 30
 
 [auth.email]
 # Allow/disallow new user signups via email to your project.
-enable_signup = false
+# NOTE: the CLI maps this to GOTRUE_EXTERNAL_EMAIL_ENABLED — false disables the whole
+# email provider including PASSWORD LOGIN (422 email_provider_disabled), not just signup.
+# Self-signup is blocked by [auth] enable_signup = false above (GOTRUE_DISABLE_SIGNUP);
+# this must stay true or the two seeded users cannot log in.
+enable_signup = true
 # If enabled, a user will be required to confirm any email change on both the old, and new email
 # addresses. If disabled, only the new email is required to confirm.
 double_confirm_changes = true
