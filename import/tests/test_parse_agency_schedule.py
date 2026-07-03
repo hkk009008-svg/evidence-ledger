@@ -53,7 +53,7 @@ def test_output_has_four_snapshot_sheets(output):
 def test_header_drift_r2_and_r3_both_parsed(output):
     by_sheet = {s.sheet_name: s.n_rows for s in output.snapshots}
     assert by_sheet["테스트A 0102"] == 2       # header at r2
-    assert by_sheet["테스트A 0105"] == 19      # header at r3
+    assert by_sheet["테스트A 0105"] == 20      # header at r3 (+1: missing_date row)
     assert by_sheet["테스트B 0105 및 부가"] == 2
 
 
@@ -431,3 +431,37 @@ def test_unparseable_string_date_is_loud_not_silently_dropped(output):
     # ... which is exactly why the drop must be loud, with the row's provenance:
     kinds = {a.kind for a in output.anomalies if a.source_ref == row.source_ref}
     assert "unparseable_date" in kinds
+
+
+# ---------------------------------------------------------------------------
+# Final whole-branch review Finding 1: a BLANK/None 날짜 cell on a row whose
+# 홈쇼핑 방송 (broadcast) cell IS populated survives the both-blank row guard,
+# _resolve_date returns (None, ...) with anomaly_kind=None, and the row is then
+# dropped from every output with NO anomaly -- its cost evidence vanishes
+# without a trace. This is a DIFFERENT data condition from unparseable_date
+# (empty cell vs. non-blank stray text), so it earns its own `missing_date`
+# kind. The drop must be loud, carrying the row's provenance + cost.
+# ---------------------------------------------------------------------------
+
+def test_missing_date_with_broadcast_is_loud_not_silently_dropped(output):
+    row = next(r for r in output.all_rows if r.ppl_show_raw == "누락날짜쇼")
+    # the row's cost evidence is still parsed and retained on the row ...
+    assert row.air_date is None
+    assert row.cost == 5000
+    assert row.channel_raw is not None and row.channel_raw.upper().startswith("NS")
+    # ... it just can never earn a slot key, so it is (correctly) absent from
+    # collapsed -- which is exactly why the drop must be LOUD:
+    assert all(r.ppl_show_raw != "누락날짜쇼" for r in output.collapsed)
+    kinds = {a.kind for a in output.anomalies if a.source_ref == row.source_ref}
+    assert "missing_date" in kinds
+    # missing_date is a distinct condition, NOT overloaded onto unparseable_date
+    assert "unparseable_date" not in kinds
+
+
+def test_missing_date_anomaly_detail_carries_provenance(output):
+    row = next(r for r in output.all_rows if r.ppl_show_raw == "누락날짜쇼")
+    anom = next(a for a in output.anomalies
+                if a.source_ref == row.source_ref and a.kind == "missing_date")
+    # detail mentions the (empty) date cell + the surviving broadcast so a
+    # human can locate the row and its cost evidence in the source workbook.
+    assert "broadcast" in anom.detail

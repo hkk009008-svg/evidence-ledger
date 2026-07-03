@@ -81,6 +81,90 @@ def test_full_import_on_fixture(fresh_db, tmp_path, monkeypatch):
     assert "achievement_rate" in diff_csv.read_text(encoding="utf-8-sig")
 
 
+def test_import_root_evidence_records_scan_counts_and_anomalies(fresh_db, tmp_path, monkeypatch, capsys):
+    """Finding 2 (surfacing): the internal parser's dropped rows must be loud
+    end-to-end -- scanned/emitted/dropped counts AND the kinded anomalies must
+    appear in the hash-chained import_root evidence payload, and the drops must
+    also show in the run summary output. The fixture carries 2 deliberate drop
+    rows (1 missing_required_field, 1 unparseable_date)."""
+    name, dsn = fresh_db
+    monkeypatch.chdir(tmp_path)
+    wb = tmp_path / "fixture.xlsx"
+    make_fixture.build(wb)
+    checklist = tmp_path / "merges.csv"
+
+    run_import.main(["--workbook", str(wb), "--year", "2026",
+                     "--checklist", str(checklist), "--propose-only",
+                     "--entered-by", "테스트", "--db-name", name])
+    _decide_all(checklist)
+    run_import.main(["--workbook", str(wb), "--year", "2026",
+                     "--checklist", str(checklist),
+                     "--entered-by", "테스트", "--db-name", name])
+
+    with psycopg.connect(dsn) as conn:
+        payload = conn.execute(
+            "SELECT payload FROM trust.evidence WHERE kind='import_root'"
+        ).fetchone()[0]
+    # counts surfaced (row_count kept as an alias of rows_emitted for continuity)
+    assert payload["rows_scanned"] == 10
+    assert payload["rows_emitted"] == 8
+    assert payload["rows_dropped"] == 2
+    assert payload["row_count"] == 8
+    assert payload["dropped_by_reason"]["missing_required_field"] == 1
+    assert payload["dropped_by_reason"]["unparseable_date"] == 1
+    # the anomalies themselves are bound into the evidence (not just a count)
+    kinds = {a["kind"] for a in payload["parse_anomalies"]}
+    assert {"missing_required_field", "unparseable_date"} <= kinds
+    assert all("source_ref" in a for a in payload["parse_anomalies"])
+
+    # loud in the run summary output too
+    out_text = capsys.readouterr().out
+    assert "dropped=2" in out_text or "누락" in out_text or "dropped" in out_text.lower()
+
+
+def test_evidence_binds_full_report_shas_and_is_uncapped(fresh_db, tmp_path, monkeypatch):
+    """Finding 4: the hash-chained evidence must attest the FULL reports, not a
+    truncated slice. (a) the warnings/diffs payload lists must be uncapped
+    (no [:200]/[:500]); (b) each report CSV's sha256 is bound into the
+    evidence payload (filename -> sha256), and that sha256 must match the CSV
+    actually written to disk -- so the append-only ledger integrity-binds the
+    real report, not just a count."""
+    name, dsn = fresh_db
+    monkeypatch.chdir(tmp_path)
+    wb = tmp_path / "fixture.xlsx"
+    make_fixture.build(wb)
+    checklist = tmp_path / "merges.csv"
+
+    run_import.main(["--workbook", str(wb), "--year", "2026",
+                     "--checklist", str(checklist), "--propose-only",
+                     "--entered-by", "테스트", "--db-name", name])
+    _decide_all(checklist)
+    run_import.main(["--workbook", str(wb), "--year", "2026",
+                     "--checklist", str(checklist),
+                     "--entered-by", "테스트", "--db-name", name])
+
+    with psycopg.connect(dsn) as conn:
+        import_report = conn.execute(
+            "SELECT payload FROM trust.evidence WHERE kind='import_report'"
+        ).fetchone()[0]
+        recon_report = conn.execute(
+            "SELECT payload FROM trust.evidence WHERE kind='reconciliation_report'"
+        ).fetchone()[0]
+
+    # (a) uncapped: the payload carries every warning/diff, not a slice
+    assert len(import_report["warnings"]) == import_report["warning_count"]
+    assert len(recon_report["diffs"]) == recon_report["diff_count"]
+
+    # (b) each report CSV's sha256 is bound and matches the file on disk
+    reports_dir = tmp_path / "data" / "reports"
+    for kind_payload, fname in ((import_report, "import_report.csv"),
+                                (recon_report, "reconciliation_diff.csv")):
+        report_files = kind_payload["report_files"]
+        assert fname in report_files
+        disk_sha = hashlib.sha256((reports_dir / fname).read_bytes()).hexdigest()
+        assert report_files[fname] == disk_sha
+
+
 def test_rerun_on_same_workbook_aborts_and_does_not_duplicate(fresh_db, tmp_path, monkeypatch):
     """Second import of the same workbook must abort before writing anything (review finding a)."""
     name, dsn = fresh_db

@@ -39,9 +39,34 @@ class BroadcastRow:
 
 
 @dataclasses.dataclass
+class WorkbookAnomaly:
+    """A row the internal parser dropped, made loud (Finding 2 — parity with
+    the agency parser's Anomaly contract). `kind` values:
+      - `missing_required_field`: a plausible data row (carries a 방송일자 OR a
+        운영상품, but not both) dropped because a required field is blank.
+      - `unparseable_date`: both required fields present, but 방송일자 does not
+        match the MM/DD(요일) form -- air date cannot be derived, row dropped.
+    Field naming mirrors the agency parser's Anomaly (source_ref/kind/detail),
+    with `sheet`/`row`/`raw_date`/`raw_product` added for provenance. A
+    genuinely empty row (no 방송일자 AND no 운영상품) is NOT an anomaly."""
+    source_ref: str
+    sheet: str
+    row: int
+    kind: str
+    detail: str
+    raw_date: object = None
+    raw_product: object = None
+
+
+@dataclasses.dataclass
 class ParseOutput:
     rows: list[BroadcastRow]
     ppl_payments: list[tuple[datetime.date, int]]
+    anomalies: list[WorkbookAnomaly] = dataclasses.field(default_factory=list)
+    rows_scanned: int = 0
+    rows_emitted: int = 0
+    rows_dropped: int = 0
+    dropped_by_reason: dict = dataclasses.field(default_factory=dict)
 
 
 def _clean(h) -> str:
@@ -65,12 +90,36 @@ def parse(path: pathlib.Path, year: int) -> ParseOutput:
         return row[idx] if idx is not None and idx < len(row) else None
 
     rows: list[BroadcastRow] = []
+    anomalies: list[WorkbookAnomaly] = []
+    dropped_by_reason: dict[str, int] = {}
+    rows_scanned = 0
+    sheet_name = "방송스케줄"
+
+    def _drop(row_no, kind, raw_date, product, detail):
+        dropped_by_reason[kind] = dropped_by_reason.get(kind, 0) + 1
+        anomalies.append(WorkbookAnomaly(
+            source_ref=f"{sheet_name}!r{row_no}", sheet=sheet_name, row=row_no,
+            kind=kind, detail=detail, raw_date=raw_date, raw_product=product))
+
     for i, r in enumerate(all_rows[header_idx + 1:], start=header_idx + 2):
         raw_date, product = get(r, "방송일자"), get(r, "운영상품")
+        if not raw_date and not product:
+            continue  # genuinely empty row -> quiet, not an anomaly (parity w/ agency)
         if not raw_date or not product:
+            # Finding 2: a plausible data row missing a required field must be
+            # LOUD, not silently dropped (this is the exact defect class 302058f
+            # fixed on the agency side).
+            rows_scanned += 1
+            missing = "방송일자" if not raw_date else "운영상품"
+            _drop(i, "missing_required_field", raw_date, product,
+                  f"missing={missing!r} raw_date={raw_date!r} product={product!r}")
             continue
+        rows_scanned += 1
         m = DATE_RE.match(str(raw_date).strip())
         if not m:
+            # unparseable 방송일자 -> air date cannot be derived; loud drop.
+            _drop(i, "unparseable_date", raw_date, product,
+                  f"raw_date={raw_date!r} product={product!r}")
             continue
         d = datetime.date(year, int(m.group(1)), int(m.group(2)))
         st = get(r, "시작시간")
@@ -109,4 +158,9 @@ def parse(path: pathlib.Path, year: int) -> ParseOutput:
         m = re.match(r"^(\d{1,2})월$", str(r[0]).strip()) if r and r[0] else None
         if m and isinstance(r[1], (int, float)):
             payments.append((datetime.date(year, int(m.group(1)), 1), int(r[1])))
-    return ParseOutput(rows=rows, ppl_payments=payments)
+    return ParseOutput(
+        rows=rows, ppl_payments=payments, anomalies=anomalies,
+        rows_scanned=rows_scanned, rows_emitted=len(rows),
+        rows_dropped=rows_scanned - len(rows),
+        dropped_by_reason=dropped_by_reason,
+    )

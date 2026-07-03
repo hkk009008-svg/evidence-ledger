@@ -27,6 +27,23 @@ def _evidence(conn, kind: str, payload: dict) -> None:
     )
 
 
+def _write_report_csv(path: pathlib.Path, header: list, rows) -> str:
+    """Write a report CSV and return the sha256 of the exact bytes written.
+
+    The digest is computed over the same bytes landed on disk (utf-8-sig,
+    CRLF-normalized by csv), so the sha256 bound into evidence can be
+    re-verified against the file by any reviewer (Finding 4)."""
+    import io
+
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(header)
+    w.writerows(rows)
+    data = buf.getvalue().encode("utf-8-sig")
+    path.write_bytes(data)
+    return hashlib.sha256(data).hexdigest()
+
+
 def _lock_import_root(conn, workbook_sha256: str, year: int) -> None:
     """Serialize concurrent re-run guards for the same workbook identity.
 
@@ -78,9 +95,18 @@ def main(argv=None) -> None:
         if existing is not None:
             print(f"재실행 차단: 동일 워크북이 이미 반영됨 (trust.evidence id={existing[0]})")
             raise SystemExit(1)
+        # Finding 2: surface the internal parser's scan/drop accounting AND the
+        # kinded drop anomalies into the import_root evidence -- so silently
+        # dropped rows become loud and hash-chained, parity with the agency
+        # parser (302058f). `row_count` kept as an alias of rows_emitted for
+        # continuity with prior evidence.
         _evidence(conn, "import_root",
                   {"workbook_file": wb_path.name, "workbook_sha256": workbook_sha,
-                   "year": args.year, "row_count": len(out.rows)})
+                   "year": args.year, "row_count": len(out.rows),
+                   "rows_scanned": out.rows_scanned, "rows_emitted": out.rows_emitted,
+                   "rows_dropped": out.rows_dropped,
+                   "dropped_by_reason": out.dropped_by_reason,
+                   "parse_anomalies": [dataclasses.asdict(a) for a in out.anomalies]})
         _evidence(conn, "merge_checklist",
                   {"rows": [dataclasses.asdict(m) for m in checklist]})
         rep = load(conn, out.rows, out.ppl_payments, checklist, args.entered_by)
@@ -88,26 +114,46 @@ def main(argv=None) -> None:
             print("거부된 행 발생 — 전체 롤백:", rep.rejects)
             raise SystemExit(1)
         diffs = reconcile(conn, out.rows)
+
+        # Finding 4: the append-only evidence must attest the FULL reports, not
+        # a truncated slice. Write the report CSVs FIRST (inside the txn, so a
+        # later rollback discards both the CSVs' evidence and the CSVs are
+        # rewritten on the next run), then (a) bind the UNCAPPED warnings/diffs
+        # into the payload -- jsonb handles this scale fine -- AND (b) bind each
+        # CSV's sha256 into the payload (filename -> sha256), so the ledger
+        # integrity-binds the exact bytes on disk. Both are implemented for
+        # defense in depth: the inline lists give queryable content in the
+        # chain; the sha map binds the gitignored CSV even if it is the only
+        # copy a reviewer opens.
+        reports = pathlib.Path("data/reports")
+        reports.mkdir(parents=True, exist_ok=True)
+        import_report_sha = _write_report_csv(
+            reports / "import_report.csv", ["source_ref", "warning"], rep.warnings)
+        recon_report_sha = _write_report_csv(
+            reports / "reconciliation_diff.csv",
+            ["source_ref", "metric", "workbook_value", "computed_value"],
+            [dataclasses.astuple(d) for d in diffs])
+
         _evidence(conn, "import_report", {
             "slots": rep.slots_inserted, "results": rep.results_inserted,
-            "warning_count": len(rep.warnings), "warnings": rep.warnings[:200],
+            "warning_count": len(rep.warnings), "warnings": rep.warnings,
+            "report_files": {"import_report.csv": import_report_sha},
         })
         _evidence(conn, "reconciliation_report", {
             "diff_count": len(diffs),
-            "diffs": [dataclasses.asdict(d) for d in diffs[:500]],
+            "diffs": [dataclasses.asdict(d) for d in diffs],
+            "report_files": {"reconciliation_diff.csv": recon_report_sha},
         })
         conn.commit()
 
-    reports = pathlib.Path("data/reports")
-    reports.mkdir(parents=True, exist_ok=True)
-    with open(reports / "import_report.csv", "w", newline="", encoding="utf-8-sig") as f:
-        w = csv.writer(f)
-        w.writerow(["source_ref", "warning"])
-        w.writerows(rep.warnings)
-    with open(reports / "reconciliation_diff.csv", "w", newline="", encoding="utf-8-sig") as f:
-        w = csv.writer(f)
-        w.writerow(["source_ref", "metric", "workbook_value", "computed_value"])
-        w.writerows(dataclasses.astuple(d) for d in diffs)
+    # Finding 2: dropped rows must be LOUD in the run summary, not just a
+    # buried count -- print the per-reason breakdown when anything was dropped.
+    if out.rows_dropped:
+        reasons = ", ".join(f"{k}={v}" for k, v in sorted(out.dropped_by_reason.items()))
+        print(f"경고: 내부 파서가 {out.rows_dropped}개 행을 드롭했습니다 "
+              f"(scanned={out.rows_scanned} emitted={out.rows_emitted} "
+              f"dropped={out.rows_dropped}; {reasons}) — "
+              f"import_root.parse_anomalies 참조")
     print(f"완료: slots={rep.slots_inserted} results={rep.results_inserted} "
           f"warnings={len(rep.warnings)} diffs={len(diffs)}")
 

@@ -130,6 +130,17 @@ SHEET2_YEAR_IRRESOLVABLE = [
 SHEET2_UNPARSEABLE_DATE = [
     "미정", "", "날짜미정쇼", "21:00", "CJ 2100", "", "씨", 1000, "유안",
 ]
+# BLANK (None) 날짜 cell but a POPULATED 홈쇼핑 방송 (broadcast) cell: distinct
+# from unparseable_date (that cell is non-blank stray text; this one is empty).
+# The row survives the both-blank row guard, _resolve_date returns air_date=None
+# with anomaly_kind=None, so without a dedicated channel the row -- and its cost
+# evidence (5000) -- would vanish from every output with NO trace. That drop
+# MUST be loud: a distinct `missing_date` anomaly (final whole-branch review
+# Finding 1). Real-file condition: a genuinely empty 날짜 cell on a row that
+# still carries a broadcast + 비용.
+SHEET2_MISSING_DATE = [
+    None, "월", "누락날짜쇼", "10:00", "NS 1000", "", "농", 5000, "유안",
+]
 
 # --- Real-file overnight/plain string-date variants the original
 # _OVERNIGHT_DATE_RE (right side = bare DD only) missed. After 302058f made
@@ -177,6 +188,7 @@ SHEET2_ROWS = [
     SHEET2_SUPERSEDED_SLOT_NEW, SHEET2_YEAR_BUG, SHEET2_FAR_FORWARD, SHEET2_OVERNIGHT,
     SHEET2_NO_PPL, SHEET2_NOISE, SHEET2_PACKAGE, SHEET2_COMPENSATION, SHEET2_QUALIFIER,
     SHEET2_PLAIN_DATE_LATE_TIME, SHEET2_YEAR_IRRESOLVABLE, SHEET2_UNPARSEABLE_DATE,
+    SHEET2_MISSING_DATE,
     SHEET2_OVERNIGHT_FULL_RIGHT_MONTH_CROSS, SHEET2_OVERNIGHT_FULL_RIGHT_SAME_MONTH,
     SHEET2_OVERNIGHT_FULL_RIGHT_SINGLE_DIGIT, SHEET2_OVERNIGHT_FAT_ARROW,
     SHEET2_KOREAN_DATE, SHEET2_DOUBLE_SLASH_DATE, SHEET2_KOREAN_DATE_YEAR_CORRECTED,

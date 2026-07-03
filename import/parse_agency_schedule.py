@@ -90,7 +90,15 @@ class Anomaly:
     as none of the recognized forms: datetime, overnight 'MM/DD->[MM/]DD'
     (arrows ->, →, =>), Korean 'MM월 DD일', or plain 'MM/DD' -- air_date stays
     None, so the row is excluded from `collapsed`/the placements CSV and
-    this anomaly is its only trace in any output), `column_shift_suspect`
+    this anomaly is its only trace in any output), `missing_date` (BLANK/None
+    날짜 cell on a row whose 홈쇼핑 방송 (broadcast) cell IS populated -- a
+    DIFFERENT condition from unparseable_date, which requires a non-blank
+    cell: here the date cell is empty, but the surviving broadcast means the
+    row otherwise carries real cost/slot evidence. air_date stays None so the
+    row still can't earn a slot key -> excluded from `collapsed`/the
+    placements CSV, making this anomaly its only trace; the `detail` records
+    the broadcast + cost so the vanished evidence is recoverable),
+    `column_shift_suspect`
     (whole-row one-column shift heuristic), `noise_channel_token` (broadcast
     cell matched a known noise token / wasn't a parseable channel),
     `non_numeric_cost` (non-empty, non-numeric 비용 cell), `sheet_unparseable`
@@ -411,6 +419,23 @@ def _extract_rows(ws, header_row: int, cols: dict[str, str], sheet_name: str,
         if chan_anom:
             anomalies.append(Anomaly(source_ref, chan_anom, f"broadcast={broadcast_raw!r}"))
         overnight = overnight or time_overnight_bump
+
+        # Finding 1: BLANK/None 날짜 cell but a POPULATED 홈쇼핑 방송 cell. The
+        # both-blank row guard above only skips rows with NEITHER, so this row
+        # survives; _resolve_date returned air_date=None with NO anomaly (an
+        # empty date cell is quiet by design). Without an air_date it can never
+        # earn a slot key -> it is excluded from `collapsed`/the placements CSV
+        # and would otherwise vanish with its cost evidence and no trace. Emit
+        # a LOUD, distinct `missing_date` anomaly (only when date_anom didn't
+        # already fire, so we never double-report an unparseable/ambiguous
+        # date). broadcast present == this row carries real slot/cost evidence.
+        cost_preview, _ = _to_cost(rec.get("cost"))
+        if (air_date is None and date_anom is None and broadcast_raw is not None
+                and str(broadcast_raw).strip()):
+            anomalies.append(Anomaly(
+                source_ref, "missing_date",
+                f"date={rec.get('date')!r} broadcast={broadcast_raw!r} "
+                f"cost={cost_preview!r}"))
 
         ppl_show_raw, ppl_qualifier = _strip_qualifier(rec.get("ppl"))
 

@@ -49,6 +49,27 @@ def build(path: pathlib.Path) -> None:
             alloc, "", 600000, wb_ach, 0.9, "채널A" if show else "", show, producer,
             ppl_amt, "", "", "",
         ])
+
+    # Drop-case rows (Finding 2 — internal parser must not silently swallow
+    # these on REAL sheets). Each carries enough signal to be a plausible data
+    # row (a product and/or a date) but fails a required-field / date-format
+    # check, so it is dropped from `rows` -- that drop MUST be loud (anomaly
+    # + counts), mirroring the agency parser's contract. A genuinely empty
+    # trailing row (no date AND no product) stays quiet.
+
+    def _drop_row(date_cell, product_cell):
+        return [
+            0.03, 129181.8, "", "", "1월", date_cell, "NS",
+            datetime.time(12, 0), product_cell, "반특",
+            379000, 0.25, 100000000, 848, 1000000, None, None, None, None, None,
+            None, "", 600000, None, 0.9, "", "", "", None, "", "", "",
+        ]
+
+    # (i) missing required field: product present, 방송일자 blank.
+    ws.append(_drop_row(None, "누락날짜상품"))
+    # (ii) unparseable date: both present, but 방송일자 is not MM/DD(요일).
+    ws.append(_drop_row("날짜미상", "형식오류상품"))
+
     ws2 = wb.create_sheet("PPL 지급 요약")
     ws2.append(["[홈쇼핑] 비용 관련", ""])
     ws2.append(["비용 월", "PPL 계"])
