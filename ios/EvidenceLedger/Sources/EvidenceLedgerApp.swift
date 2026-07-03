@@ -23,9 +23,13 @@ struct EvidenceLedgerApp: App {
     }
 }
 
-/// Task 16 replaces the placeholder tabs with real views.
 struct ContentTabs: View {
     var body: some View {
-        Text("로그인 완료")
+        TabView {
+            BroadcastListView()
+                .tabItem { Label("방송", systemImage: "tv") }
+            PplMonthlyView()
+                .tabItem { Label("PPL", systemImage: "wonsign.circle") }
+        }
     }
 }
