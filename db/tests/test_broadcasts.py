@@ -80,3 +80,21 @@ def test_second_root_result_per_slot_is_rejected(db):
     _insert_result(db, slot, "settled", 100, 85, supersedes=head, reason="정산 확정")
     rows = db.execute("SELECT count(*) FROM biz.latest_results WHERE slot_id=%s", (slot,)).fetchone()[0]
     assert rows == 1
+
+
+def test_truncate_is_blocked_direct_and_cascade(db):
+    slot = _seed_slot(db)
+    rid = _insert_result(db, slot, "provisional", 100, 90)
+
+    # direct TRUNCATE on broadcast_results itself
+    with pytest.raises(psycopg.errors.RaiseException, match="forbidden: append a new revision instead"):
+        db.execute("TRUNCATE biz.broadcast_results")
+
+    # cascade path: TRUNCATE on the referenced parent (broadcast_slots) must
+    # also be blocked, since it would truncate broadcast_results too (spec §4.1)
+    with pytest.raises(psycopg.errors.RaiseException, match="forbidden: append a new revision instead"):
+        db.execute("TRUNCATE biz.broadcast_slots CASCADE")
+
+    # both attempts were rejected before any rows were removed
+    rows = db.execute("SELECT id FROM biz.broadcast_results WHERE id=%s", (rid,)).fetchall()
+    assert rows == [(rid,)]

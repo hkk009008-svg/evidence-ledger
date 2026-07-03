@@ -58,6 +58,32 @@ def test_invalid_kind_rejected(db):
         )
 
 
+def test_hashes_are_independently_recomputable_from_stored_payload(db):
+    # A broken trigger writing ANY arbitrary (but well-formed) value would pass
+    # test_client_supplied_chain_values_are_overwritten; recompute both hashes
+    # in Python from what's actually stored, mirroring trust.evidence_chain()
+    # exactly (migration 20260702000600_trust_evidence.sql ~line 20-23):
+    #   content_sha256 = sha256(payload::text)
+    #   chain_hash     = sha256(coalesce(prev_hash,'') || content_sha256)   -- hex-string concat
+    r1 = _insert(db, "import_root", {"workbook_sha256": "abc"})
+    r2 = _insert(db, "merge_checklist", {"rows": 12})
+
+    rows = db.execute(
+        "SELECT id, payload::text, content_sha256, prev_hash, chain_hash"
+        " FROM trust.evidence WHERE id IN (%s,%s) ORDER BY id",
+        (r1[0], r2[0]),
+    ).fetchall()
+    assert [row[0] for row in rows] == [r1[0], r2[0]]
+
+    for _id, payload_text, content_sha256, prev_hash, chain_hash in rows:
+        expected_sha = hashlib.sha256(payload_text.encode()).hexdigest()
+        assert content_sha256 == expected_sha
+        expected_chain = hashlib.sha256(((prev_hash or "") + content_sha256).encode()).hexdigest()
+        assert chain_hash == expected_chain
+
+    assert rows[1][3] == rows[0][4]   # row2.prev_hash == row1.chain_hash
+
+
 def test_concurrent_inserts_never_fork_the_chain(db):
     import concurrent.futures
 
