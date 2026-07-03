@@ -412,7 +412,8 @@ def _looks_like_issue_text(s: str) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Collapse: latest-snapshot-wins per slot key within a family
+# Collapse: latest-MENTION-per-slot-key within a family (plan amendment
+# b869a83, 2026-07-03)
 # ---------------------------------------------------------------------------
 
 def _slot_key(row: AgencyPlacementRow):
@@ -421,38 +422,24 @@ def _slot_key(row: AgencyPlacementRow):
 
 
 def _collapse(all_rows: list[AgencyPlacementRow]) -> list[AgencyPlacementRow]:
-    """Latest-snapshot-wins per slot key within a family.
+    """`collapsed` holds the latest MENTION of every slot key ever observed.
 
-    Slot-key MEMBERSHIP is decided by each family's latest snapshot (a
-    rolling forward schedule with version history, not cumulative data —
-    §3 of the analysis doc): a slot present only in an earlier snapshot and
-    absent from the latest one fell out of the schedule and is dropped from
-    `collapsed`, though it is retained in `all_rows`/`snapshots`. When a slot
-    key recurs (updated cost, etc.) across snapshots, the row from the
-    latest snapshot date supplies the value.
+    For each slot key `(air_date, channel_raw normalized-upper, start_time)`
+    within a family, take the row from the newest snapshot that contains
+    that key -- regardless of whether that key also appears in the family's
+    overall latest snapshot. Historical slots that dropped out of later
+    forward-schedules KEEP their last-mentioned version: they carry the cost
+    evidence for past months, which is the reconciliation value of this
+    source (plan amendment b869a83; the original wording was ambiguously
+    read as "latest sheet only", producing ~339 rows instead of the correct
+    ~765 -- one row per historical slot key). Rows superseded by a newer
+    mention of the same key remain in `all_rows`/`snapshots` only.
     """
-    latest_snapshot_by_family: dict[str, datetime.date] = {}
-    for row in all_rows:
-        if row.snapshot_date is None:
-            continue
-        cur = latest_snapshot_by_family.get(row.family)
-        if cur is None or row.snapshot_date > cur:
-            latest_snapshot_by_family[row.family] = row.snapshot_date
-
-    latest_keys: set[tuple] = set()
-    for row in all_rows:
-        if row.air_date is None:
-            continue
-        if row.snapshot_date == latest_snapshot_by_family.get(row.family):
-            latest_keys.add((row.family, _slot_key(row)))
-
     best: dict[tuple, AgencyPlacementRow] = {}
     for row in all_rows:
         if row.air_date is None:
             continue
         key = (row.family, _slot_key(row))
-        if key not in latest_keys:
-            continue  # earlier-snapshot-only: fell out of the rolling schedule
         cur = best.get(key)
         if cur is None or (row.snapshot_date or datetime.date.min) >= (cur.snapshot_date or datetime.date.min):
             best[key] = row

@@ -13,8 +13,10 @@ docs/data-sources/2026-07-03-agency-schedule-analysis.md §4-5:
   - 보상건-style NULL-cost row
   - PPL name with embedded qualifier
   - whole-row one-column shift (cost lands in the agency column)
-  - latest-snapshot-wins collapse (a slot updated between snapshots, and a
-    slot present only in the earlier snapshot)
+  - latest-MENTION-per-slot-key collapse (a slot updated between snapshots
+    collapses to its newest version; a slot mentioned only in an earlier
+    snapshot still collapses, to its last-mentioned version -- plan
+    amendment b869a83)
 """
 import datetime
 import pathlib
@@ -26,13 +28,15 @@ import openpyxl
 # ---------------------------------------------------------------------------
 SHEET1_HEADER = ["날짜", "요일", "PPL 명", "종료시간", "홈쇼핑 방송", "홈쇼핑사", "비용", "대행사"]
 
-# This slot is present in 0102 but ABSENT from 0105 -> earlier-snapshot-only,
-# must survive in `snapshots` but NOT appear in `collapsed`.
+# This slot is present in 0102 but ABSENT from 0105 -> mentioned only in an
+# earlier snapshot. Under the amended collapse rule it still appears in
+# `collapsed`, carrying its LAST-MENTIONED (0102) version (historical slots
+# keep their cost evidence for reconciliation -- plan amendment b869a83).
 SHEET1_DROPPED_SLOT = [
     datetime.datetime(2026, 1, 3), "토", "새아침드라마", "09:00", "NS 0900", "농", 1200, "유안",
 ]
 # This slot is present in BOTH 0102 and 0105 with a DIFFERENT cost in 0105 ->
-# latest-snapshot-wins: the 0105 version must be the one in `collapsed`.
+# latest-MENTION-wins: the 0105 version must be the one in `collapsed`.
 SHEET1_SUPERSEDED_SLOT_OLD = [
     datetime.datetime(2026, 1, 4), "일", "장수의품격", "10:00", "GS 1000", "지", 2000, "이안",
 ]

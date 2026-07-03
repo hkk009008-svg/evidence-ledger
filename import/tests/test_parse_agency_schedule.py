@@ -117,22 +117,53 @@ def test_plain_date_with_late_broadcast_time_is_overnight(output):
 
 
 # ---------------------------------------------------------------------------
-# latest-snapshot-wins
+# latest-MENTION-per-slot-key collapse (plan amendment b869a83, 2026-07-03)
 # ---------------------------------------------------------------------------
 
-def test_latest_snapshot_wins_updated_row_supersedes(output):
+def test_key_updated_in_later_snapshot_appears_once_with_newest_version(output):
+    """A slot key mentioned in both 0102 and 0105 (different cost) collapses
+    to a single row: the newest-mentioned (0105) version wins."""
     matches = [r for r in output.collapsed if r.ppl_show_raw == "장수의품격"]
     assert len(matches) == 1
     assert matches[0].cost == 2500          # 0105 value, not the 2000 from 0102
     assert matches[0].source_ref.startswith("테스트A 0105")
 
 
-def test_earlier_snapshot_only_row_dropped_from_collapsed(output):
-    collapsed_shows = {r.ppl_show_raw for r in output.collapsed}
-    assert "새아침드라마" not in collapsed_shows
-    # but retained in the full per-snapshot row list
+def test_key_mentioned_only_in_earlier_snapshot_is_collapsed_with_last_mentioned_version(output):
+    """A slot key that dropped out of the family's later forward-schedule
+    (present ONLY in 0102, absent from 0105) still appears in `collapsed` --
+    with its last-mentioned (0102) version -- because it carries the cost
+    evidence for a past/historical slot (plan amendment b869a83: 'latest
+    MENTION of every slot key ever observed', not 'latest sheet only')."""
+    matches = [r for r in output.collapsed if r.ppl_show_raw == "새아침드라마"]
+    assert len(matches) == 1
+    assert matches[0].cost == 1200
+    assert matches[0].source_ref.startswith("테스트A 0102")
+    # still retained in the full per-snapshot row list too
     snap_shows = {r.ppl_show_raw for r in output.all_rows}
     assert "새아침드라마" in snap_shows
+
+
+def test_collapsed_has_exactly_one_row_per_distinct_slot_key_within_family(output):
+    """No duplicate slot keys survive collapse: exactly one row per distinct
+    (family, air_date, channel upper, start_time) key, regardless of how many
+    snapshots mentioned it."""
+    def slot_key(r):
+        chan = (r.channel_raw or "").upper()
+        return (r.family, r.air_date, chan, r.start_time_raw)
+
+    keys = [slot_key(r) for r in output.collapsed if r.air_date is not None]
+    assert len(keys) == len(set(keys))
+
+    # cross-check against the ground-truth set of distinct keys seen anywhere
+    # in all_rows for the two families exercised by the superseded/dropped
+    # fixture rows (테스트A) -- both the dropped-only key and the
+    # updated-in-both key must be present, contributing exactly one row each.
+    a_collapsed_keys = {slot_key(r) for r in output.collapsed
+                         if r.family == "테스트A" and r.air_date is not None}
+    a_all_keys = {slot_key(r) for r in output.all_rows
+                  if r.family == "테스트A" and r.air_date is not None}
+    assert a_collapsed_keys == a_all_keys
 
 
 # ---------------------------------------------------------------------------
