@@ -21,6 +21,7 @@ from load_agency import (  # noqa: E402
     package_dates,
     product_of,
     propose_agency,
+    scope_families,
     snapshot_scope,
 )
 from parse_agency_schedule import (  # noqa: E402
@@ -204,3 +205,15 @@ def test_snapshot_scope_is_deterministic_per_family_latest_snapshot():
     ]
     scope = snapshot_scope(_output([], snapshots=snaps))
     assert scope == "PS@2026-01-05;알부민@2026-01-05"
+
+
+def test_scope_families_parses_scope_strings():
+    """Round-2 finding 2: overlap detection is at FAMILY granularity — an
+    updated re-share changes the per-family latest date, so the date part of
+    the scope key must be ignored when deciding overlap."""
+    assert scope_families("PS@2026-01-05;알부민@2026-01-05") == {"PS", "알부민"}
+    assert scope_families("알부민@2026-01-10") == {"알부민"}
+    assert scope_families("") == set()
+    # overlap despite a NEWER per-family latest date (the appended-sheet case)
+    assert scope_families("PS@2026-01-05;알부민@2026-01-10") \
+        & scope_families("PS@2026-01-05;알부민@2026-01-05") == {"PS", "알부민"}

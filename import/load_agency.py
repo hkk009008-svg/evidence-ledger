@@ -27,7 +27,12 @@ Load semantics (mirrors load_staging.py's trust mechanics):
   - one placement per costed collapsed row (the agency file carries a
     per-placement 비용 per slot row — unlike the internal workbook's monthly
     amount repeated across rows, so there is no (show, producer, month)
-    dedup here; packages dedup on their date-set key instead);
+    dedup here; packages dedup on their date-set key instead). A deduped
+    package MEMBER row is folded loudly, never silently: a divergent amount,
+    an uncovered air DATE, or an uncovered broadcast SLOT (same date but a
+    time/channel the first mention's fan-out never allocated — same-day
+    rebroadcasts are real, C-15) each leave a source_ref'd Korean warning
+    (round-2 review finding 1);
   - allocations link placements to EXISTING internal-lane broadcast_slots by
     (air_date, resolved channel, parser-normalized start_time). A costed row
     with no matching slot keeps its placement (the cost evidence is the
@@ -179,6 +184,19 @@ def snapshot_scope(output) -> str:
             latest[s.family] = s.snapshot_date
     return ";".join(f"{fam}@{d.isoformat()}"
                     for fam, d in sorted(latest.items()))
+
+
+def scope_families(scope: str) -> set[str]:
+    """Families named in a snapshot_scope string ('PS@2026-01-05;알부민@…').
+
+    Used by run_import's scope-overlap guard (round-2 review finding 2): an
+    UPDATED re-share of the cumulative workbook (new snapshot sheet appended)
+    changes both the sha256 and the per-family latest date, so the
+    exact-identity guard passes — overlap must therefore be detected at
+    FAMILY granularity, ignoring the date part of each scope entry. Any
+    family already loaded means the new workbook still carries the
+    already-loaded snapshot rows (snapshot files accumulate history)."""
+    return {part.rsplit("@", 1)[0] for part in scope.split(";") if part}
 
 
 # ---------------------------------------------------------------------------
@@ -342,10 +360,13 @@ def load_agency(conn, output, checklist, entered_by) -> AgencyLoadReport:
     seen, channel_ids = _ensure_entities(conn, rows, checklist, entered_by)
 
     # package dedup: (family, show, producer, date-set) -> (placement_id, krw,
-    # dates_all). Amount is NOT in the key so a divergent second mention warns
-    # loudly (first mention wins — parity with the internal lane's PPL금액
-    # divergence warning).
-    package_seen: dict[tuple, tuple[int, int, tuple]] = {}
+    # dates_all, first mention's channel + start time). Amount is NOT in the
+    # key so a divergent second mention warns loudly (first mention wins —
+    # parity with the internal lane's PPL금액 divergence warning). The channel
+    # + start time record what slot keys the first mention's fan-out actually
+    # covered: a member row whose own (date, channel, time) slot was never
+    # fanned out must warn, not silently vanish (round-2 review finding 1).
+    package_seen: dict[tuple, tuple[int, int, tuple, str, str | None]] = {}
 
     for r in rows:
         if not r.weekday_ok:
@@ -369,7 +390,8 @@ def load_agency(conn, output, checklist, entered_by) -> AgencyLoadReport:
         krw = int(r.cost) * MANWON  # Q1: 만원 -> KRW
         show = seen["tv_show"][r.ppl_show_raw]
         producer = seen["producer"].get(r.agency_raw) if r.agency_raw else None
-        chan_id = channel_ids[seen["channel"][r.channel_raw]]
+        chan = seen["channel"][r.channel_raw]
+        chan_id = channel_ids[chan]
 
         pkg_dates, pkg_warn = package_dates(r.issue_raw, r.air_date)
         if pkg_warn:
@@ -380,7 +402,8 @@ def load_agency(conn, output, checklist, entered_by) -> AgencyLoadReport:
             dates_all = sorted(set(pkg_dates) | {r.air_date})
             pkg_key = (r.family, show, producer, tuple(pkg_dates))
             if pkg_key in package_seen:
-                _pid, first_krw, first_dates = package_seen[pkg_key]
+                _pid, first_krw, first_dates, first_chan, first_time = \
+                    package_seen[pkg_key]
                 if krw != first_krw:
                     rep.warnings.append((
                         r.source_ref,
@@ -394,6 +417,21 @@ def load_agency(conn, output, checklist, entered_by) -> AgencyLoadReport:
                         f"패키지 구성일 불일치: 이 행의 방송일 "
                         f"{r.air_date.isoformat()}이 최초 언급의 안분 대상에 없음 "
                         f"— 안분 보류, 수동 확인 필요 (패키지 {r.issue_raw!r})"))
+                elif (chan, r.start_time_raw) != (first_chan, first_time):
+                    # same date, but a DIFFERENT slot key (time and/or channel
+                    # — same-day rebroadcasts are real, C-15): the first
+                    # mention's fan-out only covered (date, first_chan,
+                    # first_time), so this member's own broadcast slot never
+                    # received an allocation. That fold must be as LOUD as the
+                    # uncovered-DATE path above (round-2 review finding 1).
+                    rep.warnings.append((
+                        r.source_ref,
+                        f"패키지 구성 슬롯 불일치: 이 행의 방송 슬롯 "
+                        f"({r.air_date.isoformat()} {chan} "
+                        f"{r.start_time_raw or '시간없음'})이 최초 언급이 안분한 슬롯 "
+                        f"({first_chan} {first_time or '시간없음'})과 달라 안분을 "
+                        f"받지 못함 — 수동 확인 필요 (같은 날 재방송 가능, C-15; "
+                        f"패키지 {r.issue_raw!r})"))
                 continue  # package already materialized by its first mention
             period = dates_all[0].replace(day=1)
             note = str(r.issue_raw).strip()
@@ -422,7 +460,8 @@ def load_agency(conn, output, checklist, entered_by) -> AgencyLoadReport:
         ).fetchone()[0]
         rep.placements_inserted += 1
         if pkg_dates:
-            package_seen[pkg_key] = (placement_id, krw, tuple(dates_all))
+            package_seen[pkg_key] = (placement_id, krw, tuple(dates_all),
+                                     chan, r.start_time_raw)
 
         for d, amt in zip(dates_all, amounts):
             if not _time_ok(r.start_time_raw):

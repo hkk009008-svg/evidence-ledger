@@ -343,6 +343,13 @@ LOAD_S2_ROWS = [
     # not the second row's February), 2 slot allocations on the REAL air dates.
     [datetime.datetime(2026, 1, 17), "토", "패키지드라마", "14:00", "CJ 1400", "01/17+02/21", "씨", 4500, "웨일즈"],
     [datetime.datetime(2026, 2, 21), "토", "패키지드라마", "14:00", "CJ 1400", "01/17+02/21", "씨", 4500, "웨일즈"],
+    # Q4 package member airing the SAME date as the first mention but at a
+    # DIFFERENT time (same-day rebroadcast, C-15): a distinct slot key, so it
+    # survives collapse -- but the first mention's fan-out linked 14:00, so
+    # this row's own 20:00 slot never receives an allocation. The fold must
+    # be LOUD (패키지 구성 슬롯 불일치 warning), never a silent `continue`
+    # (round-2 review finding 1: date-only mismatch check).
+    [datetime.datetime(2026, 1, 17), "토", "패키지드라마", "20:00", "CJ 2000", "01/17+02/21", "씨", 4500, "웨일즈"],
     # Q4 package with a member-date MISMATCH: the second member row airs on
     # 03/07, a date the shared note does NOT list. Still ONE placement (from
     # the first mention), but the uncovered member's linkage must be LOUD
@@ -384,6 +391,30 @@ def build_loadable(path: pathlib.Path) -> None:
     _write_sheet(ws2, LOAD_S2_HEADER, header_row=3, rows=LOAD_S2_ROWS)
     ws3 = wb.create_sheet(LOAD_S3_NAME)
     _write_sheet(ws3, LOAD_S3_HEADER, header_row=2, rows=LOAD_S3_ROWS)
+    wb.save(path)
+
+
+# ---------------------------------------------------------------------------
+# UPDATED re-share of the loadable workbook (round-2 review finding 2): the
+# agency re-shares the SAME cumulative file with one new snapshot sheet
+# appended. Every previously loaded sheet is still inside, so wholesale
+# re-loading it must be BLOCKED (scope overlap) while agency-lane rows are
+# live -- otherwise every already-collapsed row re-inserts as a new placement
+# and the reconciliation columns double-count.
+# ---------------------------------------------------------------------------
+LOAD_V2_SHEET_NAME = "알부민 0110"
+LOAD_V2_NEW_ROW = [
+    datetime.datetime(2026, 1, 19), "월", "장수의품격", "10:00", "GS 1000", "지", 2600, "이안",
+]
+
+
+def build_loadable_v2(path: pathlib.Path) -> None:
+    """build_loadable + one appended snapshot sheet (the steady-state
+    re-share shape: snapshot files accumulate, analysis §5 / C-15)."""
+    build_loadable(path)
+    wb = openpyxl.load_workbook(path)
+    ws = wb.create_sheet(LOAD_V2_SHEET_NAME)
+    _write_sheet(ws, LOAD_S1_HEADER, header_row=2, rows=[LOAD_V2_NEW_ROW])
     wb.save(path)
 
 

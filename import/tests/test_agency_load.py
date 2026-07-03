@@ -48,6 +48,7 @@ INTERNAL_SLOTS = [
     (datetime.date(2026, 1, 8), "11:00", "KT"),
     (datetime.date(2026, 1, 16), "01:00", "SSG"),
     (datetime.date(2026, 1, 17), "14:00", "CJ"),   # package air date 1
+    (datetime.date(2026, 1, 17), "20:00", "CJ"),   # same-day rebroadcast slot (C-15)
     (datetime.date(2026, 2, 21), "14:00", "CJ"),   # package air date 2
     (datetime.date(2026, 1, 24), "16:00", "CJ"),   # package 2 note date 1
     (datetime.date(2026, 2, 28), "16:00", "CJ"),   # package 2 note date 2
@@ -215,6 +216,104 @@ def test_agency_package_single_placement_first_air_month(fresh_db, tmp_path, mon
     assert pkg2 == 1
     assert any("패키지 구성일 불일치" in msg and "2026-03-07" in msg
                for _ref, msg in report["warnings"])
+
+
+# ---------------------------------------------------------------------------
+# Round-2 finding 1: a package member airing on the SAME date as the first
+# mention but at a DIFFERENT time is a distinct broadcast slot (same-day
+# rebroadcast, C-15). The first mention's fan-out linked 14:00 only, so the
+# member's own 20:00 slot receives no allocation — that fold must be LOUD,
+# never a silent `continue` (its agency cost evidence would vanish from every
+# output while the sibling uncovered-DATE path warns).
+# ---------------------------------------------------------------------------
+
+def test_agency_package_same_date_different_time_member_is_loud(fresh_db, tmp_path, monkeypatch):
+    _, dsn, _ = _loaded(fresh_db, tmp_path, monkeypatch)
+    with psycopg.connect(dsn) as conn:
+        # still ONE placement for the package (Q4 dedup unchanged)
+        n_placements = conn.execute(
+            """SELECT count(*) FROM biz.ppl_placements pl
+                 JOIN biz.tv_shows t ON t.id = pl.tv_show_id
+                WHERE t.name_ko = '패키지드라마'""").fetchone()[0]
+        assert n_placements == 1
+        # the pre-seeded same-day 20:00 slot got NO allocation
+        n_alloc_2000 = conn.execute(
+            """SELECT count(*) FROM biz.ppl_allocations a
+                 JOIN biz.broadcast_slots s ON s.id = a.slot_id
+                WHERE s.broadcast_date = '2026-01-17'
+                  AND s.start_time = '20:00'""").fetchone()[0]
+        assert n_alloc_2000 == 0
+        report = conn.execute(
+            "SELECT payload FROM trust.evidence WHERE kind='import_report'"
+        ).fetchone()[0]
+    # ...and that missing linkage is LOUD: a source_ref'd slot-mismatch warning
+    # naming the member's own slot (20:00) — parity with the uncovered-DATE path
+    assert any("패키지 구성 슬롯 불일치" in msg and "20:00" in msg
+               for _ref, msg in report["warnings"])
+    # the fold still never inflates the allocation accounting
+    assert report["allocations"] == 11
+
+
+# ---------------------------------------------------------------------------
+# Round-2 finding 2: an UPDATED re-share of the same cumulative workbook (one
+# new snapshot sheet appended) changes BOTH sha256 and snapshot_scope, so the
+# exact-identity re-run guard passes — but every previously loaded sheet is
+# still inside, so a wholesale re-load would re-insert every collapsed row as
+# a NEW placement and double the reconciliation columns
+# (slot_pnl.agency_ppl_allocated / ppl_monthly.agency_alloc_total). It must be
+# BLOCKED while agency-lane rows are live; after delete-and-reload it proceeds.
+# ---------------------------------------------------------------------------
+
+def test_agency_updated_workbook_reload_blocked_on_scope_overlap(fresh_db, tmp_path, monkeypatch, capsys):
+    name, dsn, _ = _loaded(fresh_db, tmp_path, monkeypatch)
+    checklist = tmp_path / "agency_merges.csv"
+    wb2 = tmp_path / "agency_v2.xlsx"
+    make_agency_fixture.build_loadable_v2(wb2)
+    with psycopg.connect(dsn) as conn:
+        before = (
+            conn.execute("SELECT count(*) FROM biz.ppl_placements").fetchone()[0],
+            conn.execute("SELECT count(*) FROM biz.ppl_allocations").fetchone()[0],
+            conn.execute("SELECT count(*) FROM trust.evidence").fetchone()[0],
+        )
+    with pytest.raises(SystemExit) as exc_info:
+        _run_agency(tmp_path, name, wb2, checklist)
+    assert exc_info.value.code != 0
+    out = capsys.readouterr().out
+    assert "반영 차단(범위 겹침)" in out
+    assert "알부민" in out            # names the overlapping family
+    with psycopg.connect(dsn) as conn:
+        after = (
+            conn.execute("SELECT count(*) FROM biz.ppl_placements").fetchone()[0],
+            conn.execute("SELECT count(*) FROM biz.ppl_allocations").fetchone()[0],
+            conn.execute("SELECT count(*) FROM trust.evidence").fetchone()[0],
+        )
+    assert after == before            # nothing loaded, nothing doubled
+
+
+def test_agency_updated_workbook_loads_after_delete_and_reload(fresh_db, tmp_path, monkeypatch, capsys):
+    """The documented recovery path (MANUAL 절차 4): delete the live
+    agency-lane rows, then re-load the FULL updated workbook. The overlap
+    guard must then proceed — loudly — and the v2 content loads exactly once
+    (11 re-loaded placements + 1 new from the appended sheet)."""
+    name, dsn, _ = _loaded(fresh_db, tmp_path, monkeypatch)
+    checklist = tmp_path / "agency_merges.csv"
+    wb2 = tmp_path / "agency_v2.xlsx"
+    make_agency_fixture.build_loadable_v2(wb2)
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        conn.execute("DELETE FROM biz.ppl_allocations WHERE source='agency_excel_import'")
+        conn.execute("DELETE FROM biz.ppl_placements WHERE source='agency_excel_import'")
+    _run_agency(tmp_path, name, wb2, checklist)
+    out = capsys.readouterr().out
+    assert "주의(범위 겹침)" in out    # proceeds, but never silently
+    with psycopg.connect(dsn) as conn:
+        n_placements = conn.execute(
+            "SELECT count(*) FROM biz.ppl_placements "
+            "WHERE source='agency_excel_import'").fetchone()[0]
+        recon = conn.execute(
+            """SELECT sum(agency_ppl_allocated) FROM biz.slot_pnl
+                WHERE broadcast_date = '2026-01-04'""").fetchone()[0]
+    assert n_placements == 12          # 11 re-loaded + 1 new, no duplicates
+    assert int(recon) == 25_000_000    # recon column back to single-counted
 
 
 # ---------------------------------------------------------------------------

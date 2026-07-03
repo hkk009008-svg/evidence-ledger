@@ -21,7 +21,12 @@ from collections import Counter
 import psycopg
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from load_agency import load_agency, propose_agency, snapshot_scope  # noqa: E402
+from load_agency import (  # noqa: E402
+    load_agency,
+    propose_agency,
+    scope_families,
+    snapshot_scope,
+)
 from load_staging import load  # noqa: E402
 from parse_agency_schedule import parse as parse_agency  # noqa: E402
 from parse_workbook import parse  # noqa: E402
@@ -71,11 +76,17 @@ def _lock_import_root(conn, workbook_sha256: str, year: int) -> None:
     conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (key,))
 
 
-def _lock_agency_import_root(conn, workbook_sha256: str, scope: str) -> None:
-    """Agency-lane twin of _lock_import_root: same TOCTOU rationale, keyed on
-    (workbook_sha256, snapshot_scope) — trust parity (a)."""
-    key = f"agency_import_root:{workbook_sha256}:{scope}"
-    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (key,))
+def _lock_agency_lane(conn) -> None:
+    """Agency-lane twin of _lock_import_root: same TOCTOU rationale, but
+    LANE-WIDE. It was keyed (workbook_sha256, snapshot_scope) — enough while
+    the only pre-check was the exact-identity guard — but the scope-overlap
+    guard (round-2 review finding 2) reads EVERY prior agency import_root
+    plus the live agency-lane row count, so two concurrent loads of
+    *different* workbooks sharing a family could both pass their pre-checks
+    under per-workbook keys. Agency loads are rare, owner-gated operations;
+    lane-wide serialization costs nothing."""
+    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                 ("agency_import_root",))
 
 
 def _agency_main(args) -> None:
@@ -97,7 +108,7 @@ def _agency_main(args) -> None:
 
     dsn = f"postgresql://postgres:postgres@127.0.0.1:54322/{args.db_name}"
     with psycopg.connect(dsn) as conn:  # ONE transaction: reject → rollback
-        _lock_agency_import_root(conn, workbook_sha, scope)
+        _lock_agency_lane(conn)
         existing = conn.execute(
             """SELECT id FROM trust.evidence
                 WHERE kind = 'import_root'
@@ -110,6 +121,41 @@ def _agency_main(args) -> None:
             print(f"재실행 차단: 동일 워크북(스냅샷 범위)이 이미 반영됨 "
                   f"(trust.evidence id={existing[0]})")
             raise SystemExit(1)
+
+        # Round-2 review finding 2: the exact-identity guard above cannot see
+        # an UPDATED re-share of the same cumulative workbook — the agency
+        # appends a new snapshot sheet, changing BOTH sha256 and scope.
+        # Snapshot files accumulate history, so wholesale re-loading a family
+        # that was already loaded re-inserts every previously collapsed row
+        # as a NEW placement (ppl_allocations' (placement_id, slot_id)
+        # conflict key cannot dedup across new placement ids) and
+        # double-counts the reconciliation columns
+        # (slot_pnl.agency_ppl_allocated / ppl_monthly.agency_alloc_total).
+        # Block on family overlap while agency-lane rows are live; recovery =
+        # delete-and-reload (docs/MANUAL.md 절차 4, ADR-003).
+        prior_scopes = conn.execute(
+            """SELECT payload->>'snapshot_scope' FROM trust.evidence
+                WHERE kind = 'import_root' AND payload->>'lane' = 'agency'"""
+        ).fetchall()
+        overlap = sorted(scope_families(scope) & {
+            fam for (s,) in prior_scopes for fam in scope_families(s or "")})
+        if overlap:
+            live = conn.execute(
+                """SELECT count(*) FROM biz.ppl_placements
+                    WHERE source = 'agency_excel_import'""").fetchone()[0]
+            if live:
+                print(f"반영 차단(범위 겹침): 이미 반영된 대행사 워크북과 제품군이 "
+                      f"겹칩니다 (겹침: {', '.join(overlap)} — 현재 대행사 출처 "
+                      f"placements {live}건). 스냅샷 워크북은 과거 방송분을 계속 "
+                      f"포함한 채 쌓이므로, 겹치는 범위를 다시 반영하면 placements가 "
+                      f"중복 생성되어 대조 열(slot_pnl.agency_ppl_allocated / "
+                      f"ppl_monthly.agency_alloc_total)이 이중 계산됩니다. 갱신본은 "
+                      f"기존 대행사 출처 행을 삭제한 뒤 전체를 다시 반영하세요 "
+                      f"(docs/MANUAL.md 절차 4)")
+                raise SystemExit(1)
+            print(f"주의(범위 겹침): 이전에 반영된 대행사 범위와 겹치지만 "
+                  f"(겹침: {', '.join(overlap)}), 현재 데이터베이스에 대행사 출처 "
+                  f"행이 없어(삭제 후 재반영 절차) 반영을 진행합니다")
 
         # trust parity (d): the parser's FULL anomaly accounting is bound into
         # the hash-chained import_root — kinds, counts, and every source_ref'd
