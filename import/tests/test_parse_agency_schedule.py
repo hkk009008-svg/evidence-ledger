@@ -53,7 +53,7 @@ def test_output_has_four_snapshot_sheets(output):
 def test_header_drift_r2_and_r3_both_parsed(output):
     by_sheet = {s.sheet_name: s.n_rows for s in output.snapshots}
     assert by_sheet["테스트A 0102"] == 2       # header at r2
-    assert by_sheet["테스트A 0105"] == 11      # header at r3
+    assert by_sheet["테스트A 0105"] == 12      # header at r3
     assert by_sheet["테스트B 0105 및 부가"] == 2
 
 
@@ -334,3 +334,22 @@ def test_irresolvable_year_neither_stored_nor_corrected_matches_weekday(output):
     assert row.air_date == datetime.date(2026, 1, 20)
     kinds = {a.kind for a in output.anomalies if a.source_ref == row.source_ref}
     assert "year_ambiguous" in kinds
+
+
+# ---------------------------------------------------------------------------
+# Unparseable string date must be LOUD (user-manual overclaim review,
+# 2026-07-03): a non-blank 날짜 cell that parses as neither a datetime nor an
+# overnight 'MM/DD->DD' string leaves air_date=None, and air_date=None rows
+# never enter `collapsed` -- i.e. the placements CSV. Without an anomaly the
+# row would appear in NO output file at all, contradicting the parser's
+# loud-anomaly design.
+# ---------------------------------------------------------------------------
+
+def test_unparseable_string_date_is_loud_not_silently_dropped(output):
+    row = next(r for r in output.all_rows if r.ppl_show_raw == "날짜미정쇼")
+    assert row.air_date is None
+    # no slot key without an air_date -> correctly absent from collapsed ...
+    assert all(r.ppl_show_raw != "날짜미정쇼" for r in output.collapsed)
+    # ... which is exactly why the drop must be loud, with the row's provenance:
+    kinds = {a.kind for a in output.anomalies if a.source_ref == row.source_ref}
+    assert "unparseable_date" in kinds

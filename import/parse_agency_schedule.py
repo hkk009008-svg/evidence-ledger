@@ -79,14 +79,18 @@ class AgencyPlacementRow:
 class Anomaly:
     """`kind` values emitted by this module: `year_ambiguous` (neither the
     stored year nor a window-consistent +1-year correction matches the
-    weekday annotation), `column_shift_suspect` (whole-row one-column shift
-    heuristic), `noise_channel_token` (broadcast cell matched a known noise
-    token / wasn't a parseable channel), `non_numeric_cost` (non-empty,
-    non-numeric 비용 cell), `sheet_unparseable` (no header row found in a
-    sheet's first 6 rows -- `source_ref` = `<sheet>!r0`), `same_snapshot_date_tie`
-    (two or more sheets in a family collapsed to the same `snapshot_date`;
-    `source_ref` = `<later-sheet>!r0`, detail names both sheets + which rule
-    decided the winner: suffix rank vs. sheet position)."""
+    weekday annotation), `unparseable_date` (non-blank 날짜 cell that parses
+    as neither a date nor an overnight 'MM/DD->DD' string -- air_date stays
+    None, so the row is excluded from `collapsed`/the placements CSV and
+    this anomaly is its only trace in any output), `column_shift_suspect`
+    (whole-row one-column shift heuristic), `noise_channel_token` (broadcast
+    cell matched a known noise token / wasn't a parseable channel),
+    `non_numeric_cost` (non-empty, non-numeric 비용 cell), `sheet_unparseable`
+    (no header row found in a sheet's first 6 rows -- `source_ref` =
+    `<sheet>!r0`), `same_snapshot_date_tie` (two or more sheets in a family
+    collapsed to the same `snapshot_date`; `source_ref` = `<later-sheet>!r0`,
+    detail names both sheets + which rule decided the winner: suffix rank
+    vs. sheet position)."""
     source_ref: str
     kind: str
     detail: str
@@ -226,11 +230,16 @@ def _resolve_date(raw_date, wd_raw, snapshot: datetime.date | None):
 
     Handles: datetime cell (with year-bug correction via weekday + snapshot
     window), overnight string 'MM/DD->DD' with weekday 'X->Y', plain string
-    dates (unparseable -> None).
+    dates. Any NON-BLANK cell that yields no date -> air_date=None +
+    `unparseable_date`: such rows can never earn a slot key, so they are
+    excluded from `collapsed` (the placements CSV) -- the anomaly is the only
+    output that records them. Truly empty/blank cells stay quiet.
     """
     overnight = False
 
     if isinstance(raw_date, str):
+        if not raw_date.strip():
+            return None, False, False, None  # blank cell == empty cell
         m_wd = _OVERNIGHT_WD_RE.match(str(wd_raw)) if wd_raw else None
         m_date = _OVERNIGHT_DATE_RE.match(raw_date)
         if m_date:
@@ -252,7 +261,7 @@ def _resolve_date(raw_date, wd_raw, snapshot: datetime.date | None):
             if _weekday_matches(corrected, start_wd) and _in_snapshot_window(corrected, snapshot):
                 return corrected, overnight, True, None
             return cand, overnight, False, "year_ambiguous"
-        return None, False, False, None  # unparseable string date
+        return None, False, False, "unparseable_date"
 
     if isinstance(raw_date, datetime.datetime):
         d = raw_date.date()
@@ -269,7 +278,9 @@ def _resolve_date(raw_date, wd_raw, snapshot: datetime.date | None):
         # neither stored year nor +1-year correction is window-consistent
         return d, False, False, "year_ambiguous"
 
-    return None, False, False, None
+    if raw_date is None:
+        return None, False, False, None
+    return None, False, False, "unparseable_date"  # non-empty, non-date-typed cell
 
 
 def _in_snapshot_window(d: datetime.date, snapshot: datetime.date | None) -> bool:

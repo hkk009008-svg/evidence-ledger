@@ -10,6 +10,8 @@ docs/data-sources/2026-07-03-agency-schedule-analysis.md §4-5:
   - year-entry bug (weekday-corrected) vs. far-forward booking (untouched)
   - overnight string date with 요일 X->Y and a >=2400 time
   - NO PPL row, noise-token broadcast cell, package-deal note
+  - unparseable string date (stray free text in the 날짜 cell) -> loud
+    unparseable_date anomaly, row excluded from collapsed
   - 보상건-style NULL-cost row
   - PPL name with embedded qualifier
   - whole-row one-column shift (cost lands in the agency column)
@@ -117,11 +119,19 @@ SHEET2_PLAIN_DATE_LATE_TIME = [
 SHEET2_YEAR_IRRESOLVABLE = [
     datetime.datetime(2026, 1, 20), "월", "미해결연도쇼", "20:00", "MK 2000", "", "명품", 1400, "리버",
 ]
+# Unparseable string date: a non-blank 날짜 cell that is neither a datetime
+# nor an overnight 'MM/DD->DD' string (stray free text like 미정). air_date
+# stays None, so the row can never earn a slot key and never reaches
+# `collapsed`/the placements CSV -- that drop MUST be loud (unparseable_date
+# anomaly), never silent (user-manual overclaim review, 2026-07-03).
+SHEET2_UNPARSEABLE_DATE = [
+    "미정", "", "날짜미정쇼", "21:00", "CJ 2100", "", "씨", 1000, "유안",
+]
 
 SHEET2_ROWS = [
     SHEET2_SUPERSEDED_SLOT_NEW, SHEET2_YEAR_BUG, SHEET2_FAR_FORWARD, SHEET2_OVERNIGHT,
     SHEET2_NO_PPL, SHEET2_NOISE, SHEET2_PACKAGE, SHEET2_COMPENSATION, SHEET2_QUALIFIER,
-    SHEET2_PLAIN_DATE_LATE_TIME, SHEET2_YEAR_IRRESOLVABLE,
+    SHEET2_PLAIN_DATE_LATE_TIME, SHEET2_YEAR_IRRESOLVABLE, SHEET2_UNPARSEABLE_DATE,
 ]
 
 # ---------------------------------------------------------------------------
