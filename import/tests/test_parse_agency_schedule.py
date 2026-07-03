@@ -40,9 +40,10 @@ def test_snapshot_date_december_is_prior_year():
 
 
 def test_output_has_four_snapshot_sheets(output):
-    assert len(output.snapshots) == 4
+    assert len(output.snapshots) == 5
     names = {s.sheet_name for s in output.snapshots}
-    assert names == {"테스트A 0102", "테스트A 0105", "테스트B 0105 및 부가", "테스트C 0109"}
+    assert names == {"테스트A 0102", "테스트A 0105", "테스트B 0105 및 부가", "테스트C 0109",
+                      "테스트D 0110"}
 
 
 # ---------------------------------------------------------------------------
@@ -52,7 +53,7 @@ def test_output_has_four_snapshot_sheets(output):
 def test_header_drift_r2_and_r3_both_parsed(output):
     by_sheet = {s.sheet_name: s.n_rows for s in output.snapshots}
     assert by_sheet["테스트A 0102"] == 2       # header at r2
-    assert by_sheet["테스트A 0105"] == 10      # header at r3
+    assert by_sheet["테스트A 0105"] == 11      # header at r3
     assert by_sheet["테스트B 0105 및 부가"] == 2
 
 
@@ -267,3 +268,69 @@ def test_source_ref_convention(output):
         assert "!r" in row.source_ref
         sheet, _, rest = row.source_ref.partition("!r")
         assert rest.isdigit()
+
+
+# ---------------------------------------------------------------------------
+# T17 review IMPORTANT #1: deterministic same-snapshot_date tie-break, loud
+# anomaly (import/parse_agency_schedule.py collapse + worksheet-iteration
+# order). sheet_snapshot_date() maps '테스트E 0201_오전' and '테스트E 0201_현재'
+# to the SAME date; the collapsed winner must be identical regardless of
+# physical sheet order, and the tie must be reported, never silent.
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("sheet_order", ["morning_first", "current_first"])
+def test_same_snapshot_date_tie_collapsed_winner_is_order_independent(tmp_path, sheet_order):
+    path = tmp_path / f"same_date_{sheet_order}.xlsx"
+    make_agency_fixture.build_same_date_tie(path, sheet_order=sheet_order)
+    out = parse(path)
+
+    matches = [r for r in out.collapsed if r.ppl_show_raw == "동일날짜쇼"]
+    assert len(matches) == 1
+    # The 현재 sheet (intraday rank 3) must win over 오전 (rank 1) regardless
+    # of which sheet openpyxl iterates first -- physical sheet order alone
+    # must never decide the winner when a suffix ranking is available.
+    assert matches[0].cost == 9900
+    assert matches[0].source_ref.startswith("테스트E 0201_현재")
+
+
+@pytest.mark.parametrize("sheet_order", ["morning_first", "current_first"])
+def test_same_snapshot_date_tie_emits_anomaly(tmp_path, sheet_order):
+    path = tmp_path / f"same_date_{sheet_order}.xlsx"
+    make_agency_fixture.build_same_date_tie(path, sheet_order=sheet_order)
+    out = parse(path)
+
+    tie_anoms = [a for a in out.anomalies if a.kind == "same_snapshot_date_tie"]
+    assert len(tie_anoms) == 1
+    a = tie_anoms[0]
+    assert "테스트E 0201_오전" in a.detail
+    assert "테스트E 0201_현재" in a.detail
+    assert "suffix rank" in a.detail
+    assert a.source_ref.startswith("테스트E 0201_현재")
+
+
+# ---------------------------------------------------------------------------
+# T17 review MINOR #2: silent zero-row sheet on header miss must be loud
+# (sheet_unparseable anomaly), not swallowed.
+# ---------------------------------------------------------------------------
+
+def test_unparseable_sheet_header_miss_is_loud(output):
+    unparseable = [s for s in output.snapshots if s.sheet_name == "테스트D 0110"]
+    assert len(unparseable) == 1
+    assert unparseable[0].n_rows == 0
+
+    kinds = {a.kind for a in output.anomalies if a.source_ref.startswith("테스트D 0110")}
+    assert "sheet_unparseable" in kinds
+
+
+# ---------------------------------------------------------------------------
+# T17 review MINOR #3: irresolvable-year branch (neither stored year nor
+# +1-year correction is weekday-consistent) -- previously untested.
+# ---------------------------------------------------------------------------
+
+def test_irresolvable_year_neither_stored_nor_corrected_matches_weekday(output):
+    row = next(r for r in output.all_rows if r.ppl_show_raw == "미해결연도쇼")
+    assert row.weekday_ok is False
+    # air_date stays the STORED (uncorrected) date -- never silently guessed.
+    assert row.air_date == datetime.date(2026, 1, 20)
+    kinds = {a.kind for a in output.anomalies if a.source_ref == row.source_ref}
+    assert "year_ambiguous" in kinds

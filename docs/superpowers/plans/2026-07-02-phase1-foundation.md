@@ -3073,7 +3073,9 @@ internal real import; owner questions listed in the analysis doc §8).
     note_raw, snapshot_date)` — `source_ref` = `<sheet>!r<row>` (provenance
     convention from Task 5 fixtures).
   - `Anomaly(source_ref, kind, detail)` — kinds at minimum: `year_ambiguous`,
-    `column_shift_suspect`, `noise_channel_token`, `non_numeric_cost`.
+    `column_shift_suspect`, `noise_channel_token`, `non_numeric_cost`,
+    `sheet_unparseable` (no header row found), `same_snapshot_date_tie` (two+
+    sheets in a family collapse to the same `snapshot_date` — T17 review fix).
 - Snapshot date from sheet name `MMDD` (Dec → prior year); rows resolve years via
   weekday annotation + snapshot-date prior window (air dates fall in
   `[snapshot−45d, snapshot+400d]`); a datetime whose weekday matches neither the

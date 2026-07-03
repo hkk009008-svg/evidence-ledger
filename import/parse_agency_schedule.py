@@ -77,6 +77,16 @@ class AgencyPlacementRow:
 
 @dataclasses.dataclass
 class Anomaly:
+    """`kind` values emitted by this module: `year_ambiguous` (neither the
+    stored year nor a window-consistent +1-year correction matches the
+    weekday annotation), `column_shift_suspect` (whole-row one-column shift
+    heuristic), `noise_channel_token` (broadcast cell matched a known noise
+    token / wasn't a parseable channel), `non_numeric_cost` (non-empty,
+    non-numeric 비용 cell), `sheet_unparseable` (no header row found in a
+    sheet's first 6 rows -- `source_ref` = `<sheet>!r0`), `same_snapshot_date_tie`
+    (two or more sheets in a family collapsed to the same `snapshot_date`;
+    `source_ref` = `<later-sheet>!r0`, detail names both sheets + which rule
+    decided the winner: suffix rank vs. sheet position)."""
     source_ref: str
     kind: str
     detail: str
@@ -107,6 +117,26 @@ def sheet_snapshot_date(name: str) -> datetime.date | None:
         return datetime.date(2025 if mo == 12 else 2026, mo, d)
     except ValueError:
         return None
+
+
+_INTRADAY_RANK = {"오전": 1, "오후": 2, "현재": 3}
+
+
+def _intraday_rank(sheet_name: str) -> int:
+    """Deterministic intra-day ordering for sheets sharing the same MMDD.
+
+    0 = bare 'MMDD' with no recognized suffix (ranks below any suffixed
+    variant of the same date); 1 = 오전; 2 = 오후 (also matches 오후버전, since
+    the token is a substring match); 3 = 현재 (treated as latest-of-day).
+    Order is by *earliest recognized token* left-to-right in the sheet name
+    when multiple tokens somehow co-occur, but in practice each sheet name
+    carries at most one of these tokens.
+    """
+    best = 0
+    for token, rank in _INTRADAY_RANK.items():
+        if token in sheet_name:
+            best = max(best, rank)
+    return best
 
 
 def _family(sheet_name: str) -> str:
@@ -421,7 +451,13 @@ def _slot_key(row: AgencyPlacementRow):
     return (row.air_date, chan, row.start_time_raw)
 
 
-def _collapse(all_rows: list[AgencyPlacementRow]) -> list[AgencyPlacementRow]:
+def _sheet_of(row: AgencyPlacementRow) -> str:
+    sheet, _, _ = row.source_ref.partition("!r")
+    return sheet
+
+
+def _collapse(all_rows: list[AgencyPlacementRow],
+              sheet_rank: dict[str, tuple[int, int]]) -> list[AgencyPlacementRow]:
     """`collapsed` holds the latest MENTION of every slot key ever observed.
 
     For each slot key `(air_date, channel_raw normalized-upper, start_time)`
@@ -434,15 +470,28 @@ def _collapse(all_rows: list[AgencyPlacementRow]) -> list[AgencyPlacementRow]:
     read as "latest sheet only", producing ~339 rows instead of the correct
     ~765 -- one row per historical slot key). Rows superseded by a newer
     mention of the same key remain in `all_rows`/`snapshots` only.
+
+    "Newest" for a given slot key is decided by a fully deterministic order
+    -- `(snapshot_date, sheet_rank)` -- so the winner never depends on
+    dict/iteration incidentals. `sheet_rank` (from `parse()`) is itself
+    `(intraday_rank, physical_position)`: two sheets sharing the same
+    snapshot_date (e.g. '알부민 0326_현재' and '알부민 0326_오후버전' both map to
+    2026-03-26) are ordered by recognized suffix first (오전 < 오후 < 현재),
+    falling back to physical worksheet position only when no suffix ranking
+    applies -- never a silent same-date coin-flip on sheet iteration order.
     """
     best: dict[tuple, AgencyPlacementRow] = {}
+    best_order: dict[tuple, tuple] = {}
     for row in all_rows:
         if row.air_date is None:
             continue
         key = (row.family, _slot_key(row))
-        cur = best.get(key)
-        if cur is None or (row.snapshot_date or datetime.date.min) >= (cur.snapshot_date or datetime.date.min):
+        rank = sheet_rank.get(_sheet_of(row), (0, 0))
+        order = (row.snapshot_date or datetime.date.min, rank[0], rank[1])
+        cur_order = best_order.get(key)
+        if cur_order is None or order >= cur_order:
             best[key] = row
+            best_order[key] = order
     return list(best.values())
 
 
@@ -455,14 +504,28 @@ def parse(path: pathlib.Path) -> AgencyParseOutput:
     snapshots: list[SnapshotSheet] = []
     all_rows: list[AgencyPlacementRow] = []
     anomalies: list[Anomaly] = []
+    sheet_rank: dict[str, tuple[int, int]] = {}
+    # (family, snapshot_date) -> ordered list of sheet names sharing that date,
+    # in the deterministic (intraday_rank, physical_position) order -- used to
+    # emit a same_snapshot_date_tie anomaly per affected sheet-pair below.
+    same_date_groups: dict[tuple[str, datetime.date], list[str]] = {}
 
-    for ws in wb.worksheets:
+    for position, ws in enumerate(wb.worksheets):
         name = ws.title.strip()
         snap = sheet_snapshot_date(name)
         family = _family(name)
+        rank = (_intraday_rank(name), position)
+        sheet_rank[name] = rank
+        if snap is not None:
+            group_key = (family, snap)
+            group = same_date_groups.setdefault(group_key, [])
+            group.append(name)
+
         header_row, hdr = _find_header(ws)
         if header_row is None:
             snapshots.append(SnapshotSheet(name, family, snap, 0))
+            anomalies.append(Anomaly(f"{name}!r0", "sheet_unparseable",
+                                      f"no header row found in first 6 rows of sheet={name!r}"))
             continue
         cols = _canon_cols(hdr)
         rows, row_anoms = _extract_rows(ws, header_row, cols, name, family, snap)
@@ -470,7 +533,20 @@ def parse(path: pathlib.Path) -> AgencyParseOutput:
         anomalies.extend(row_anoms)
         snapshots.append(SnapshotSheet(name, family, snap, len(rows)))
 
-    collapsed = _collapse(all_rows)
+    for (family, snap), sheet_names in same_date_groups.items():
+        if len(sheet_names) < 2:
+            continue
+        ordered = sorted(sheet_names, key=lambda n: sheet_rank[n])
+        for earlier, later in zip(ordered, ordered[1:]):
+            rule = ("suffix rank" if _intraday_rank(earlier) != _intraday_rank(later)
+                    else "sheet position")
+            anomalies.append(Anomaly(
+                f"{later}!r0", "same_snapshot_date_tie",
+                f"family={family!r} snapshot_date={snap.isoformat()} "
+                f"sheets=({earlier!r}, {later!r}) resolution={rule} "
+                f"winner={later!r}"))
+
+    collapsed = _collapse(all_rows, sheet_rank)
     return AgencyParseOutput(snapshots=snapshots, collapsed=collapsed,
                               anomalies=anomalies, all_rows=all_rows)
 

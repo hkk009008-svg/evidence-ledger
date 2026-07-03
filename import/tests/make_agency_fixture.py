@@ -17,6 +17,12 @@ docs/data-sources/2026-07-03-agency-schedule-analysis.md §4-5:
     collapses to its newest version; a slot mentioned only in an earlier
     snapshot still collapses, to its last-mentioned version -- plan
     amendment b869a83)
+  - a sheet with no header row within the first 6 rows -> sheet_unparseable
+    anomaly, zero-row SnapshotSheet, no crash (T17 review MINOR #2)
+  - `build_same_date_tie()`: a standalone two-sheet-same-family fixture
+    (both sheet-name suffixes mapping to the same snapshot_date) in a
+    controllable physical order, for the deterministic tie-break /
+    same_snapshot_date_tie regression (T17 review IMPORTANT #1)
 """
 import datetime
 import pathlib
@@ -102,11 +108,20 @@ SHEET2_QUALIFIER = [
 SHEET2_PLAIN_DATE_LATE_TIME = [
     datetime.datetime(2026, 1, 13), "화", "심야단독쇼", "17:00", "NS 2500", "", "농", 2000, "센",
 ]
+# Irresolvable year: cell stores 2026-01-20 (화/Tue), 요일 says 월(Mon) --
+# matches neither the stored year (2026-01-20 is 화) NOR the +1-year
+# correction (2027-01-20 is 수/Wed, not 월 either). Must land on the
+# "neither stored year nor +1-year correction is window-consistent" branch:
+# weekday_ok=False + year_ambiguous, air_date stays the STORED (uncorrected)
+# date -- never silently guessed (T17 review MINOR #3, previously untested).
+SHEET2_YEAR_IRRESOLVABLE = [
+    datetime.datetime(2026, 1, 20), "월", "미해결연도쇼", "20:00", "MK 2000", "", "명품", 1400, "리버",
+]
 
 SHEET2_ROWS = [
     SHEET2_SUPERSEDED_SLOT_NEW, SHEET2_YEAR_BUG, SHEET2_FAR_FORWARD, SHEET2_OVERNIGHT,
     SHEET2_NO_PPL, SHEET2_NOISE, SHEET2_PACKAGE, SHEET2_COMPENSATION, SHEET2_QUALIFIER,
-    SHEET2_PLAIN_DATE_LATE_TIME,
+    SHEET2_PLAIN_DATE_LATE_TIME, SHEET2_YEAR_IRRESOLVABLE,
 ]
 
 # ---------------------------------------------------------------------------
@@ -150,6 +165,62 @@ SHEET4_ROWS = [
     [datetime.datetime(2026, 1, 9), "금", "동거동락", "18:00", "SK 1800", "에스", 2600, "이안"],
 ]
 
+# ---------------------------------------------------------------------------
+# Sheet 5: 테스트D 0110 — its own family, header row PAST the 6-row scan
+# window (_find_header only scans rows 1-6). Regression fixture: an
+# unparseable sheet must be LOUD (sheet_unparseable anomaly + a
+# SnapshotSheet(..., 0) entry), not silently swallowed (T17 review MINOR #2).
+# ---------------------------------------------------------------------------
+SHEET5_HEADER = ["날짜", "요일", "PPL 명", "종료시간", "홈쇼핑 방송", "홈쇼핑사", "비용", "대행사"]
+SHEET5_ROWS = [
+    [datetime.datetime(2026, 1, 10), "토", "숨은헤더쇼", "19:00", "NS 1900", "농", 1300, "유안"],
+]
+
+
+# ---------------------------------------------------------------------------
+# Same-snapshot-date tie fixture (T17 review IMPORTANT #1): two sheets in one
+# family both name-map to the SAME snapshot_date via sheet_snapshot_date()
+# ('테스트E 0201_오전' and '테스트E 0201_현재' both -> 2026-02-01), each with a
+# DIFFERENT cost for the identical slot key. The deterministic winner must be
+# the 오후/현재-ranked sheet regardless of which sheet openpyxl iterates
+# first -- physical sheet order must never flip the collapsed result.
+# ---------------------------------------------------------------------------
+SAME_DATE_HEADER = ["날짜", "요일", "PPL 명", "종료시간", "홈쇼핑 방송", "홈쇼핑사", "비용", "대행사"]
+SAME_DATE_MORNING_SHEET = "테스트E 0201_오전"
+SAME_DATE_CURRENT_SHEET = "테스트E 0201_현재"
+SAME_DATE_MORNING_ROWS = [
+    [datetime.datetime(2026, 2, 1), "일", "동일날짜쇼", "20:00", "NS 2000", "농", 1100, "유안"],
+]
+SAME_DATE_CURRENT_ROWS = [
+    [datetime.datetime(2026, 2, 1), "일", "동일날짜쇼", "20:00", "NS 2000", "농", 9900, "유안"],
+]
+
+
+def build_same_date_tie(path: pathlib.Path, sheet_order: str) -> None:
+    """Two-sheet same-snapshot-date fixture in a controllable physical order.
+
+    sheet_order='morning_first' writes 오전 then 현재 (openpyxl active-sheet
+    order); 'current_first' writes 현재 then 오전. The collapsed winner
+    (highest cost=9900, from the 현재 sheet) and the same_snapshot_date_tie
+    anomaly must both be identical regardless of which order is used.
+    """
+    wb = openpyxl.Workbook()
+    if sheet_order == "morning_first":
+        ws_a = wb.active
+        ws_a.title = SAME_DATE_MORNING_SHEET
+        _write_sheet(ws_a, SAME_DATE_HEADER, header_row=2, rows=SAME_DATE_MORNING_ROWS)
+        ws_b = wb.create_sheet(SAME_DATE_CURRENT_SHEET)
+        _write_sheet(ws_b, SAME_DATE_HEADER, header_row=2, rows=SAME_DATE_CURRENT_ROWS)
+    elif sheet_order == "current_first":
+        ws_a = wb.active
+        ws_a.title = SAME_DATE_CURRENT_SHEET
+        _write_sheet(ws_a, SAME_DATE_HEADER, header_row=2, rows=SAME_DATE_CURRENT_ROWS)
+        ws_b = wb.create_sheet(SAME_DATE_MORNING_SHEET)
+        _write_sheet(ws_b, SAME_DATE_HEADER, header_row=2, rows=SAME_DATE_MORNING_ROWS)
+    else:
+        raise ValueError(f"unknown sheet_order: {sheet_order!r}")
+    wb.save(path)
+
 
 def _write_sheet(ws, header, header_row, rows):
     for _ in range(header_row - 1):
@@ -173,6 +244,9 @@ def build(path: pathlib.Path) -> None:
 
     ws4 = wb.create_sheet("테스트C 0109")
     _write_sheet(ws4, SHEET4_HEADER, header_row=2, rows=SHEET4_ROWS)
+
+    ws5 = wb.create_sheet("테스트D 0110")
+    _write_sheet(ws5, SHEET5_HEADER, header_row=8, rows=SHEET5_ROWS)
 
     wb.save(path)
 
