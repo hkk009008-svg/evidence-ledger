@@ -1,0 +1,43 @@
+name: EvidenceLedger
+options:
+  bundleIdPrefix: com.evidenceledger
+  deploymentTarget:
+    iOS: "17.0"
+packages:
+  Supabase:
+    url: https://github.com/supabase/supabase-swift
+    from: 2.0.0
+targets:
+  EvidenceLedger:
+    type: application
+    platform: iOS
+    sources: [Sources]
+    dependencies:
+      - package: Supabase
+        product: Supabase
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_CFBundleDisplayName: 증거원장
+        SWIFT_VERSION: "6.0"
+        # local dev talks plain HTTP to 127.0.0.1 / LAN IP.
+        # Fallback per brief Step 1 note: INFOPLIST_KEY_NSAppTransportSecurity did not
+        # materialize the nested ATS dict (xcodegen 2.45.4 / Xcode 26.6 writes the XML
+        # literal into INFOPLIST_KEY_NSAppTransportSecurity as-is, but Xcode's
+        # INFOPLIST_KEY_* mechanism does not parse embedded XML into a nested dict) —
+        # using an explicit partial Info.plist merged via INFOPLIST_FILE instead.
+        INFOPLIST_FILE: Sources/Info.plist
+  EvidenceLedgerTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    dependencies:
+      - target: EvidenceLedger
+    settings:
+      base:
+        # Brief's project.yml omits this; without it xcodebuild cannot code-sign the
+        # test bundle ("target does not have an Info.plist file and one is not being
+        # generated automatically"). Minimal addition to satisfy Step 3's
+        # `** TEST SUCCEEDED **` requirement.
+        GENERATE_INFOPLIST_FILE: YES
