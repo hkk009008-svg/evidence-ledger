@@ -82,19 +82,20 @@ signed import writes its report CSVs to the **relative** path `data/reports/`
 
 ### Internal workbook lane — `import/run_import.py`
 
-Flags (argparse, `import/run_import.py:64-71`): `--workbook` (required),
-`--year` int (required), `--checklist` (required), `--entered-by` (required),
-`--db-name` (default `postgres`), `--propose-only` (store_true). The DSN is
-hardcoded to the local stack: `postgresql://postgres:postgres@127.0.0.1:54322/`
-+ db-name (`import/run_import.py:84`).
+Flags (argparse, `import/run_import.py:218-224`): exactly one of `--workbook`
+(internal lane; `--year` int becomes required) or `--agency-workbook` (agency
+lane; year is inferred from the snapshot sheets, `--year` is not used), plus
+`--checklist` (required), `--entered-by` (required), `--db-name` (default
+`postgres`), `--propose-only` (store_true). The DSN is hardcoded to the local
+stack: `postgresql://postgres:postgres@127.0.0.1:54322/` + db-name.
 
 ```bash
 # Pass 1 — propose-only: parse the workbook and write the merge checklist.
 # No DB access at all on this path (import/run_import.py:76-79).
 .venv/bin/python import/run_import.py \
-  --workbook ~/Desktop/Homes/홈쇼핑분석.xlsx \
+  --workbook data/홈쇼핑분석.xlsx \
   --year 2026 \
-  --checklist data/merge_checklist.csv \
+  --checklist data/merges.csv \
   --entered-by owner1 \
   --propose-only
 # prints: 체크리스트 작성 완료: … — decision 열을 채운 뒤 다시 실행하세요
@@ -103,12 +104,39 @@ hardcoded to the local stack: `postgresql://postgres:postgres@127.0.0.1:54322/`
 
 # Pass 2 — signed import: ONE transaction; any rejected row rolls back everything.
 .venv/bin/python import/run_import.py \
-  --workbook ~/Desktop/Homes/홈쇼핑분석.xlsx \
+  --workbook data/홈쇼핑분석.xlsx \
   --year 2026 \
-  --checklist data/merge_checklist.csv \
+  --checklist data/merges.csv \
   --entered-by owner1
 # success prints: 완료: slots=… results=… warnings=… diffs=…
 ```
+
+### Agency schedule lane — `--agency-workbook` (T14 item 6)
+
+Same two-pass shape, second evidence source (루템/vendor placement agency's
+편성 공유 workbook). Owner decisions are encoded in the loader
+(`import/load_agency.py`; 만원→KRW, package→first-air-month, PS ≠ PS MAX,
+source='agency_excel_import'):
+
+```bash
+# Pass 1 — propose-only (no DB writes)
+.venv/bin/python import/run_import.py \
+  --agency-workbook "data/TalkFile_루템 편성 공유.xlsx" \
+  --checklist data/agency_merges.csv \
+  --entered-by owner1 \
+  --propose-only
+
+# Pass 2 — signed load: ONE transaction; loud allocation-skips for schedule
+# rows with no matching internal slot (forward-schedule semantics); scope-
+# overlap re-runs are blocked.
+.venv/bin/python import/run_import.py \
+  --agency-workbook "data/TalkFile_루템 편성 공유.xlsx" \
+  --checklist data/agency_merges.csv \
+  --entered-by owner1
+```
+
+P&L never mixes the two lanes: agency allocations surface only as
+reconciliation columns (ADR-002; `supabase/migrations/20260704001000_source_aware_ppl_views.sql`).
 
 Behavior you must know before running pass 2:
 
@@ -216,8 +244,8 @@ the underlying pytest command with an explicit interpreter instead.
 
 | Suite | Command | Expected | Status this session |
 |-------|---------|----------|---------------------|
-| db (live stack) | `.venv/bin/python -m pytest db/tests -q` (or `scripts/db_test.sh`) | 53 passed | **RAN** — `53 passed` (T14 items 2+7 added 16 tests incl. 4-type UPDATE alias coverage) |
-| import (live stack; 51 hermetic + 13 live-DB) | `.venv/bin/python -m pytest import/tests -q` (or `scripts/import_test.sh`) | 64 passed | **RAN** — `64 passed in 3.09s` |
+| db (live stack) | `.venv/bin/python -m pytest db/tests -q` (or `scripts/db_test.sh`) | 54 passed | **RAN** — `54 passed` (T14 items 2+7 added 16 tests incl. 4-type UPDATE alias coverage; item 6 added the cross-lane double-count pin) |
+| import (live stack; 67 hermetic + 25 live-DB) | `.venv/bin/python -m pytest import/tests -q` (or `scripts/import_test.sh`) | 92 passed | **RAN** — `92 passed in 4.85s` (T14 item 6 agency lane added 28) |
 | governance unit | `.venv/bin/python -m pytest tests/unit -q` | 47 passed | **RAN** — `47 passed in 0.22s` |
 | import hermetic only (no stack) | `.venv/bin/python -m pytest import/tests/test_parse_workbook.py import/tests/test_parse_agency_schedule.py import/tests/test_propose_merges.py -q` | 51 passed | **RAN** — `51 passed in 0.11s` |
 | iOS (7 XCTest) | `SIM_DEVICE="iPhone 17 Pro" scripts/ci_local.sh` (runs db + import first, then xcodebuild) | 7/7 | **RAN in the T14 task-B worktree session** (commit e388576 evidence body); earlier baseline: `docs/HANDOFF-phase1-2026-07-02.md:16-17` and CI run 28669957605 for the Python lanes |
@@ -278,7 +306,7 @@ hand and bump the footer yourself:
 SIM_DEVICE="iPhone 17 Pro" scripts/ci_local.sh
 ```
 
-Expected: db 53 passed, import 64 passed, then xcodebuild runs the 7 iOS tests
+Expected: db 54 passed, import 92 passed, then xcodebuild runs the 7 iOS tests
 (`scripts/ci_local.sh:4-10`; skips iOS with a message if the project is not
 generated). Requires repo-root `.venv`, Docker/stack, Xcode. (Not run in this
 session — xcodebuild unavailable; Python lanes verified directly, see §5.)
@@ -440,4 +468,4 @@ first commit that lands the real file must self-police its stamp.
   `ios/EvidenceLedger/Sources/Info.plist:5-9`).
 
 ---
-*Last verified: 2026-07-04 @ 3a427a2 (t14-followups)*
+*Last verified: 2026-07-04 @ f5971b6 (t14-agency-lane)*
