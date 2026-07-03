@@ -27,6 +27,22 @@ def _evidence(conn, kind: str, payload: dict) -> None:
     )
 
 
+def _lock_import_root(conn, workbook_sha256: str, year: int) -> None:
+    """Serialize concurrent re-run guards for the same workbook identity.
+
+    Transaction-scoped advisory lock (mirrors the trust.evidence chain
+    serialization idiom in supabase/migrations/20260702000600_trust_evidence.sql)
+    acquired BEFORE the re-run pre-check SELECT. Under READ COMMITTED, two
+    concurrent runs on the same workbook could otherwise both pass the
+    pre-check (neither sees the other's uncommitted INSERT) and both write.
+    With the lock: the first run holds it through commit; a concurrent second
+    run blocks here, and once the first commits, the second's pre-check SELECT
+    sees the committed import_root row and aborts.
+    """
+    key = f"import_root:{workbook_sha256}:{year}"
+    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (key,))
+
+
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--workbook", required=True)
@@ -50,6 +66,7 @@ def main(argv=None) -> None:
 
     dsn = f"postgresql://postgres:postgres@127.0.0.1:54322/{args.db_name}"
     with psycopg.connect(dsn) as conn:  # ONE transaction: reject → rollback (spec §9.5)
+        _lock_import_root(conn, workbook_sha, args.year)
         existing = conn.execute(
             """SELECT id FROM trust.evidence
                 WHERE kind = 'import_root'

@@ -1,5 +1,8 @@
+import hashlib
+import json
 import pathlib
 import sys
+import threading
 import uuid
 
 import psycopg
@@ -116,3 +119,67 @@ def test_rerun_on_same_workbook_aborts_and_does_not_duplicate(fresh_db, tmp_path
             "evidence": conn.execute("SELECT count(*) FROM trust.evidence").fetchone()[0],
         }
     assert counts_after == counts_before
+
+
+def test_concurrent_rerun_blocks_on_advisory_lock(fresh_db, tmp_path, monkeypatch):
+    """Two concurrent run_import invocations on the same workbook must not both
+    pass the re-run guard (review finding: READ COMMITTED TOCTOU race). The
+    second run must block on a transaction-scoped advisory lock keyed on the
+    workbook identity until the first commits, then see the committed
+    import_root row and abort."""
+    name, dsn = fresh_db
+    monkeypatch.chdir(tmp_path)
+    wb = tmp_path / "fixture.xlsx"
+    make_fixture.build(wb)
+    checklist = tmp_path / "merges.csv"
+    year = 2026
+
+    run_import.main(["--workbook", str(wb), "--year", str(year),
+                     "--checklist", str(checklist), "--propose-only",
+                     "--entered-by", "테스트", "--db-name", name])
+    _decide_all(checklist)
+
+    workbook_sha = hashlib.sha256(wb.read_bytes()).hexdigest()
+    lock_key = "import_root:" + workbook_sha + ":" + str(year)
+
+    conn_a = psycopg.connect(dsn)
+    conn_a.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (lock_key,)
+    )
+
+    result = {}
+
+    def run_second():
+        try:
+            run_import.main(["--workbook", str(wb), "--year", str(year),
+                             "--checklist", str(checklist),
+                             "--entered-by", "테스트", "--db-name", name])
+        except SystemExit as e:
+            result["exit_code"] = e.code
+        except Exception as e:  # pragma: no cover - diagnostic aid
+            result["exception"] = e
+
+    t = threading.Thread(target=run_second)
+    t.start()
+    t.join(timeout=2)
+    assert t.is_alive(), "run_import should block on the advisory lock while connection A holds it"
+
+    payload = {"workbook_file": wb.name, "workbook_sha256": workbook_sha,
+               "year": year, "row_count": 0}
+    content_str = json.dumps(payload, sort_keys=True, ensure_ascii=False)
+    content_sha = hashlib.sha256(content_str.encode()).hexdigest()
+    conn_a.execute(
+        "INSERT INTO trust.evidence(kind, payload, content_sha256) VALUES (%s,%s,%s)",
+        ("import_root", content_str, content_sha),
+    )
+    conn_a.commit()
+    conn_a.close()
+
+    t.join(timeout=10)
+    assert not t.is_alive(), "run_import did not finish after the lock was released"
+    assert "exit_code" in result, f"expected SystemExit from the blocked run, got {result}"
+    assert result["exit_code"] != 0
+
+    with psycopg.connect(dsn) as conn:
+        slots = conn.execute("SELECT count(*) FROM biz.broadcast_slots").fetchone()[0]
+    assert slots == 0
