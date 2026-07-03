@@ -73,6 +73,15 @@ select
           0)
     ) / nullif(s.target_amount, 0)
   end                                                            as bep_ratio,
+  -- 출처 provenance (T14 item 7, migration 20260704000200): CREATE OR REPLACE
+  -- may not drop or reorder existing columns, so positions 21-24 are preserved
+  -- verbatim here (merge reconciliation: this migration was authored on a
+  -- branch that predated 20260704000200; without these four columns the
+  -- migration chain errors at apply time).
+  s.source                               as slot_source,
+  s.entered_by                           as slot_entered_by,
+  r.source                               as result_source,
+  r.entered_by                           as result_entered_by,
   -- 대행사 대조용: agency-lane claimed cost for the SAME slot (reconciliation
   -- column — never enters the P&L arithmetic above)
   a.agency_ppl_allocated
