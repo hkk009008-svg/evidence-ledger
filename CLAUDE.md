@@ -220,8 +220,11 @@ Details: docs/PROTOCOL-RULES-LOG.md (Rule 13 registry row).
 
 # Operating model — one controller, ephemeral subagents, independent Codex verification
 
-The origin bundle's four-seat director/operator machinery (mailboxes, presence,
-seat locks) was deliberately NOT bound here (ADR-001). This repo runs:
+The origin bundle's four-seat director/operator machinery (mailbox protocol,
+seat roster/skills, wave gates, signed threeway bus) was deliberately NOT bound
+here (ADR-001). Two tree-collision atoms WERE kept — `coordination/bin/claim-lock`
+/`release-lock` and the `coordination/presence/` active-writer signal — because
+two sessions editing one tree is a recorded near-miss here. This repo runs:
 
 - **One controller session** (Claude Code) — holds the plan, dispatches work,
   is the committer of record.

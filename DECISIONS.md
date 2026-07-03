@@ -47,8 +47,11 @@ two-owner app does not run.
 Bind the bundle **partially** (Option B): adopt the fail-closed gate scripts
 (`scripts/check_placeholders.py`, `check_no_ceremony.py`, `check_doc_claims.py`,
 `check_arch_freshness.py`, `ci_smoke.py`, `consume_reviewer_result.py`), the
-session hooks (`.claude/hooks/`, hookify guard rules), the lock atoms
-(`coordination/bin/claim-lock`, `release-lock`), and the truth-doc skeletons
+session hooks (`.claude/hooks/`, hookify guard rules), the tree-collision
+primitives (`coordination/bin/claim-lock` + `release-lock`, and the
+`coordination/presence/` active-writer signal — its README/template rebound
+to single-repo collision-signal scope, stripped of the origin's multi-seat
+mailbox/coordinator doctrine), and the truth-doc skeletons
 (ARCHITECTURE.md, OPERATIONS.md) + doctrine docs (CLAUDE.md, AGENTS.md,
 RUNBOOK-DAILY.md, docs/protocol/claude/, docs/PROTOCOL-RULES-LOG.md).
 **Skip** the seat/mailbox/threeway machinery — this repo runs a single

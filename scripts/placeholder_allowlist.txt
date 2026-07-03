@@ -11,7 +11,6 @@
 ARCHITECTURE.md
 OPERATIONS.md
 coordination/bin/claim-lock
-coordination/presence/README.md
 docs/PROTOCOL-RULES-LOG.md
 docs/protocol/claude/core.md
 tests/unit/test_check_placeholders.py  # intentional: raw tokens are this test's fixture data

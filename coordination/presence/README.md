@@ -1,23 +1,21 @@
-# Presence files
+# Presence files — active-writer signal for this working tree
 
-Each concurrently-running seat publishes a **presence file** here (`<seat>.md`) and a
-**heartbeat** (`<seat>-heartbeat.ts`, an ISO-8601 timestamp written each loop). Together
-they let any other seat answer "who is online, what are they doing, and is their view of
-the tree stale?" without interrupting them — signal via artifacts, not chat.
+An agent session that is (or is about to be) writing in this repository copies
+`SEAT.md.template` to `<session-name>.md` in this directory and keeps it
+current. Any other session can then answer "is another writer active on this
+tree, and where?" from an artifact instead of forensics (file mtimes, `ps`).
+The failure mode this guards against is two sessions editing one working tree
+at once — which this repo has already near-missed twice (DECISIONS.md ADR-001).
 
-- **Presence files are runtime state**, regenerated every cycle. They are gitignored
-  (see the repo `.gitignore`); only `SEAT.md.template` and this README are committed.
-- Copy `SEAT.md.template` to `<your-seat>.md` and keep it current as you work.
-- A presence file is a **snapshot** — a peer can come online mid-session. Trust git
-  (`git log`), the mailbox, and the coordinator inventory over any presence prose.
+- Check this directory (and `coordination/locks/*.lock`) **before** editing the
+  main checkout; prefer a dedicated `git worktree` for parallel work.
+- Presence files are runtime state: gitignored, one per live session; only
+  `SEAT.md.template` and this README are committed.
+- A presence file is a snapshot, not authority — trust `git log` over prose.
+- Companion primitive: `coordination/bin/claim-lock` / `release-lock` for
+  path-scoped mutual exclusion.
 
-## Seat names
-
-The protocol is specialization, not hierarchy — N seats, one team, all serving the
-user-principal. A common layout is two pairs plus an on-demand coordinator:
-`director` / `operator` (Lane-1) and `director2` / `operator2` (Lane-2), with
-`coordinator` spawned at multi-pair-wrap boundaries for read-only cross-pair audit.
-Adapt the seat set to `<PROJECT>`.
-
-See `docs/protocol/` for the full seat doctrine and `coordination/README.md` for the
-mailbox + event-bus mechanics.
+This repo runs a single controller session with ephemeral subagents plus
+independent Codex verification (see CLAUDE.md, "Operating model"). The origin
+bundle's multi-seat presence/mailbox protocol was deliberately not bound here
+(ADR-001); this directory keeps only the collision-signal atom.

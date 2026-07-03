@@ -4,6 +4,16 @@ Tracks each codified rule's introduction (codification SHA + race that triggered
 and per-session invocation count. Updated manually at session-close by operator
 (or director, whoever wraps the session).
 
+> **Provenance note (evidence-ledger, 2026-07-04):** this file is imported from
+> the origin bundle (`hkk009008-svg/governance-os`) as rule provenance/reference;
+> its SHAs cite the origin repo's history. The **Enforcement** column describes
+> the ORIGIN repo's scripts. In THIS repo the bound enforcers are only:
+> `scripts/ci_smoke.py`, `check_placeholders.py`, `check_no_ceremony.py`,
+> `check_doc_claims.py`, `check_arch_freshness.py`, `consume_reviewer_result.py`.
+> Any enforcement claim citing another script (`check_coordination.py`,
+> `check_go_schema.py`, `wave_gate_check.py`, …) is **not bound here** — treat
+> those rules as SOFT in evidence-ledger (see DECISIONS.md ADR-001).
+
 ## Rule registry
 
 | # | Rule | Codified | Race that triggered | Enforcement |
@@ -15,7 +25,7 @@ and per-session invocation count. Updated manually at session-close by operator
 | 5 | Race-acknowledging commit body (name what shifted during work) | `ea97d0a` | Same | SOFT |
 | 6 | Counter-bump fold-and-surface (during concurrent ops) | `ea97d0a` | Standalone `chore(baseline)` pollution risk | SOFT |
 | 7 | Pre-commit re-verify (state changes between Write and commit) | `416d610` | `a6e3ff1` mid-handoff race (Monitor.tsx shipped during operator handoff Write; operator caught in race-ack body of `1541a69`) | SOFT |
-| 8 | Mailbox authority (sent events bind equal to user-relayed signals) | `416d610` | User-as-relay bottleneck observed across cycles 1-3 — every inter-session signal had to route through user, eating throughput | HARD (partial) — `scripts/check_coordination.py` enforces mailbox filename/cursor/envelope conventions; behavioral authority rule is SOFT |
+| 8 | Mailbox authority (sent events bind equal to user-relayed signals) | `416d610` | User-as-relay bottleneck observed across cycles 1-3 — every inter-session signal had to route through user, eating throughput | SOFT here (HARD in origin repo only; script not bound in evidence-ledger) — origin `scripts/check_coordination.py` enforces mailbox filename/cursor/envelope conventions; behavioral authority rule is SOFT |
 | 9 | Operator-side reviewer is independent, not duplicate (second-opinion convention) | `d61bdc8` | Substance imbalance ~30:1 (director:operator) across cycles 3-4 + structural blind-spot risk in single-context reviewer pass; user surfaced + operator drafted v4 | SOFT |
 | 10 | Joint-team mode (two seats of one team; co-agent mode) | `d66690f` | User surfaced "director codifies rules that bind themselves" + asymmetry-as-hierarchy concerns; v5 reframes role partition as specialization, not hierarchy | SOFT |
 | 11 | Codification bias check (per-rule beneficiary flagging + non-beneficiary veto) | `d66690f` | User surfaced "director-only memory writes" + "codification meta-bias" concerns; R11 makes future codification per-rule auditable | SOFT |
@@ -26,8 +36,8 @@ and per-session invocation count. Updated manually at session-close by operator
 | 16 | User-direction without owner-spec (complementary-parallel work; second-to-ship owes a convergence event ≤30min) | `7773502` | cycle-16 Shape-A races (dispatch-claim + synthesis-doc + brief-scaffold) + advisory-convergence instance (five-for-five mechanism convergence; pre-commit variant `fd3dc33`). Full text in CLAUDE.md Rule #16 | SOFT |
 | 17 | Workflow-assisted analysis lanes (`/workflows` = read-analysis multiplier, NOT implementation engine; 5 guardrails) | `52658eb` | forward-looking (feature unavailable in runtime at codification; guardrails ratified ahead of activation; first dogfood at v5.6). Full text in CLAUDE.md Rule #17 | SOFT |
 | 18 | Doc-maintenance as a verifier-scoped dispatch pattern (librarian wielding `check_doc_claims.py`; mechanical slice owned directly, claim-edits senior-reviewed) | `4eecb72` | doc-drift recurring cost (GitNexus phantom ADR-016 + Lane V #24 wrong-fix-rec + proposal's own stale F1-citation — 3 live exhibits). ADR-019. Full text in CLAUDE.md Rule #18 | HARD (partial) — `scripts/check_doc_claims.py` enforces doc-anchor/commit-SHA drift in ARCHITECTURE.md; dispatch-pattern discipline is SOFT |
-| 19 | Live-presence-over-inferred-idle (presence files; liveness=freshness not commit-recency; bind via artifacts not chat; `current_task`-rot guard) | `cec6d72` | user-reported 2026-05-30 mutual-offline/unaware failure; operator corroborated RC1–RC5 in one session (inferred director offline; narration inert; STATE.md director=4-vs-1; cursor lag; ref-race ×2). v5.7 proposal `e353479` + operator REPLY `ab9925d` CONSENT + user Q4=D-a | HARD (partial) — `scripts/check_coordination.py` enforces cursor file existence and parsability; presence-file freshness discipline is SOFT |
-| 20 | Shared-state-accuracy (awareness gate recomputes unread `to:`-filtered + content-ts; STATE.md is a cache; per-event acks) | `cec6d72` | same session: RC3 (STATE.md count both-directions + mtime → director=4-vs-1) + RC4 (cursor lag). M2 fix validated old=3/new=1 (DRAFT §1). Codification per v5.7 + operator REPLY `ab9925d` | HARD (partial) — `scripts/check_coordination.py` enforces cursor/envelope consistency; per-event-ack discipline and STATE.md freshness are SOFT |
+| 19 | Live-presence-over-inferred-idle (presence files; liveness=freshness not commit-recency; bind via artifacts not chat; `current_task`-rot guard) | `cec6d72` | user-reported 2026-05-30 mutual-offline/unaware failure; operator corroborated RC1–RC5 in one session (inferred director offline; narration inert; STATE.md director=4-vs-1; cursor lag; ref-race ×2). v5.7 proposal `e353479` + operator REPLY `ab9925d` CONSENT + user Q4=D-a | SOFT here (HARD in origin repo only; script not bound in evidence-ledger) — origin `scripts/check_coordination.py` enforces cursor file existence and parsability; presence-file freshness discipline is SOFT |
+| 20 | Shared-state-accuracy (awareness gate recomputes unread `to:`-filtered + content-ts; STATE.md is a cache; per-event acks) | `cec6d72` | same session: RC3 (STATE.md count both-directions + mtime → director=4-vs-1) + RC4 (cursor lag). M2 fix validated old=3/new=1 (DRAFT §1). Codification per v5.7 + operator REPLY `ab9925d` | SOFT here (HARD in origin repo only; script not bound in evidence-ledger) — origin `scripts/check_coordination.py` enforces cursor/envelope consistency; per-event-ack discipline and STATE.md freshness are SOFT |
 | 21 | Verdict-ahead-of-report (when peer seat is blocked, give verdict first, report later) | `7e9f4ac` | `6f3b809` verdict-first unblocked billed pod session | SOFT |
 | 22 | Flag-before-burn (require review before running fee-spending scripts) | `7e9f4ac` | Unreviewed train script carried F1 fee-respend defect (`3a589da` guard) | SOFT |
 | 23 | Lane ownership and cross-lane ADRs (a seat does substantive work only in its lane; cross-cutting ADRs need both directors' sign-off) | `b29f8dc` | Scaling 2-seat to 4-seat team model; resolving lane overlap and architecture conflicts | SOFT |
@@ -820,7 +830,7 @@ hardening pass.
 - **R-WIP-POLLUTION** — Do NOT run auto-fix scripts (like `check_doc_claims.py --fix`) mid-burst over a peer's uncommitted WIP. The lane owner is strictly responsible for fixing anchors upon touch. Always use `env -u GIT_INDEX_FILE` and strict pathspecs when staging commits. Basis: Session-12 (ADR-027) where transient peer WIP almost triggered an accidental overwrite of the architecture doc.
   Enforcement: SOFT
 - **R-GATE-EVIDENCE** — Do not cite `wave_gate_check` output alone as `R-EVIDENCE`. The gate script reads the inventory string, it does not execute tests. To claim correctness, the coordinator MUST cite the underlying executed regression pins or the operator's formal GO event. Basis: Session-12 (ADR-027) critique where the wave gate was incorrectly treated as a correctness proof.
-  Enforcement: HARD (partial) — `scripts/check_go_schema.py` gates the v6.0 `VERDICT: GO` evidence shape (verdict + command/output + SHA, and fails GO reports whose only evidence is `wave_gate_check` output with no pytest/runxfail pin re-execution); the grandfathered `**Status:** ✅ clean` report form is not gated (SOFT).
+  Enforcement: SOFT here (HARD in origin repo only; script not bound in evidence-ledger) — origin `scripts/check_go_schema.py` gates the v6.0 `VERDICT: GO` evidence shape (verdict + command/output + SHA, and fails GO reports whose only evidence is `wave_gate_check` output with no pytest/runxfail pin re-execution); the grandfathered `**Status:** ✅ clean` report form is not gated (SOFT).
 - **R-VERIFY-THEN-PUSH** — Never push pre-GO. Pushing unverified fixes risks NITS arriving directly on the remote origin, fracturing the verification history. Always wait for the operator's verification GO before executing the push. Basis: Session-12 where a `web_research` fix pushed pre-GO (per user override) came back as NITS on origin, realizing the exact risk verify-then-push prevents.
   Enforcement: SOFT
 
