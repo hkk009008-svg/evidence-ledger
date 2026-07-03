@@ -6,7 +6,7 @@
 > this file disagree about a fact, this file wins. Fix staleness in the same
 > commit that exposes it.
 
-*Last verified: 2026-07-04 @ c80b9fa*
+*Last verified: 2026-07-04 @ 3a427a2*
 
 ---
 
@@ -119,7 +119,7 @@ each with its ground truth:
 - **Results are an immutable revision chain** — corrections are new rows with `supersedes_id` (unique, `supabase/migrations/20260702000300_biz_broadcasts.sql:30`) and a mandatory reason (constraint :37); UPDATE/DELETE blocked (:52-54), TRUNCATE blocked (:56-58) via `biz.block_mutation` (:46-50).
 - **One root per slot** — partial unique index `one_root_result_per_slot` on (slot_id) WHERE supersedes_id IS NULL (`supabase/migrations/20260702000300_biz_broadcasts.sql:42-43`); a second root would give latest_results two heads and double-count P&L (comment :40-41). Violations surface as a unique-violation error, not a Korean RPC message.
 - **Same-slot supersede only** — BEFORE INSERT trigger raises on cross-slot supersedes (`supabase/migrations/20260702000300_biz_broadcasts.sql:62-79`; rationale :60-61). Head-of-chain view `biz.latest_results` (:82-87).
-- **Alias targets must exist** — BEFORE INSERT OR UPDATE trigger `entity_aliases_validate_target` validates `entity_id` against the table named by `entity_type`; a dangling alias raises a Korean check_violation instead of silently resolving nowhere (`supabase/migrations/20260704000100_alias_validation_trigger.sql:7-34`; T14 item-2 owner decision; pinned by `db/tests/test_alias_validation.py`, 11 tests).
+- **Alias targets must exist** — BEFORE INSERT OR UPDATE trigger `entity_aliases_validate_target` validates `entity_id` against the table named by `entity_type`; a dangling alias fails loud with a Korean raise_exception; the separate unknown-entity_type fence uses errcode check_violation to match the column CHECK's error class (`supabase/migrations/20260704000100_alias_validation_trigger.sql:7-34`; T14 item-2 owner decision; pinned by `db/tests/test_alias_validation.py`, 14 tests incl. UPDATE-path coverage for all 4 entity_types).
 - **SELECT-only client** — RLS enabled on all 11 tables (`supabase/migrations/20260702000800_rls_grants.sql:5-15`); a single `read_authenticated` FOR SELECT policy looped over all 11 (:18-29; one shared workspace, two equal readers :17); usage + SELECT granted to authenticated (:31-34); INSERT/UPDATE/DELETE explicitly revoked from authenticated (:37-38); nothing granted to anon (:36). Pinned by `db/tests/test_rls_grants.py:12` (RLS everywhere), :24 (select-never-write), :37 (no RPC execute), :46 (anon sees nothing).
 - **Write-path lockdown** — the only write paths are `record_slot` (`supabase/migrations/20260702000700_biz_rpcs.sql:26-67`) and `record_result` (:69-94); EXECUTE revoked from public on both plus the resolvers (:97-100). Tiered validation: warnings are HARD errors for source='form', warn-only for 'excel_import' (:43-51 slots — commission_rate > 1, target_amount <= 0; :76-82 results — net > gross). Unknown channel/product is a HARD error always, Korean message (:35-40).
 - **Explicit resolution precedence** — `resolve_channel` / `resolve_product` order canonical (prec 0) before approved alias (prec 1) via ORDER BY prec LIMIT 1 (`supabase/migrations/20260702000700_biz_rpcs.sql:8-24`); UNION ALL without ORDER BY has no cross-branch guarantee — a planner flip could let an alias shadow the canonical row (comment :5-7).
@@ -133,7 +133,7 @@ over `biz.*` / `trust.evidence` for the authenticated role.
 - `biz.broadcast_slots` deliberately has NO unique(channel, datetime): same-day rebroadcasts are legitimate (`supabase/migrations/20260702000300_biz_broadcasts.sql:21`).
 - Dropping the role existence guards in migration 1 breaks the scratch-DB harness on second run (roles are cluster-level; `supabase/migrations/20260702000100_schemas_roles.sql:10-17`).
 
-Test coverage: db suite = 37 tests, all green (verified via `$ python -m pytest db/tests -q` — a venv with pytest+psycopg, run from this worktree → `37 passed in 2.00s`). The `db` fixture creates `test_` + uuid12 per test, applies all migrations, DROPs WITH (FORCE) in finally (`db/tests/conftest.py:14-31`) — hermetic w.r.t. the default database.
+Test coverage: db suite = 53 tests, all green (verified via `$ python -m pytest db/tests -q` — a venv with pytest+psycopg, run from this worktree → `53 passed`). The `db` fixture creates `test_` + uuid12 per test, applies all migrations, DROPs WITH (FORCE) in finally (`db/tests/conftest.py:14-31`) — hermetic w.r.t. the default database.
 
 ### §4.2 Import pipeline (Python, `import/`)
 
@@ -325,7 +325,7 @@ Auth posture is triple-pinned: `db/tests/test_auth_posture.py:53` (password logi
   max_rows = 1000 (`supabase/config.toml:18`), so iOS list views hit a hard
   ceiling there before any performance cliff.
 - Suite wall-times observed this session (informational, not thresholds):
-  db 37 tests ≈ 2.3s, import 64 ≈ 3.2s, unit 47 ≈ 0.2s.
+  db 53 tests ≈ 3.5s, import 64 ≈ 3.2s, unit 47 ≈ 0.2s.
 
 ---
 
@@ -365,4 +365,4 @@ runs the script itself at session start.
 
 ---
 
-*Last verified: 2026-07-04 @ c80b9fa*
+*Last verified: 2026-07-04 @ 3a427a2*

@@ -216,7 +216,7 @@ the underlying pytest command with an explicit interpreter instead.
 
 | Suite | Command | Expected | Status this session |
 |-------|---------|----------|---------------------|
-| db (live stack) | `.venv/bin/python -m pytest db/tests -q` (or `scripts/db_test.sh`) | 50 passed | **RAN** — `50 passed in 3.20s` (T14 items 2+7 added 13 tests) |
+| db (live stack) | `.venv/bin/python -m pytest db/tests -q` (or `scripts/db_test.sh`) | 53 passed | **RAN** — `53 passed` (T14 items 2+7 added 16 tests incl. 4-type UPDATE alias coverage) |
 | import (live stack; 51 hermetic + 13 live-DB) | `.venv/bin/python -m pytest import/tests -q` (or `scripts/import_test.sh`) | 64 passed | **RAN** — `64 passed in 3.09s` |
 | governance unit | `.venv/bin/python -m pytest tests/unit -q` | 47 passed | **RAN** — `47 passed in 0.22s` |
 | import hermetic only (no stack) | `.venv/bin/python -m pytest import/tests/test_parse_workbook.py import/tests/test_parse_agency_schedule.py import/tests/test_propose_merges.py -q` | 51 passed | **RAN** — `51 passed in 0.11s` |
@@ -278,7 +278,7 @@ hand and bump the footer yourself:
 SIM_DEVICE="iPhone 17 Pro" scripts/ci_local.sh
 ```
 
-Expected: db 50 passed, import 64 passed, then xcodebuild runs the 7 iOS tests
+Expected: db 53 passed, import 64 passed, then xcodebuild runs the 7 iOS tests
 (`scripts/ci_local.sh:4-10`; skips iOS with a message if the project is not
 generated). Requires repo-root `.venv`, Docker/stack, Xcode. (Not run in this
 session — xcodebuild unavailable; Python lanes verified directly, see §5.)
@@ -440,4 +440,4 @@ first commit that lands the real file must self-police its stamp.
   `ios/EvidenceLedger/Sources/Info.plist:5-9`).
 
 ---
-*Last verified: 2026-07-04 @ dd23c2b (governance-binding)*
+*Last verified: 2026-07-04 @ 3a427a2 (t14-followups)*

@@ -66,18 +66,22 @@ def test_valid_alias_is_accepted(db, entity_type):
     assert row == (eid,)
 
 
-def test_update_to_dangling_id_fails_loud(db):
-    # (c) UPDATE re-validates: repointing a valid alias at a dangling id raises
-    eid = _make_entity(db, "channel")
-    _insert_alias(db, "channel", eid, "GS입고")
+@pytest.mark.parametrize("entity_type", ENTITY_TYPES)
+def test_update_to_dangling_id_fails_loud(db, entity_type):
+    # (c) UPDATE re-validates for EVERY entity_type: repointing a valid alias
+    # at a dangling id raises (Codex Lane-V round-1 finding: channel-only
+    # coverage left the other three types' UPDATE path unpinned)
+    eid = _make_entity(db, entity_type)
+    alias = f"repoint-{entity_type}"
+    _insert_alias(db, entity_type, eid, alias)
     with pytest.raises(psycopg.errors.RaiseException, match="미확인 별칭 대상"):
         db.execute(
-            "UPDATE biz.entity_aliases SET entity_id = %s WHERE alias = 'GS입고'",
-            (DANGLING_ID,),
+            "UPDATE biz.entity_aliases SET entity_id = %s WHERE alias = %s",
+            (DANGLING_ID, alias),
         )
     # original binding survives
     row = db.execute(
-        "SELECT entity_id FROM biz.entity_aliases WHERE alias = 'GS입고'"
+        "SELECT entity_id FROM biz.entity_aliases WHERE alias = %s", (alias,)
     ).fetchone()
     assert row == (eid,)
 
