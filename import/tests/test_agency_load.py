@@ -1,0 +1,358 @@
+"""Live-DB end-to-end tests for the agency load lane (T14 item 6 build half).
+
+Mirrors test_import_end_to_end.py's fresh_db UUID-scratch pattern. Everything
+is fixture-driven (the real agency workbook is not on disk — owner locating
+it); encodes the T14 owner decisions of 2026-07-04:
+  Q1 비용 unit = 만원 -> x10,000 to KRW at load
+  Q2 source='agency_excel_import' + workbook sha bound into evidence
+  Q3 알부민 / PS / PS MAX / 마그네슘 = four DISTINCT canonical products
+  Q4 package deals -> ONE placement, period_month = FIRST air month
+"""
+import datetime
+import hashlib
+import pathlib
+import sys
+import uuid
+
+import psycopg
+import pytest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+import make_agency_fixture  # noqa: E402
+import run_import  # noqa: E402
+
+ADMIN_DSN = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
+MIGRATIONS = sorted((REPO_ROOT / "supabase" / "migrations").glob("*.sql"))
+
+
+@pytest.fixture()
+def fresh_db():
+    name = f"agency_{uuid.uuid4().hex[:12]}"
+    with psycopg.connect(ADMIN_DSN, autocommit=True) as admin:
+        admin.execute(f"CREATE DATABASE {name}")
+    dsn = f"postgresql://postgres:postgres@127.0.0.1:54322/{name}"
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        for m in MIGRATIONS:
+            conn.execute(m.read_text())
+    yield name, dsn
+    with psycopg.connect(ADMIN_DSN, autocommit=True) as admin:
+        admin.execute(f"DROP DATABASE {name} WITH (FORCE)")
+
+
+# Internal slots the agency rows link to: (date, time, channel_code).
+# Deliberately NO slot for (2026-01-09, 19:00, NS) — the orphan row.
+INTERNAL_SLOTS = [
+    (datetime.date(2026, 1, 3), "09:00", "NS"),
+    (datetime.date(2026, 1, 4), "10:00", "GS"),
+    (datetime.date(2026, 1, 8), "11:00", "KT"),
+    (datetime.date(2026, 1, 16), "01:00", "SSG"),
+    (datetime.date(2026, 1, 17), "14:00", "CJ"),   # package air date 1
+    (datetime.date(2026, 2, 21), "14:00", "CJ"),   # package air date 2
+    (datetime.date(2026, 1, 24), "16:00", "CJ"),   # package 2 note date 1
+    (datetime.date(2026, 2, 28), "16:00", "CJ"),   # package 2 note date 2
+    (datetime.date(2026, 1, 6), "12:00", "SK"),
+    (datetime.date(2026, 1, 13), "12:00", "SK"),
+    (datetime.date(2026, 1, 7), "10:00", "LT"),
+]
+
+
+def _seed_internal_slots(dsn):
+    """Pre-create channels + internal-lane slots the agency lane links to."""
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        for code in ("NS", "GS", "KT", "SSG", "SK", "LT", "CJ"):
+            conn.execute("INSERT INTO biz.channels(code, name_ko) VALUES (%s,%s)"
+                         " ON CONFLICT (code) DO NOTHING", (code, code))
+        conn.execute("INSERT INTO biz.products(name_ko) VALUES ('내부상품')"
+                     " ON CONFLICT (name_ko) DO NOTHING")
+        for d, t, code in INTERNAL_SLOTS:
+            conn.execute(
+                """INSERT INTO biz.broadcast_slots
+                     (broadcast_date, start_time, channel_id, product_id,
+                      commission_model, source, source_ref, entered_by)
+                   VALUES (%s, %s,
+                           (SELECT id FROM biz.channels WHERE code=%s),
+                           (SELECT id FROM biz.products WHERE name_ko='내부상품'),
+                           '정률', 'excel_import', '내부시트!r1', '테스트')""",
+                (d, t, code))
+
+
+def _sign_agency(path: pathlib.Path):
+    """Owner stand-in: MERGE channel variants onto their §4 canonical,
+    KEEP everything else as its own entity (Q3: never merge products)."""
+    lines = path.read_text(encoding="utf-8-sig").splitlines()
+    out = [lines[0]]
+    for ln in lines[1:]:
+        parts = ln.split(",")
+        parts[3] = ("MERGE" if parts[0] == "channel" and parts[1] != parts[2]
+                    else "KEEP")
+        out.append(",".join(parts))
+    path.write_text("﻿" + "\n".join(out), encoding="utf-8")
+
+
+def _run_agency(tmp_path, db_name, wb, checklist, propose_only=False):
+    argv = ["--agency-workbook", str(wb), "--checklist", str(checklist),
+            "--entered-by", "테스트", "--db-name", db_name]
+    if propose_only:
+        argv.append("--propose-only")
+    run_import.main(argv)
+
+
+def _loaded(fresh_db, tmp_path, monkeypatch):
+    """Propose -> sign -> load the loadable fixture; return (name, dsn, wb)."""
+    name, dsn = fresh_db
+    monkeypatch.chdir(tmp_path)
+    _seed_internal_slots(dsn)
+    wb = tmp_path / "agency.xlsx"
+    make_agency_fixture.build_loadable(wb)
+    checklist = tmp_path / "agency_merges.csv"
+    _run_agency(tmp_path, name, wb, checklist, propose_only=True)
+    _sign_agency(checklist)
+    _run_agency(tmp_path, name, wb, checklist)
+    return name, dsn, wb
+
+
+# ---------------------------------------------------------------------------
+# Propose-only stays available and writes no DB rows
+# ---------------------------------------------------------------------------
+
+def test_agency_propose_only_writes_checklist_and_no_db_rows(fresh_db, tmp_path, monkeypatch):
+    name, dsn = fresh_db
+    monkeypatch.chdir(tmp_path)
+    wb = tmp_path / "agency.xlsx"
+    make_agency_fixture.build_loadable(wb)
+    checklist = tmp_path / "agency_merges.csv"
+    _run_agency(tmp_path, name, wb, checklist, propose_only=True)
+
+    text = checklist.read_text(encoding="utf-8-sig")
+    assert "channel,NS,농" in text          # §4 short code -> internal canonical
+    assert "product,PS,PS," in text          # Q3: PS its own canonical
+    assert "product,PS MAX,PS MAX," in text  # Q3: PS MAX its own canonical
+    with psycopg.connect(dsn) as conn:
+        assert conn.execute("SELECT count(*) FROM trust.evidence").fetchone()[0] == 0
+        assert conn.execute("SELECT count(*) FROM biz.ppl_placements").fetchone()[0] == 0
+
+
+# ---------------------------------------------------------------------------
+# Q1 만원 -> KRW + collapse semantics (latest mention wins)
+# ---------------------------------------------------------------------------
+
+def test_agency_load_converts_manwon_to_krw_and_uses_collapse_winner(fresh_db, tmp_path, monkeypatch):
+    _, dsn, _ = _loaded(fresh_db, tmp_path, monkeypatch)
+    with psycopg.connect(dsn) as conn:
+        rows = conn.execute(
+            """SELECT t.name_ko, pl.amount, pl.period_month, pl.source
+                 FROM biz.ppl_placements pl
+                 JOIN biz.tv_shows t ON t.id = pl.tv_show_id
+                ORDER BY pl.id""").fetchall()
+    by_show = {show: (int(amount), month, source) for show, amount, month, source in rows}
+    # 10 placements: 7 알부민-family costed groups (both packages dedup their
+    # two member rows to ONE placement each) + 3 PS-family costed rows
+    assert len(rows) == 10
+    # Q1: 만원 x 10,000 -> KRW (2500 -> 25,000,000), collapse winner not 2000
+    assert by_show["장수의품격"][0] == 25_000_000
+    assert by_show["새아침드라마"][0] == 12_000_000
+    assert by_show["밤하늘의별"][0] == 18_000_000       # year-bug corrected row
+    assert by_show["심야PPL드라마"][0] == 9_000_000     # overnight row
+    # Q2: agency evidence-source label on every placement
+    assert {src for (_a, _m, src) in by_show.values()} == {"agency_excel_import"}
+    # producer = 대행사 (analysis §4)
+    with psycopg.connect(dsn) as conn:
+        producer = conn.execute(
+            """SELECT p.name_ko FROM biz.ppl_placements pl
+                 JOIN biz.tv_shows t ON t.id = pl.tv_show_id
+                 JOIN biz.producers p ON p.id = pl.producer_id
+                WHERE t.name_ko = '장수의품격'""").fetchone()
+    assert producer == ("이안",)
+
+
+# ---------------------------------------------------------------------------
+# Q4 package: ONE placement, period_month = FIRST air month, real air dates
+# ---------------------------------------------------------------------------
+
+def test_agency_package_single_placement_first_air_month(fresh_db, tmp_path, monkeypatch):
+    _, dsn, _ = _loaded(fresh_db, tmp_path, monkeypatch)
+    with psycopg.connect(dsn) as conn:
+        placements = conn.execute(
+            """SELECT pl.id, pl.amount, pl.period_month, pl.source_ref
+                 FROM biz.ppl_placements pl
+                 JOIN biz.tv_shows t ON t.id = pl.tv_show_id
+                WHERE t.name_ko = '패키지드라마'""").fetchall()
+        # ONE placement (Q4) even though the fixture carries TWO member rows
+        # (one per air date) each repeating the same package note
+        assert len(placements) == 1
+        pid, amount, month, source_ref = placements[0]
+        assert int(amount) == 45_000_000               # Q1: 4500만원 -> KRW
+        # row air date is 2026-02-21 but FIRST air month is January (Q4)
+        assert month == datetime.date(2026, 1, 1)
+        assert "패키지" in source_ref                  # package noted (Q4)
+
+        allocs = conn.execute(
+            """SELECT s.broadcast_date, a.amount, a.method, a.method_reason, a.source
+                 FROM biz.ppl_allocations a
+                 JOIN biz.broadcast_slots s ON s.id = a.slot_id
+                WHERE a.placement_id = %s ORDER BY s.broadcast_date""",
+            (pid,)).fetchall()
+    # linked slots keep their REAL air dates (Q4)
+    assert [d for d, *_ in allocs] == [datetime.date(2026, 1, 17),
+                                       datetime.date(2026, 2, 21)]
+    assert [int(a) for _d, a, *_ in allocs] == [22_500_000, 22_500_000]
+    assert {m for _d, _a, m, *_ in allocs} == {"equal_split"}
+    assert all("패키지" in reason for *_x, reason, _src in allocs)
+    assert {src for *_x, src in allocs} == {"agency_excel_import"}
+
+    # member-date mismatch package: still ONE placement, and the uncovered
+    # member row (03/07, not in the note) surfaces as a LOUD warning
+    with psycopg.connect(dsn) as conn:
+        pkg2 = conn.execute(
+            """SELECT count(*) FROM biz.ppl_placements pl
+                 JOIN biz.tv_shows t ON t.id = pl.tv_show_id
+                WHERE t.name_ko = '패키지드라마2'""").fetchone()[0]
+        report = conn.execute(
+            "SELECT payload FROM trust.evidence WHERE kind='import_report'"
+        ).fetchone()[0]
+    assert pkg2 == 1
+    assert any("패키지 구성일 불일치" in msg and "2026-03-07" in msg
+               for _ref, msg in report["warnings"])
+
+
+# ---------------------------------------------------------------------------
+# Q3: PS and PS MAX stay DISTINCT canonical products
+# ---------------------------------------------------------------------------
+
+def test_agency_products_ps_and_ps_max_are_distinct(fresh_db, tmp_path, monkeypatch):
+    _, dsn, _ = _loaded(fresh_db, tmp_path, monkeypatch)
+    with psycopg.connect(dsn) as conn:
+        products = dict(conn.execute(
+            "SELECT name_ko, id FROM biz.products WHERE name_ko IN "
+            "('알부민','PS','PS MAX','마그네슘')").fetchall())
+        # four distinct canonical rows (Q3)
+        assert set(products) == {"알부민", "PS", "PS MAX", "마그네슘"}
+        assert len(set(products.values())) == 4
+        # and no alias folds PS into PS MAX (or vice versa)
+        aliases = conn.execute(
+            "SELECT alias, entity_id FROM biz.entity_aliases "
+            "WHERE entity_type='product'").fetchall()
+    assert not any(alias in ("PS", "PS MAX") for alias, _eid in aliases)
+
+
+# ---------------------------------------------------------------------------
+# Orphan path: costed row with no matching internal slot -> placement kept,
+# allocation loudly skipped (accounted in the evidence)
+# ---------------------------------------------------------------------------
+
+def test_agency_orphan_slot_is_loud_and_placement_kept(fresh_db, tmp_path, monkeypatch):
+    _, dsn, _ = _loaded(fresh_db, tmp_path, monkeypatch)
+    with psycopg.connect(dsn) as conn:
+        orphan = conn.execute(
+            """SELECT pl.id, pl.amount FROM biz.ppl_placements pl
+                 JOIN biz.tv_shows t ON t.id = pl.tv_show_id
+                WHERE t.name_ko = '무연결쇼'""").fetchall()
+        assert len(orphan) == 1                        # placement still loads
+        assert int(orphan[0][1]) == 7_000_000
+        n_alloc = conn.execute(
+            "SELECT count(*) FROM biz.ppl_allocations WHERE placement_id=%s",
+            (orphan[0][0],)).fetchone()[0]
+        assert n_alloc == 0                            # no slot -> no allocation
+        report = conn.execute(
+            "SELECT payload FROM trust.evidence WHERE kind='import_report'"
+        ).fetchone()[0]
+    assert report["allocations_skipped_no_slot"] == 1
+    # loud, source_ref'd Korean warning
+    assert any("무연결쇼" in ref or "알부민 0105" in ref
+               for ref, _msg in report["warnings"])
+    assert any("슬롯" in msg for _ref, msg in report["warnings"])
+
+
+# ---------------------------------------------------------------------------
+# Evidence parity: sha-bound reports, uncapped lists, anomaly accounting
+# ---------------------------------------------------------------------------
+
+def test_agency_evidence_binding_full_parity(fresh_db, tmp_path, monkeypatch):
+    _, dsn, wb = _loaded(fresh_db, tmp_path, monkeypatch)
+    with psycopg.connect(dsn) as conn:
+        kinds = [r[0] for r in conn.execute(
+            "SELECT kind FROM trust.evidence ORDER BY id").fetchall()]
+        root = conn.execute(
+            "SELECT payload FROM trust.evidence WHERE kind='import_root'"
+        ).fetchone()[0]
+        report = conn.execute(
+            "SELECT payload FROM trust.evidence WHERE kind='import_report'"
+        ).fetchone()[0]
+    assert kinds[0] == "import_root"
+    assert {"merge_checklist", "import_report"} <= set(kinds)
+
+    # Q2: workbook identity (sha256) carried in the import evidence
+    assert root["lane"] == "agency"
+    assert root["workbook_sha256"] == hashlib.sha256(wb.read_bytes()).hexdigest()
+    assert root["snapshot_scope"] == "PS@2026-01-05;알부민@2026-01-05"
+
+    # (d) anomaly accounting flows into import_root, uncapped
+    kinds_seen = {a["kind"] for a in root["parse_anomalies"]}
+    assert "noise_channel_token" in kinds_seen         # the 삭제됨 fixture row
+    assert root["anomaly_count"] == len(root["parse_anomalies"])
+    assert all("source_ref" in a for a in root["parse_anomalies"])
+
+    # (c) uncapped warnings + report CSV sha bound and matching disk bytes
+    assert len(report["warnings"]) == report["warning_count"]
+    fname = "agency_import_report.csv"
+    disk = tmp_path / "data" / "reports" / fname
+    assert disk.exists()
+    assert report["report_files"][fname] == hashlib.sha256(disk.read_bytes()).hexdigest()
+    # load accounting is in the evidence, not just stdout
+    assert report["placements"] == 10
+    assert report["allocations"] == 11        # 4 single + 2+2 package + 3 PS-family
+    assert report["rows_without_cost"] == 3   # NO PPL + 보상건 + noise row
+
+
+# ---------------------------------------------------------------------------
+# (a) re-run guard keyed (workbook_sha256, snapshot_scope)
+# ---------------------------------------------------------------------------
+
+def test_agency_rerun_guard_blocks_same_workbook_and_scope(fresh_db, tmp_path, monkeypatch, capsys):
+    name, dsn, wb = _loaded(fresh_db, tmp_path, monkeypatch)
+    checklist = tmp_path / "agency_merges.csv"
+    with psycopg.connect(dsn) as conn:
+        before = (
+            conn.execute("SELECT count(*) FROM biz.ppl_placements").fetchone()[0],
+            conn.execute("SELECT count(*) FROM biz.ppl_allocations").fetchone()[0],
+            conn.execute("SELECT count(*) FROM trust.evidence").fetchone()[0],
+        )
+    with pytest.raises(SystemExit) as exc_info:
+        _run_agency(tmp_path, name, wb, checklist)
+    assert exc_info.value.code != 0
+    assert "재실행 차단" in capsys.readouterr().out
+    with psycopg.connect(dsn) as conn:
+        after = (
+            conn.execute("SELECT count(*) FROM biz.ppl_placements").fetchone()[0],
+            conn.execute("SELECT count(*) FROM biz.ppl_allocations").fetchone()[0],
+            conn.execute("SELECT count(*) FROM trust.evidence").fetchone()[0],
+        )
+    assert after == before
+
+
+# ---------------------------------------------------------------------------
+# (b) one-transaction load with loud rejects -> full rollback
+# ---------------------------------------------------------------------------
+
+def test_agency_rejects_roll_back_everything(fresh_db, tmp_path, monkeypatch, capsys):
+    """The full quirk fixture contains a weekday_ok=False row (미해결연도쇼):
+    the load must reject it with a source_ref'd Korean message and roll back
+    the ENTIRE transaction — no placements, no evidence."""
+    name, dsn = fresh_db
+    monkeypatch.chdir(tmp_path)
+    wb = tmp_path / "agency_full.xlsx"
+    make_agency_fixture.build(wb)
+    checklist = tmp_path / "agency_merges.csv"
+    _run_agency(tmp_path, name, wb, checklist, propose_only=True)
+    _sign_agency(checklist)
+    with pytest.raises(SystemExit) as exc_info:
+        _run_agency(tmp_path, name, wb, checklist)
+    assert exc_info.value.code != 0
+    out = capsys.readouterr().out
+    assert "요일 불일치" in out
+    assert "미해결연도쇼" in out or "테스트A 0105" in out
+    with psycopg.connect(dsn) as conn:
+        assert conn.execute("SELECT count(*) FROM biz.ppl_placements").fetchone()[0] == 0
+        assert conn.execute("SELECT count(*) FROM biz.ppl_allocations").fetchone()[0] == 0
+        assert conn.execute("SELECT count(*) FROM trust.evidence").fetchone()[0] == 0

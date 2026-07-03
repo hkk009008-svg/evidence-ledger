@@ -300,6 +300,84 @@ def _write_sheet(ws, header, header_row, rows):
         ws.append(list(row))
 
 
+# ---------------------------------------------------------------------------
+# LOADABLE fixture (T14 item 6 build half): quirk-bearing but load-clean.
+# The full build() fixture deliberately contains rows the LOAD lane must
+# REJECT (weekday_ok=False -> whole-transaction rollback), so a successful
+# end-to-end agency load needs this second workbook: every row either loads
+# or is a by-design costless/anomaly row that the lane accounts for loudly.
+# Encodes the T14 owner decisions (2026-07-04, .superpowers/sdd/progress.md):
+#   Q1 비용 unit = 만원 (e.g. 2500 -> 25,000,000 KRW at load)
+#   Q3 PS / PS MAX / 마그네슘 / 알부민 = FOUR DISTINCT canonical products
+#      (아이템 column carries the per-row product on PS-family sheets)
+#   Q4 package note "01/17+02/21" on a Feb air-date row -> ONE placement,
+#      period_month = 2026-01 (FIRST air month), slots keep real air dates
+# ---------------------------------------------------------------------------
+LOAD_S1_NAME = "알부민 0102"
+LOAD_S1_HEADER = ["날짜", "요일", "PPL 명", "종료시간", "홈쇼핑 방송", "홈쇼핑사", "비용", "대행사"]
+LOAD_S1_ROWS = [
+    # slot mentioned ONLY in this earlier snapshot -> still collapses (last mention)
+    [datetime.datetime(2026, 1, 3), "토", "새아침드라마", "09:00", "NS 0900", "농", 1200, "유안"],
+    # superseded by the 0105 snapshot's 2500 version -> must NOT load at 2000
+    [datetime.datetime(2026, 1, 4), "일", "장수의품격", "10:00", "GS 1000", "지", 2000, "이안"],
+]
+
+LOAD_S2_NAME = "알부민 0105"
+LOAD_S2_HEADER = ["날짜", "요일", "PPL 명", "종료시간", "홈쇼핑 방송", "이슈사항", "홈쇼핑사", "비용", "대행사"]
+LOAD_S2_ROWS = [
+    # collapse winner: same slot key as the 0102 row, newer snapshot, cost 2500
+    [datetime.datetime(2026, 1, 4), "일", "장수의품격", "10:00", "GS 1000", "", "지", 2500, "이안"],
+    # year-entry bug: stored 2025-01-08(수) + 요일 목 -> corrected 2026-01-08
+    [datetime.datetime(2025, 1, 8), "목", "밤하늘의별", "11:00", "KT 1100", "", "케이", 1800, "센"],
+    # overnight string date + >=2400 time -> air 2026-01-16, start 01:00
+    ["01/16->17", "금->토", "심야PPL드라마", "2500", "SSG 2500", "", "슥", 900, "유림"],
+    # NO PPL: costless by design (negative evidence, not a reject)
+    [datetime.datetime(2026, 1, 9), "금", "NO PPL", "", "LT 1400", "", "롯", None, ""],
+    # 보상건: costless by design
+    [datetime.datetime(2026, 1, 11), "일", "보상건 재편성", "15:00", "NS 1500", "", "농", None, "디엔"],
+    # noise broadcast token: loud parse anomaly, costless -> accounted, not rejected
+    [datetime.datetime(2026, 1, 10), "토", "정체불명방송", "13:00", "삭제됨", "", "", None, ""],
+    # Q4 package: TWO member rows (one per air date), the SAME note on each --
+    # the real-file shape ("one negotiated amount covering several air dates").
+    # Must collapse to ONE placement, period_month = 2026-01 (FIRST air month,
+    # not the second row's February), 2 slot allocations on the REAL air dates.
+    [datetime.datetime(2026, 1, 17), "토", "패키지드라마", "14:00", "CJ 1400", "01/17+02/21", "씨", 4500, "웨일즈"],
+    [datetime.datetime(2026, 2, 21), "토", "패키지드라마", "14:00", "CJ 1400", "01/17+02/21", "씨", 4500, "웨일즈"],
+    # Q4 package with a member-date MISMATCH: the second member row airs on
+    # 03/07, a date the shared note does NOT list. Still ONE placement (from
+    # the first mention), but the uncovered member's linkage must be LOUD
+    # (패키지 구성일 불일치 warning), never a silent drop.
+    [datetime.datetime(2026, 1, 24), "토", "패키지드라마2", "16:00", "CJ 1600", "01/24+02/28", "씨", 3000, "웨일즈"],
+    [datetime.datetime(2026, 3, 7), "토", "패키지드라마2", "16:00", "CJ 1600", "01/24+02/28", "씨", 3000, "웨일즈"],
+    # orphan: costed row with NO matching internal slot -> placement loads,
+    # allocation is loudly skipped
+    [datetime.datetime(2026, 1, 9), "금", "무연결쇼", "19:00", "NS 1900", "", "농", 700, "디엔"],
+]
+
+LOAD_S3_NAME = "PS 0105"
+LOAD_S3_HEADER = ["아이템", "날짜", "요일", "PPL 명", "종료시간", "홈쇼핑 방송", "이슈사항", "홈쇼핑사", "비용", "대행사"]
+LOAD_S3_ROWS = [
+    # Q3: PS and PS MAX are DISTINCT products; 마그네슘 is a third; the 알부민
+    # family sheets (no 아이템 column) fall back to family name -> 4 canonicals.
+    ["PS", datetime.datetime(2026, 1, 6), "화", "PS쇼핑드라마", "12:00", "SK 1200", "", "에스", 1000, "유안"],
+    ["PS MAX", datetime.datetime(2026, 1, 13), "화", "PS맥스드라마", "12:00", "SK 1200", "", "에스", 1100, "유안"],
+    ["마그네슘", datetime.datetime(2026, 1, 7), "수", "마그네슘드라마", "10:00", "LT 1000", "", "롯", 800, "이안"],
+]
+
+
+def build_loadable(path: pathlib.Path) -> None:
+    """Loadable agency workbook: 3 sheets, 2 families (알부민, PS)."""
+    wb = openpyxl.Workbook()
+    ws1 = wb.active
+    ws1.title = LOAD_S1_NAME
+    _write_sheet(ws1, LOAD_S1_HEADER, header_row=2, rows=LOAD_S1_ROWS)
+    ws2 = wb.create_sheet(LOAD_S2_NAME)
+    _write_sheet(ws2, LOAD_S2_HEADER, header_row=3, rows=LOAD_S2_ROWS)
+    ws3 = wb.create_sheet(LOAD_S3_NAME)
+    _write_sheet(ws3, LOAD_S3_HEADER, header_row=2, rows=LOAD_S3_ROWS)
+    wb.save(path)
+
+
 def build(path: pathlib.Path) -> None:
     wb = openpyxl.Workbook()
     ws1 = wb.active

@@ -1,4 +1,12 @@
-"""One-time Excel history import orchestrator (spec §9)."""
+"""One-time Excel history import orchestrator (spec §9).
+
+Two lanes share this entrypoint and its trust mechanics (one transaction,
+re-run guard, hash-chained evidence, sha-bound report CSVs):
+  --workbook <xlsx> --year N      internal P&L workbook (Task 13)
+  --agency-workbook <xlsx>        agency 편성 공유 schedule (T14 item 6;
+                                  owner decisions Q1-Q4 of 2026-07-04 are
+                                  encoded in load_agency.py)
+"""
 from __future__ import annotations
 
 import argparse
@@ -8,11 +16,14 @@ import hashlib
 import json
 import pathlib
 import sys
+from collections import Counter
 
 import psycopg
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from load_agency import load_agency, propose_agency, snapshot_scope  # noqa: E402
 from load_staging import load  # noqa: E402
+from parse_agency_schedule import parse as parse_agency  # noqa: E402
 from parse_workbook import parse  # noqa: E402
 from propose_merges import propose, read_checklist, write_checklist  # noqa: E402
 from reconcile import reconcile  # noqa: E402
@@ -60,15 +71,117 @@ def _lock_import_root(conn, workbook_sha256: str, year: int) -> None:
     conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (key,))
 
 
+def _lock_agency_import_root(conn, workbook_sha256: str, scope: str) -> None:
+    """Agency-lane twin of _lock_import_root: same TOCTOU rationale, keyed on
+    (workbook_sha256, snapshot_scope) — trust parity (a)."""
+    key = f"agency_import_root:{workbook_sha256}:{scope}"
+    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (key,))
+
+
+def _agency_main(args) -> None:
+    """Agency load lane (T14 item 6 build half). Fixture-driven until the
+    owner locates the real workbook (TalkFile_루템 편성 공유.xlsx,
+    SHA 7db343a6…39c39) — the real run is a later, separately-gated step."""
+    wb_path = pathlib.Path(args.agency_workbook)
+    output = parse_agency(wb_path)
+
+    if args.propose_only:
+        write_checklist(propose_agency(output), pathlib.Path(args.checklist))
+        print(f"체크리스트 작성 완료 (agency): {args.checklist} — "
+              f"decision 열을 채운 뒤 다시 실행하세요")
+        return
+
+    checklist = read_checklist(pathlib.Path(args.checklist))  # raises if unsigned
+    workbook_sha = hashlib.sha256(wb_path.read_bytes()).hexdigest()
+    scope = snapshot_scope(output)
+
+    dsn = f"postgresql://postgres:postgres@127.0.0.1:54322/{args.db_name}"
+    with psycopg.connect(dsn) as conn:  # ONE transaction: reject → rollback
+        _lock_agency_import_root(conn, workbook_sha, scope)
+        existing = conn.execute(
+            """SELECT id FROM trust.evidence
+                WHERE kind = 'import_root'
+                  AND payload->>'workbook_sha256' = %s
+                  AND payload->>'snapshot_scope' = %s
+                LIMIT 1""",
+            (workbook_sha, scope),
+        ).fetchone()
+        if existing is not None:
+            print(f"재실행 차단: 동일 워크북(스냅샷 범위)이 이미 반영됨 "
+                  f"(trust.evidence id={existing[0]})")
+            raise SystemExit(1)
+
+        # trust parity (d): the parser's FULL anomaly accounting is bound into
+        # the hash-chained import_root — kinds, counts, and every source_ref'd
+        # anomaly, uncapped. Q2: the workbook identity (sha256) rides here.
+        anomaly_counts = Counter(a.kind for a in output.anomalies)
+        _evidence(conn, "import_root", {
+            "lane": "agency",
+            "workbook_file": wb_path.name, "workbook_sha256": workbook_sha,
+            "snapshot_scope": scope,
+            "sheets": len(output.snapshots),
+            "families": sorted({s.family for s in output.snapshots}),
+            "rows_all_snapshots": len(output.all_rows),
+            "rows_collapsed": len(output.collapsed),
+            "anomaly_count": len(output.anomalies),
+            "anomalies_by_kind": dict(sorted(anomaly_counts.items())),
+            "parse_anomalies": [dataclasses.asdict(a) for a in output.anomalies],
+        })
+        _evidence(conn, "merge_checklist",
+                  {"lane": "agency",
+                   "rows": [dataclasses.asdict(m) for m in checklist]})
+
+        rep = load_agency(conn, output, checklist, args.entered_by)
+        if rep.rejects:
+            print("거부된 행 발생 — 전체 롤백:", rep.rejects)
+            raise SystemExit(1)
+
+        # trust parity (c): report CSV written inside the txn, its sha256
+        # bound into the evidence; warnings list uncapped.
+        reports = pathlib.Path("data/reports")
+        reports.mkdir(parents=True, exist_ok=True)
+        report_sha = _write_report_csv(
+            reports / "agency_import_report.csv",
+            ["source_ref", "warning"], rep.warnings)
+        _evidence(conn, "import_report", {
+            "lane": "agency",
+            "placements": rep.placements_inserted,
+            "allocations": rep.allocations_inserted,
+            "allocations_skipped_no_slot": rep.allocations_skipped_no_slot,
+            "rows_without_cost": rep.rows_without_cost,
+            "warning_count": len(rep.warnings), "warnings": rep.warnings,
+            "report_files": {"agency_import_report.csv": report_sha},
+        })
+        conn.commit()
+
+    if output.anomalies:
+        counts = ", ".join(f"{k}={v}" for k, v in sorted(anomaly_counts.items()))
+        print(f"경고: 대행사 파서 이상 {len(output.anomalies)}건 ({counts}) — "
+              f"import_root.parse_anomalies 참조")
+    print(f"완료 (agency): placements={rep.placements_inserted} "
+          f"allocations={rep.allocations_inserted} "
+          f"skipped_no_slot={rep.allocations_skipped_no_slot} "
+          f"rows_without_cost={rep.rows_without_cost} "
+          f"warnings={len(rep.warnings)}")
+
+
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--workbook", required=True)
-    ap.add_argument("--year", type=int, required=True)
+    ap.add_argument("--workbook", help="내부 P&L 워크북 (--year 필수)")
+    ap.add_argument("--agency-workbook", help="대행사 편성 공유 워크북 (T14 item 6)")
+    ap.add_argument("--year", type=int)
     ap.add_argument("--checklist", required=True)
     ap.add_argument("--entered-by", required=True)
     ap.add_argument("--db-name", default="postgres")
     ap.add_argument("--propose-only", action="store_true")
     args = ap.parse_args(argv)
+
+    if bool(args.workbook) == bool(args.agency_workbook):
+        ap.error("--workbook(내부) 또는 --agency-workbook(대행사) 중 정확히 하나를 지정하세요")
+    if args.agency_workbook:
+        return _agency_main(args)
+    if args.year is None:
+        ap.error("--workbook(내부 레인)에는 --year가 필요합니다")
 
     wb_path = pathlib.Path(args.workbook)
     out = parse(wb_path, year=args.year)

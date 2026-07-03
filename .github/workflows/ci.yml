@@ -119,16 +119,17 @@ jobs:
         run: pip install -r import/requirements.txt
 
       - name: Run hermetic import tests
-        # Only the 3 hermetic suites run here (pure parse/match logic on
-        # generated fixtures). test_load_staging.py and test_import_end_to_end.py
-        # are EXCLUDED: both hardcode the live local Supabase DSN
-        # (postgresql://postgres:postgres@127.0.0.1:54322) and need the running
-        # stack — locally they run via scripts/import_test.sh with the stack up.
+        # Only the 4 hermetic suites run here (pure parse/match/propose logic
+        # on generated fixtures). test_load_staging.py, test_import_end_to_end.py
+        # and test_agency_load.py are EXCLUDED: all hardcode the live local
+        # Supabase DSN (postgresql://postgres:postgres@127.0.0.1:54322) and need
+        # the running stack — locally they run via scripts/import_test.sh.
         run: >-
           python -m pytest
           import/tests/test_parse_workbook.py
           import/tests/test_parse_agency_schedule.py
           import/tests/test_propose_merges.py
+          import/tests/test_load_agency_unit.py
           --tb=short -q
 
   db-tests:
