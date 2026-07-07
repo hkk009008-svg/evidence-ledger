@@ -259,20 +259,31 @@ def propose_agency(output) -> list[MergeRow]:
 # Entity materialization (same owner-approved alias flow as the internal lane)
 # ---------------------------------------------------------------------------
 
+def agency_entity_pairs(rows):
+    """Yield (entity_type, raw) for every truthy entity field of every collapsed
+    agency row — exactly what _ensure_entities scans: channel/product(via
+    product_of)/tv_show/producer, plus company_raw as an extra channel spelling
+    (홈쇼핑사 short codes are channel spellings too, §4). The single source of the
+    agency (etype, raw) universe: _ensure_entities' DB-write path AND
+    run_import's pre-write coverage guard both consume this, so the guard can
+    never drift from the variants actually written."""
+    for r in rows:
+        for etype, raw in (("channel", r.channel_raw), ("product", product_of(r)),
+                           ("tv_show", r.ppl_show_raw), ("producer", r.agency_raw)):
+            if raw:
+                yield (etype, raw)
+        if r.company_raw:  # 홈쇼핑사 short codes are channel spellings too (§4)
+            yield ("channel", r.company_raw)
+
+
 def _ensure_entities(conn, rows, checklist, entered_by):
     """Insert canonical entities + owner-approved aliases (Q3 flow parity
     with load_staging._ensure_entities); aliases carry
     source='agency_excel_import' (Q2). Returns (seen, channel_ids)."""
     cmap = _canonical_map(checklist)
     seen = {"channel": {}, "product": {}, "tv_show": {}, "producer": {}}
-    for r in rows:
-        for etype, raw in (("channel", r.channel_raw), ("product", product_of(r)),
-                           ("tv_show", r.ppl_show_raw), ("producer", r.agency_raw)):
-            if raw:
-                seen[etype][raw] = cmap.get((etype, raw), raw)
-        if r.company_raw:  # 홈쇼핑사 short codes are channel spellings too (§4)
-            seen["channel"][r.company_raw] = cmap.get(("channel", r.company_raw),
-                                                      r.company_raw)
+    for etype, raw in agency_entity_pairs(rows):
+        seen[etype][raw] = cmap.get((etype, raw), raw)
     inserts = {
         "channel":  "INSERT INTO biz.channels(code, name_ko) VALUES (%s,%s) ON CONFLICT (code) DO NOTHING",
         "product":  "INSERT INTO biz.products(name_ko) VALUES (%s) ON CONFLICT (name_ko) DO NOTHING",

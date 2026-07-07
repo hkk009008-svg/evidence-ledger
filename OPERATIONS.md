@@ -82,7 +82,7 @@ signed import writes its report CSVs to the **relative** path `data/reports/`
 
 ### Internal workbook lane — `import/run_import.py`
 
-Flags (argparse, `import/run_import.py:218-224`): exactly one of `--workbook`
+Flags (argparse, `import/run_import.py:235-241`): exactly one of `--workbook`
 (internal lane; `--year` int becomes required) or `--agency-workbook` (agency
 lane; year is inferred from the snapshot sheets, `--year` is not used), plus
 `--checklist` (required), `--entered-by` (required), `--db-name` (default

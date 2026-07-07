@@ -19,14 +19,38 @@ def _canonical_map(checklist):
             for m in checklist}
 
 
-def _ensure_entities(conn, rows, checklist, entered_by):
-    cmap = _canonical_map(checklist)
-    seen = {"channel": {}, "product": {}, "tv_show": {}, "producer": {}}
+def entity_pairs(rows):
+    """Yield (entity_type, raw) for every truthy entity field of every row —
+    channel/product/tv_show/producer. The single source of the (etype, raw)
+    universe: _ensure_entities' DB-write path AND run_import's pre-write
+    coverage guard both consume this, so the guard can never drift from the
+    variants actually written."""
     for r in rows:
         for etype, raw in (("channel", r.channel_raw), ("product", r.product_raw),
                            ("tv_show", r.ppl_show_raw), ("producer", r.producer_raw)):
             if raw:
-                seen[etype][raw] = cmap.get((etype, raw), raw)
+                yield (etype, raw)
+
+
+def uncovered_variants(pairs, checklist):
+    """Sorted distinct (entity_type, raw) pairs NOT covered by the signed
+    checklist. EVERY checklist row covers its (entity_type, variant) pair — this
+    reads only (entity_type, variant), never m.decision; decided-ness (no blank
+    MERGE/KEEP) is enforced UPSTREAM by read_checklist, which raises on any
+    undecided row before this runs. Coverage is byte-exact string equality — a
+    CRLF-corrupted checklist field no longer byte-matches the parser's LF output
+    and is correctly seen as NOT covering (the 2026-07-07 incident).
+    One-directional: extra checklist rows whose variant no longer occurs are
+    inert."""
+    covered = {(m.entity_type, m.variant) for m in checklist}
+    return sorted({p for p in pairs if p not in covered})
+
+
+def _ensure_entities(conn, rows, checklist, entered_by):
+    cmap = _canonical_map(checklist)
+    seen = {"channel": {}, "product": {}, "tv_show": {}, "producer": {}}
+    for etype, raw in entity_pairs(rows):
+        seen[etype][raw] = cmap.get((etype, raw), raw)
     inserts = {
         "channel":  "INSERT INTO biz.channels(code, name_ko) VALUES (%s,%s) ON CONFLICT (code) DO NOTHING",
         "product":  "INSERT INTO biz.products(name_ko) VALUES (%s) ON CONFLICT (name_ko) DO NOTHING",
