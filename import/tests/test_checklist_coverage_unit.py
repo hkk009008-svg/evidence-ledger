@@ -13,9 +13,16 @@ import pathlib
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from load_agency import agency_entity_pairs  # noqa: E402
+from load_agency import (  # noqa: E402
+    AGENCY_CHANNEL_ALIASES,
+    agency_entity_pairs,
+)
 from load_staging import entity_pairs, uncovered_variants  # noqa: E402
 from propose_merges import MergeRow  # noqa: E402
+
+# A real §4 channel spelling (committed alias-table config, not business data —
+# R-DATA) — picked from the table so the seam-1 pins track the whitelist.
+_WHITELISTED_SPELLING = sorted(AGENCY_CHANNEL_ALIASES)[0]
 
 
 # ---------------------------------------------------------------------------
@@ -116,17 +123,57 @@ def test_entity_pairs_skips_falsy_raw():
 
 
 # ---------------------------------------------------------------------------
-# agency_entity_pairs — agency-lane enumeration (mirrors _ensure_entities scan)
+# agency_entity_pairs — agency-lane enumeration. The yield-set must equal the
+# EXACTLY the (etype, raw) universe _ensure_entities materializes, encoding
+# ADR-006 seams 1 (company_raw whitelist) and 4 (placeholder products) — the
+# no-drift property that keeps the pre-write guard from demanding coverage for
+# variants the loader never writes.
 # ---------------------------------------------------------------------------
 
 def test_agency_entity_pairs_matches_ensure_entities_scan():
+    # a WHITELISTED company_raw spelling (§4 alias) IS a channel entity
     rows = [_AgencyRow(channel_raw="채널갑", item_raw="상품을", family="가족A",
                        ppl_show_raw="쇼하나", agency_raw="대행갑",
-                       company_raw="홈사갑")]
+                       company_raw=_WHITELISTED_SPELLING)]
     assert set(agency_entity_pairs(rows)) == {
         ("channel", "채널갑"), ("product", "상품을"),
         ("tv_show", "쇼하나"), ("producer", "대행갑"),
-        ("channel", "홈사갑")}          # company_raw scanned as a channel spelling
+        ("channel", _WHITELISTED_SPELLING)}   # whitelisted company_raw -> channel
+
+
+def test_agency_entity_pairs_excludes_memo_company_raw_seam1():
+    """ADR-006 seam 1 no-drift pin: company_raw (홈쇼핑사 열) is memo-bearing —
+    only §4-whitelisted spellings enter the channel stream. A memo string that
+    is NOT in the alias table must be EXCLUDED from the pairs (the loader never
+    writes it, so the guard must never demand its checklist coverage), while a
+    whitelisted spelling on another row is still INCLUDED. Synthetic memo (R-DATA)."""
+    memo = "채널메모 확인필요"                     # not a §4 alias spelling
+    assert memo not in AGENCY_CHANNEL_ALIASES     # guard the fixture premise
+    rows = [
+        _AgencyRow(channel_raw="채널갑", item_raw="상품을",
+                   ppl_show_raw="쇼하나", agency_raw="대행갑", company_raw=memo),
+        _AgencyRow(channel_raw="채널을", item_raw="상품병",
+                   ppl_show_raw="쇼둘", agency_raw="대행을",
+                   company_raw=_WHITELISTED_SPELLING),
+    ]
+    pairs = set(agency_entity_pairs(rows))
+    assert ("channel", memo) not in pairs                      # memo EXCLUDED
+    assert ("channel", _WHITELISTED_SPELLING) in pairs         # whitelist INCLUDED
+
+
+def test_agency_entity_pairs_excludes_placeholder_product_seam4():
+    """ADR-006 seam 4 no-drift pin: a placeholder product token ('미정') is
+    excluded from the product stream (loader keeps the row but writes no product
+    entity), while a real product on another row is included."""
+    rows = [
+        _AgencyRow(channel_raw="채널갑", item_raw="미정",       # placeholder token
+                   ppl_show_raw="쇼하나", agency_raw="대행갑"),
+        _AgencyRow(channel_raw="채널을", item_raw="상품병",     # real product
+                   ppl_show_raw="쇼둘", agency_raw="대행을"),
+    ]
+    pairs = set(agency_entity_pairs(rows))
+    assert ("product", "미정") not in pairs        # seam 4: placeholder EXCLUDED
+    assert ("product", "상품병") in pairs           # real product INCLUDED
 
 
 def test_agency_entity_pairs_product_falls_back_to_family():

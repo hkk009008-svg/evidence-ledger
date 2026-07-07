@@ -113,6 +113,209 @@ def _loaded(fresh_db, tmp_path, monkeypatch):
     return name, dsn, wb
 
 
+# Slots the loud-keep fixture links to. Deliberately NO slot for the seam-2
+# channel-less row (it has no channel) and a matching (2026-01-20, 20:00, NS)
+# slot for the seam-3 weekday-mismatch row (so loud-keep still allocates).
+LOUD_KEEP_SLOTS = [
+    (datetime.date(2026, 1, 19), "09:00", "NS"),   # 정상쇼 (control)
+    (datetime.date(2026, 1, 20), "20:00", "NS"),   # 요일불일치쇼 (seam 3)
+    (datetime.date(2026, 1, 21), "11:00", "GS"),   # 메모회사쇼 (seam 1)
+    (datetime.date(2026, 1, 22), "12:00", "GS"),   # 정률메모쇼 (seam 1)
+    (datetime.date(2026, 1, 23), "13:00", "NS"),   # 미정상품쇼 (seam 4)
+]
+
+
+def _seed_loud_keep_slots(dsn):
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        for code in ("NS", "GS"):
+            conn.execute("INSERT INTO biz.channels(code, name_ko) VALUES (%s,%s)"
+                         " ON CONFLICT (code) DO NOTHING", (code, code))
+        conn.execute("INSERT INTO biz.products(name_ko) VALUES ('내부상품')"
+                     " ON CONFLICT (name_ko) DO NOTHING")
+        for d, t, code in LOUD_KEEP_SLOTS:
+            conn.execute(
+                """INSERT INTO biz.broadcast_slots
+                     (broadcast_date, start_time, channel_id, product_id,
+                      commission_model, source, source_ref, entered_by)
+                   VALUES (%s, %s,
+                           (SELECT id FROM biz.channels WHERE code=%s),
+                           (SELECT id FROM biz.products WHERE name_ko='내부상품'),
+                           '정률', 'excel_import', '내부시트!r1', '테스트')""",
+                (d, t, code))
+
+
+def _loaded_loud_keep(fresh_db, tmp_path, monkeypatch):
+    """Propose -> sign -> load the loud-keep (ADR-006) fixture; return (name, dsn)."""
+    name, dsn = fresh_db
+    monkeypatch.chdir(tmp_path)
+    _seed_loud_keep_slots(dsn)
+    wb = tmp_path / "agency_loud_keep.xlsx"
+    make_agency_fixture.build_loud_keep(wb)
+    checklist = tmp_path / "agency_merges.csv"
+    _run_agency(tmp_path, name, wb, checklist, propose_only=True)
+    _sign_agency(checklist)
+    _run_agency(tmp_path, name, wb, checklist)
+    return name, dsn
+
+
+def _loud_keep_report(dsn):
+    with psycopg.connect(dsn) as conn:
+        return conn.execute(
+            "SELECT payload FROM trust.evidence WHERE kind='import_report'"
+        ).fetchone()[0]
+
+
+# ---------------------------------------------------------------------------
+# ADR-006 seam 2: a costed row with an empty/noise 홈쇼핑 방송 cell (no channel)
+# LOADS as a placement with no slot allocation — the cost evidence is the
+# reconciliation value; a loud warning + a distinct count accompany it. Before
+# this seam the row was rejected and aborted the whole one-transaction load.
+# ---------------------------------------------------------------------------
+
+def test_agency_channel_less_costed_row_loads_without_allocation(fresh_db, tmp_path, monkeypatch):
+    _, dsn = _loaded_loud_keep(fresh_db, tmp_path, monkeypatch)
+    with psycopg.connect(dsn) as conn:
+        rows = conn.execute(
+            """SELECT pl.id, pl.amount FROM biz.ppl_placements pl
+                 JOIN biz.tv_shows t ON t.id = pl.tv_show_id
+                WHERE t.name_ko = '채널없는쇼'""").fetchall()
+        assert len(rows) == 1                          # placement kept
+        assert int(rows[0][1]) == 6_000_000            # 600만원 -> KRW
+        n_alloc = conn.execute(
+            "SELECT count(*) FROM biz.ppl_allocations WHERE placement_id=%s",
+            (rows[0][0],)).fetchone()[0]
+        assert n_alloc == 0                            # no channel -> no allocation
+    report = _loud_keep_report(dsn)
+    assert report["placements_without_channel"] == 2
+    assert any("채널없는쇼" in ref or "PS 0201" in ref for ref, _m in report["warnings"])
+    assert any("채널" in msg and "슬롯 연결 없이" in msg for _r, msg in report["warnings"])
+
+
+def test_agency_ppl_cancelled_token_loads_without_ppl_channel(fresh_db, tmp_path, monkeypatch):
+    _, dsn = _loaded_loud_keep(fresh_db, tmp_path, monkeypatch)
+    with psycopg.connect(dsn) as conn:
+        rows = conn.execute(
+            """SELECT pl.id, pl.amount, pl.source_ref FROM biz.ppl_placements pl
+                 JOIN biz.tv_shows t ON t.id = pl.tv_show_id
+                WHERE t.name_ko = 'PPL취소쇼'""").fetchall()
+        channels = {c for (c,) in conn.execute(
+            "SELECT code FROM biz.channels").fetchall()}
+        root = conn.execute(
+            "SELECT payload FROM trust.evidence WHERE kind='import_root'"
+        ).fetchone()[0]
+        assert len(rows) == 1
+        row_id, amount, source_ref = rows[0]
+        assert int(amount) == 6_500_000
+        n_alloc = conn.execute(
+            "SELECT count(*) FROM biz.ppl_allocations WHERE placement_id=%s",
+            (row_id,)).fetchone()[0]
+        assert n_alloc == 0
+    report = _loud_keep_report(dsn)
+    assert "PPL" not in channels
+    assert report["placements_without_channel"] == 2
+    assert any(ref == source_ref and "채널" in msg for ref, msg in report["warnings"])
+    assert any(a["source_ref"] == source_ref and a["kind"] == "noise_channel_token"
+               for a in root["parse_anomalies"])
+
+
+# ---------------------------------------------------------------------------
+# ADR-006 seam 3: a weekday_ok=False row is loud-kept (warning), not rejected;
+# the whole load still commits, and with a matching internal slot the kept row
+# earns its allocation.
+# ---------------------------------------------------------------------------
+
+def test_agency_weekday_mismatch_row_is_loud_kept_not_rejected(fresh_db, tmp_path, monkeypatch):
+    _, dsn = _loaded_loud_keep(fresh_db, tmp_path, monkeypatch)
+    with psycopg.connect(dsn) as conn:
+        rows = conn.execute(
+            """SELECT pl.id, pl.amount FROM biz.ppl_placements pl
+                 JOIN biz.tv_shows t ON t.id = pl.tv_show_id
+                WHERE t.name_ko = '요일불일치쇼'""").fetchall()
+        assert len(rows) == 1                          # kept, not rejected
+        assert int(rows[0][1]) == 14_000_000           # 1400만원 -> KRW
+        n_alloc = conn.execute(
+            "SELECT count(*) FROM biz.ppl_allocations WHERE placement_id=%s",
+            (rows[0][0],)).fetchone()[0]
+        assert n_alloc == 1                            # matching slot -> allocated
+    report = _loud_keep_report(dsn)
+    assert report["rows_weekday_mismatch"] == 1
+    assert any("요일 불일치" in msg for _r, msg in report["warnings"])
+
+
+# ---------------------------------------------------------------------------
+# ADR-006 seam 1: company_raw (홈쇼핑사 열) memo strings never become channel
+# entities — the alias table is the whitelist. 'NS 불가' (spaced issue text)
+# and '정률' (no space, no issue token — defeats _looks_like_issue_text) are
+# both excluded; the memo-bearing placements still load on their real channels.
+# ---------------------------------------------------------------------------
+
+def test_agency_company_memo_excluded_from_channel_entities(fresh_db, tmp_path, monkeypatch):
+    _, dsn = _loaded_loud_keep(fresh_db, tmp_path, monkeypatch)
+    with psycopg.connect(dsn) as conn:
+        codes = {c for (c,) in conn.execute(
+            "SELECT code FROM biz.channels").fetchall()}
+        aliases = {a for (a,) in conn.execute(
+            "SELECT alias FROM biz.entity_aliases WHERE entity_type='channel'").fetchall()}
+        # the memo-bearing placements still loaded (on GS)
+        loaded = conn.execute(
+            """SELECT count(*) FROM biz.ppl_placements pl
+                 JOIN biz.tv_shows t ON t.id = pl.tv_show_id
+                WHERE t.name_ko IN ('메모회사쇼','정률메모쇼')""").fetchone()[0]
+    assert loaded == 2
+    # memo strings are NOT channel entities or aliases
+    assert "NS 불가" not in codes and "NS 불가" not in aliases
+    assert "정률" not in codes and "정률" not in aliases
+    report = _loud_keep_report(dsn)
+    assert report["channel_memos_excluded"] == {"NS 불가": 1, "정률": 1}
+    assert any("메모" in msg and "NS 불가" in msg for _r, msg in report["warnings"])
+
+
+# ---------------------------------------------------------------------------
+# ADR-006 seam 4: placeholder product tokens ('미정', …) are excluded from the
+# product entity stream; the placement still loads (it carries no product_id).
+# ---------------------------------------------------------------------------
+
+def test_agency_product_placeholder_excluded_from_product_entities(fresh_db, tmp_path, monkeypatch):
+    _, dsn = _loaded_loud_keep(fresh_db, tmp_path, monkeypatch)
+    with psycopg.connect(dsn) as conn:
+        products = {p for (p,) in conn.execute(
+            "SELECT name_ko FROM biz.products").fetchall()}
+        loaded = conn.execute(
+            """SELECT count(*) FROM biz.ppl_placements pl
+                 JOIN biz.tv_shows t ON t.id = pl.tv_show_id
+                WHERE t.name_ko = '미정상품쇼'""").fetchone()[0]
+    assert loaded == 1                                  # placement kept
+    assert "미정" not in products                        # placeholder not an entity
+    assert "PS" in products                              # real product still created
+    report = _loud_keep_report(dsn)
+    assert report["product_placeholders_excluded"] == {"미정": 1}
+    assert any("placeholder" in msg or "상품" in msg for _r, msg in report["warnings"])
+    assert all("placement은 반영" not in msg for _r, msg in report["warnings"])
+
+
+# ---------------------------------------------------------------------------
+# Whole-fixture accounting: all seven loud-keep rows load in ONE committed
+# transaction (nothing rejected), with the seam counts bound into evidence.
+# ---------------------------------------------------------------------------
+
+def test_agency_loud_keep_fixture_commits_all_seven_rows(fresh_db, tmp_path, monkeypatch):
+    _, dsn = _loaded_loud_keep(fresh_db, tmp_path, monkeypatch)
+    with psycopg.connect(dsn) as conn:
+        n_placements = conn.execute(
+            "SELECT count(*) FROM biz.ppl_placements "
+            "WHERE source='agency_excel_import'").fetchone()[0]
+        n_alloc = conn.execute(
+            "SELECT count(*) FROM biz.ppl_allocations "
+            "WHERE source='agency_excel_import'").fetchone()[0]
+    assert n_placements == 7                             # every row kept
+    assert n_alloc == 5                                  # both no-channel rows skip allocation
+    report = _loud_keep_report(dsn)
+    assert report["placements"] == 7
+    assert report["allocations"] == 5
+    assert report["placements_without_channel"] == 2
+    assert report["rows_weekday_mismatch"] == 1
+
+
 # ---------------------------------------------------------------------------
 # Propose-only stays available and writes no DB rows
 # ---------------------------------------------------------------------------
@@ -523,17 +726,18 @@ def test_agency_uncovered_checklist_variant_blocks_signed_import(fresh_db, tmp_p
 
 
 # ---------------------------------------------------------------------------
-# (b) one-transaction load with loud rejects -> full rollback
+# (b) one-transaction load with loud rejects -> full rollback. After ADR-006
+# (owner 2026-07-07) weekday mismatch and channel-less costed rows are
+# loud-KEPT, so the ONLY remaining reject is a costed row with no PPL name (no
+# tv_show entity -> no placement can be created). The rollback mechanic must
+# still fire and discard everything — including the clean row that WOULD load.
 # ---------------------------------------------------------------------------
 
-def test_agency_rejects_roll_back_everything(fresh_db, tmp_path, monkeypatch, capsys):
-    """The full quirk fixture contains a weekday_ok=False row (미해결연도쇼):
-    the load must reject it with a source_ref'd Korean message and roll back
-    the ENTIRE transaction — no placements, no evidence."""
+def test_agency_costed_row_without_ppl_name_rejects_and_rolls_back(fresh_db, tmp_path, monkeypatch, capsys):
     name, dsn = fresh_db
     monkeypatch.chdir(tmp_path)
-    wb = tmp_path / "agency_full.xlsx"
-    make_agency_fixture.build(wb)
+    wb = tmp_path / "agency_reject.xlsx"
+    make_agency_fixture.build_reject_no_ppl(wb)
     checklist = tmp_path / "agency_merges.csv"
     _run_agency(tmp_path, name, wb, checklist, propose_only=True)
     _sign_agency(checklist)
@@ -541,8 +745,7 @@ def test_agency_rejects_roll_back_everything(fresh_db, tmp_path, monkeypatch, ca
         _run_agency(tmp_path, name, wb, checklist)
     assert exc_info.value.code != 0
     out = capsys.readouterr().out
-    assert "요일 불일치" in out
-    assert "미해결연도쇼" in out or "테스트A 0105" in out
+    assert "PPL 명이 없음" in out
     with psycopg.connect(dsn) as conn:
         assert conn.execute("SELECT count(*) FROM biz.ppl_placements").fetchone()[0] == 0
         assert conn.execute("SELECT count(*) FROM biz.ppl_allocations").fetchone()[0] == 0

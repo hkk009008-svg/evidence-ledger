@@ -48,8 +48,14 @@ Load semantics (mirrors load_staging.py's trust mechanics):
   - dual-loading both lanes into one DB is SAFE: P&L views count internal-lane
     allocations only; agency-lane sums surface as separate reconciliation
     columns (migration 10 / ADR-002 — cross-lane double-count guard).
-  - rejects (weekday mismatch, costed row without PPL name / channel) are
-    loud and abort the one-transaction load in run_import.py.
+  - loud-keep (ADR-006, owner 2026-07-07): a weekday-mismatch row (seam 3) and
+    a costed row with an empty/noise 홈쇼핑 방송 cell (no channel, seam 2) are
+    KEPT as placements with a loud warning — no slot allocation for the
+    channel-less case — rather than rejected. company_raw memo strings (seam 1)
+    and placeholder product tokens (seam 4) are excluded from the entity
+    streams + warned. The ONLY remaining reject is a costed row with no PPL
+    name (no tv_show entity -> no placement constructible), which is loud and
+    aborts the one-transaction load in run_import.py.
 """
 from __future__ import annotations
 
@@ -70,16 +76,64 @@ MANWON = 10_000
 # §4: agency-file spellings + 홈쇼핑사 short codes -> internal biz.channels codes.
 # Used as canonical SUGGESTIONS in the propose step; the owner still signs the
 # checklist (Q3: same propose -> approve -> load flow as the internal lane).
+#
+# ADR-006 seam 3 (owner 2026-07-07): 'GSD'/'LTD' now map to the BASE codes
+# 'GS'/'LT'. The owner's session-2 override merged the split channels GS_D/LT_D
+# back into GS/LT, so live biz.channels carries only the 8 base codes — the old
+# 'GS_D'/'LT_D' suggestions would insert channel codes that do not exist
+# internally AND break _find_slot matching for those rows. '롯데' is added as an
+# LT spelling; lookup is case-insensitive (see _channel_alias). Also doubles as
+# the WHITELIST for company_raw (홈쇼핑사 열) — see _is_channel_spelling (seam 1).
 AGENCY_CHANNEL_ALIASES = {
     "NS": "NS", "농": "NS",
-    "GS": "GS", "GSD": "GS_D", "지": "GS",
+    "GS": "GS", "GSD": "GS", "지": "GS",
     "HNS": "H&S", "홈앤": "H&S", "홈엔": "H&S",
     "KT": "KT", "케이": "KT",
     "SK": "SK", "에스": "SK",
     "SSG": "SSG", "슥": "SSG", "숙": "SSG",
-    "LT": "LT", "LTD": "LT_D", "롯": "LT",
+    "LT": "LT", "LTD": "LT", "롯": "LT", "롯데": "LT",
     "CJ": "CJ", "CJD": "CJ", "씨": "CJ",
 }
+# Case-insensitive view of the alias table (ADR-006 seam 3): 'sk'/'SK'/'Sk' and
+# '롯데' all resolve. company_raw is not upper-cased by the parser (unlike
+# channel_raw), so casefold matching is required for the whitelist to catch it.
+_ALIAS_CASEFOLD = {k.casefold(): v for k, v in AGENCY_CHANNEL_ALIASES.items()}
+
+# ADR-006 seam 4 (owner 2026-07-07): placeholder product tokens seen in the
+# 아이템 열 that are NOT real products. Excluded from the product entity stream
+# (the placement still loads and keeps its raw product text; it just gets no
+# product entity/alias), each surfaced as a loud warning. Exact owner-ruled set
+# — note 'PS MAX 런칭' is NOT here (the owner merged it into PS MAX via the
+# checklist), and '정률'-style channel memos live on the company_raw seam (1).
+PRODUCT_PLACEHOLDER_TOKENS = {
+    "미정", "아이템 미정", "아이템미정", "PS 예정", "PS? 마그네슘? 재방이 롯데임",
+}
+
+
+def _channel_alias(raw):
+    """Case-insensitive §4 alias lookup (ADR-006 seam 3): 'sk'->'SK',
+    '롯데'->'LT', '농'->'NS'. Returns None when the value is not a known channel
+    spelling (so callers can treat it as unknown/memo)."""
+    return _ALIAS_CASEFOLD.get(raw.casefold()) if raw else None
+
+
+def _is_channel_spelling(company_raw) -> bool:
+    """WHITELIST test for company_raw (홈쇼핑사 열), ADR-006 seam 1.
+
+    That column doubles as a free-text memo column ('NS 불가', 'GS, LT 가능',
+    '편성비중 이슈', 'PPL 삭제 완료', '롯데->홈앤으로 이동', '정률', …). Only values
+    in the (case-folded) alias table are real channel spellings; everything else
+    is a memo and must be excluded from the channel entity stream (and warned).
+    Token-matching is deliberately NOT used: '정률' has no space and no issue
+    token, so parse_agency_schedule._looks_like_issue_text would pass it — only
+    the whitelist catches it. channel_raw (the real channel column, regex-guarded
+    by the parser) is NOT whitelisted; unknown channel_raw values still propose."""
+    return _channel_alias(company_raw) is not None
+
+
+def _is_product_placeholder(product) -> bool:
+    """ADR-006 seam 4: True for an owner-ruled placeholder product token."""
+    return product in PRODUCT_PLACEHOLDER_TOKENS
 
 # Q3 (owner decision 2026-07-04): the four canonical products this source
 # names. Documented here so the no-auto-merge rule below has a face.
@@ -93,6 +147,11 @@ class AgencyLoadReport:
     allocations_skipped_no_slot: int = 0
     allocations_skipped_bad_time: int = 0
     rows_without_cost: int = 0
+    # ADR-006 loud-keep accounting (owner 2026-07-07):
+    placements_without_channel: int = 0       # seam 2: costed rows, no channel
+    rows_weekday_mismatch: int = 0            # seam 3: weekday_ok=False, kept
+    channel_memos_excluded: dict = dataclasses.field(default_factory=dict)  # seam 1 {value: count}
+    product_placeholders_excluded: dict = dataclasses.field(default_factory=dict)  # seam 4 {value: count}
     warnings: list = dataclasses.field(default_factory=list)   # (source_ref, msg)
     rejects: list = dataclasses.field(default_factory=list)    # (source_ref, msg)
 
@@ -203,14 +262,42 @@ def scope_families(scope: str) -> set[str]:
 # Propose step (checklist generation — Q3-aware, §4-informed)
 # ---------------------------------------------------------------------------
 
+def agency_channel_exclusions(output) -> dict[str, int]:
+    """Distinct company_raw (홈쇼핑사 열) memo strings excluded from the channel
+    entity stream (ADR-006 seam 1) with their occurrence counts. A memo is any
+    company_raw value not in the §4 alias whitelist. run_import surfaces these
+    as loud warnings in the propose-only path; the load path re-derives them in
+    _ensure_entities so the warning also rides the sha-bound import evidence."""
+    excluded: dict[str, int] = {}
+    for r in output.all_rows or output.collapsed:
+        if r.company_raw and not _is_channel_spelling(r.company_raw):
+            excluded[r.company_raw] = excluded.get(r.company_raw, 0) + 1
+    return excluded
+
+
+def agency_product_exclusions(output) -> dict[str, int]:
+    """Distinct placeholder product tokens excluded from the product entity
+    stream (ADR-006 seam 4) with their occurrence counts."""
+    excluded: dict[str, int] = {}
+    for r in output.all_rows or output.collapsed:
+        prod = product_of(r)
+        if _is_product_placeholder(prod):
+            excluded[prod] = excluded.get(prod, 0) + 1
+    return excluded
+
+
 def propose_agency(output) -> list[MergeRow]:
     """Owner-signable merge checklist for the agency lane.
 
-    - channel: spellings in AGENCY_CHANNEL_ALIASES get their §4 internal
-      canonical as the suggestion; unknown spellings fall back to _group().
+    - channel: channel_raw (the real, regex-guarded channel column) always
+      proposes — spellings in AGENCY_CHANNEL_ALIASES get their §4 internal
+      canonical, unknown spellings fall back to _group(). company_raw (홈쇼핑사
+      열) is a memo-bearing column: only whitelisted alias spellings enter the
+      channel stream; memo strings are excluded + warned (ADR-006 seam 1).
     - product: each distinct value is its OWN canonical — Q3 forbids
       suggesting PS -> PS MAX (prefix similarity would auto-group them);
-      the owner may still MERGE by editing the checklist.
+      the owner may still MERGE by editing the checklist. Owner-ruled
+      placeholder tokens are excluded + warned (ADR-006 seam 4).
     - tv_show / producer: _group() as in the T17 propose lane.
     """
     channel_vals: list[str] = []
@@ -219,10 +306,12 @@ def propose_agency(output) -> list[MergeRow]:
     producer_vals: list[str] = []
     for r in output.all_rows or output.collapsed:
         if r.channel_raw:
-            channel_vals.append(r.channel_raw)
-        if r.company_raw:
-            channel_vals.append(r.company_raw)
-        product_vals.append(product_of(r))
+            channel_vals.append(r.channel_raw)          # real channel column
+        if r.company_raw and _is_channel_spelling(r.company_raw):
+            channel_vals.append(r.company_raw)          # seam 1: whitelist only
+        prod = product_of(r)
+        if not _is_product_placeholder(prod):           # seam 4: drop placeholders
+            product_vals.append(prod)
         if r.ppl_show_raw:
             show_vals.append(r.ppl_show_raw)
         if r.agency_raw:
@@ -230,11 +319,11 @@ def propose_agency(output) -> list[MergeRow]:
 
     merges: list[MergeRow] = []
 
-    known = {v for v in channel_vals if v in AGENCY_CHANNEL_ALIASES}
+    known = {v for v in channel_vals if _channel_alias(v) is not None}
     for v in sorted(known):
-        merges.append(MergeRow("channel", AGENCY_CHANNEL_ALIASES[v], v,
+        merges.append(MergeRow("channel", _channel_alias(v), v,
                                note="분석문서 §4 별칭표"))
-    unknown = [v for v in channel_vals if v not in AGENCY_CHANNEL_ALIASES]
+    unknown = [v for v in channel_vals if _channel_alias(v) is None]
     for canonical, variants in _group(unknown).items():
         for v in variants:
             merges.append(MergeRow("channel", canonical, v,
@@ -260,30 +349,65 @@ def propose_agency(output) -> list[MergeRow]:
 # ---------------------------------------------------------------------------
 
 def agency_entity_pairs(rows):
-    """Yield (entity_type, raw) for every truthy entity field of every collapsed
-    agency row — exactly what _ensure_entities scans: channel/product(via
-    product_of)/tv_show/producer, plus company_raw as an extra channel spelling
-    (홈쇼핑사 short codes are channel spellings too, §4). The single source of the
-    agency (etype, raw) universe: _ensure_entities' DB-write path AND
-    run_import's pre-write coverage guard both consume this, so the guard can
-    never drift from the variants actually written."""
+    """Yield (entity_type, raw) for every entity field _ensure_entities
+    MATERIALIZES for every collapsed agency row — the single source of the agency
+    (etype, raw) write universe: _ensure_entities' DB-write path AND run_import's
+    pre-write coverage guard both consume this, so the guard can never demand
+    checklist coverage for a variant the loader never writes.
+
+    ADR-006 seams 1+4 are encoded HERE so the yield-set stays EXACTLY the
+    write-set (no-drift property):
+      - seam 1 — company_raw (홈쇼핑사 열) is a memo-bearing column; only values
+        passing the §4 whitelist (_is_channel_spelling) are real channel
+        spellings and get yielded. Memo strings ('NS 불가', '정률', …) are NOT
+        yielded — _ensure_entities counts + warns them, never writes them, so
+        the guard must not demand coverage for them either.
+      - seam 4 — a placeholder product token (_is_product_placeholder, e.g.
+        '미정') is never yielded as a product entity (same reason).
+    channel_raw / tv_show / producer always yield when truthy."""
     for r in rows:
         for etype, raw in (("channel", r.channel_raw), ("product", product_of(r)),
                            ("tv_show", r.ppl_show_raw), ("producer", r.agency_raw)):
+            if etype == "product" and _is_product_placeholder(raw):
+                continue  # seam 4: placeholder tokens never become product entities
             if raw:
                 yield (etype, raw)
-        if r.company_raw:  # 홈쇼핑사 short codes are channel spellings too (§4)
-            yield ("channel", r.company_raw)
+        if r.company_raw and _is_channel_spelling(r.company_raw):
+            yield ("channel", r.company_raw)  # seam 1: §4 whitelist spellings only
 
 
 def _ensure_entities(conn, rows, checklist, entered_by):
     """Insert canonical entities + owner-approved aliases (Q3 flow parity
     with load_staging._ensure_entities); aliases carry
-    source='agency_excel_import' (Q2). Returns (seen, channel_ids)."""
+    source='agency_excel_import' (Q2).
+
+    ADR-006 seams 1+4: company_raw memo strings (홈쇼핑사 열) and placeholder
+    product tokens are NOT materialized as entities — they are collected per
+    distinct value so load_agency() can surface a loud warning and bind the
+    exclusion into the sha-bound import evidence. Returns
+    (seen, channel_ids, excluded_memos, excluded_products)."""
     cmap = _canonical_map(checklist)
     seen = {"channel": {}, "product": {}, "tv_show": {}, "producer": {}}
+    # WRITE universe = agency_entity_pairs, verbatim (the SAME generator
+    # run_import's pre-write coverage guard consumes — no-drift property). The
+    # generator already encodes ADR-006 seams 1+4, so nothing memo/placeholder
+    # reaches `seen` here.
     for etype, raw in agency_entity_pairs(rows):
         seen[etype][raw] = cmap.get((etype, raw), raw)
+    # ADR-006 seams 1+4 accounting: the values agency_entity_pairs deliberately
+    # does NOT yield (company_raw memo strings, placeholder product tokens) are
+    # counted in a SEPARATE pass — the exact complement of the generator's
+    # exclusion tests — so load_agency() can surface a loud warning + bind the
+    # exclusion into the sha-bound import evidence. Kept separate from the write
+    # loop so counting can never perturb the write universe.
+    excluded_memos: dict[str, int] = {}
+    excluded_products: dict[str, int] = {}
+    for r in rows:
+        prod = product_of(r)
+        if _is_product_placeholder(prod):  # seam 4 (complement of the generator)
+            excluded_products[prod] = excluded_products.get(prod, 0) + 1
+        if r.company_raw and not _is_channel_spelling(r.company_raw):  # seam 1
+            excluded_memos[r.company_raw] = excluded_memos.get(r.company_raw, 0) + 1
     inserts = {
         "channel":  "INSERT INTO biz.channels(code, name_ko) VALUES (%s,%s) ON CONFLICT (code) DO NOTHING",
         "product":  "INSERT INTO biz.products(name_ko) VALUES (%s) ON CONFLICT (name_ko) DO NOTHING",
@@ -316,7 +440,7 @@ def _ensure_entities(conn, rows, checklist, entered_by):
                                 (canonical,)).fetchone()[0]
         for canonical in set(seen["channel"].values())
     }
-    return seen, channel_ids
+    return seen, channel_ids, excluded_memos, excluded_products
 
 
 # Strict HH:MM — exactly what _find_slot's ::time cast may see (besides None).
@@ -368,7 +492,23 @@ def load_agency(conn, output, checklist, entered_by) -> AgencyLoadReport:
                   key=lambda r: (r.family, r.air_date or datetime.date.min,
                                  r.channel_raw or "", r.start_time_raw or "",
                                  r.source_ref))
-    seen, channel_ids = _ensure_entities(conn, rows, checklist, entered_by)
+    seen, channel_ids, excluded_memos, excluded_products = _ensure_entities(
+        conn, rows, checklist, entered_by)
+    # ADR-006 seams 1+4: excluded memo/placeholder values surface one loud,
+    # aggregated warning per distinct value (parity with run_import's
+    # dropped-row style); the counts also ride the sha-bound import evidence.
+    rep.channel_memos_excluded = excluded_memos
+    rep.product_placeholders_excluded = excluded_products
+    for val, n in sorted(excluded_memos.items()):
+        rep.warnings.append((
+            "<집계:홈쇼핑사메모>",
+            f"홈쇼핑사 열 메모 문자열 '{val}' {n}건 — 채널 엔티티에서 제외 "
+            f"(별칭표 화이트리스트 밖, ADR-006 seam 1)"))
+    for val, n in sorted(excluded_products.items()):
+        rep.warnings.append((
+            "<집계:상품placeholder>",
+            f"상품 placeholder 토큰 '{val}' {n}건 — 상품 엔티티에서 제외 "
+            f"(행은 유지, 비용 있는 행만 placement 반영, ADR-006 seam 4)"))
 
     # package dedup: (family, show, producer, date-set) -> (placement_id, krw,
     # dates_all, first mention's channel + start time). Amount is NOT in the
@@ -381,28 +521,51 @@ def load_agency(conn, output, checklist, entered_by) -> AgencyLoadReport:
 
     for r in rows:
         if not r.weekday_ok:
-            rep.rejects.append((r.source_ref, "요일 불일치 (데이터 손상 의심)"))
-            continue
+            # ADR-006 seam 3 (owner 2026-07-07): weekday mismatch is a LOUD
+            # WARNING, not a reject. The row is kept and processed normally
+            # (same loud-keep principle as the no-slot forward-schedule path);
+            # a reject would abort the whole one-transaction load.
+            rep.rows_weekday_mismatch += 1
+            rep.warnings.append((
+                r.source_ref,
+                "요일 불일치 (데이터 손상 의심) — 경고만 발생, 행은 반영됨 "
+                "(ADR-006 seam 3)"))
+            # fall through: keep the row
         if r.cost is None:
             # NO PPL / 보상건 / noise rows are costless BY DESIGN — negative
             # evidence, accounted (not silently vanished, not a reject).
             rep.rows_without_cost += 1
             continue
         if not r.ppl_show_raw:
+            # The one remaining reject: a costed row with no PPL name has no
+            # tv_show entity, so no placement can be created at all (the INSERT
+            # keys on tv_show). Rule #13: the other former rejects (weekday,
+            # channel-less) became loud-keeps because a placement IS still
+            # constructible for them; this one is not, so it stays a reject.
             rep.rejects.append((r.source_ref,
                                 "비용은 있으나 PPL 명이 없음 — placement 생성 불가"))
-            continue
-        if not r.channel_raw:
-            rep.rejects.append((r.source_ref,
-                                "비용은 있으나 홈쇼핑 방송(채널) 셀이 비어 있거나 "
-                                "노이즈 — 슬롯 연결 불가"))
             continue
 
         krw = int(r.cost) * MANWON  # Q1: 만원 -> KRW
         show = seen["tv_show"][r.ppl_show_raw]
         producer = seen["producer"].get(r.agency_raw) if r.agency_raw else None
-        chan = seen["channel"][r.channel_raw]
-        chan_id = channel_ids[chan]
+        if r.channel_raw:
+            chan = seen["channel"][r.channel_raw]
+            chan_id = channel_ids[chan]
+        else:
+            # ADR-006 seam 2 (owner 2026-07-07): a costed row with an empty /
+            # noise 홈쇼핑 방송 cell has no channel, so no slot can ever be
+            # found. It LOADS as a placement (the cost evidence is this source's
+            # reconciliation value — loader docstring principle) with NO slot
+            # allocation, surfacing a loud warning. Formerly a reject that
+            # aborted the whole load (61 such rows in the real 0706 workbook).
+            chan = None
+            chan_id = None
+            rep.placements_without_channel += 1
+            rep.warnings.append((
+                r.source_ref,
+                "비용은 있으나 홈쇼핑 방송(채널) 셀이 비어 있거나 노이즈 — "
+                "슬롯 연결 없이 placement만 반영 (ADR-006 seam 2)"))
 
         pkg_dates, pkg_warn = package_dates(r.issue_raw, r.air_date)
         if pkg_warn:
@@ -473,6 +636,11 @@ def load_agency(conn, output, checklist, entered_by) -> AgencyLoadReport:
         if pkg_dates:
             package_seen[pkg_key] = (placement_id, krw, tuple(dates_all),
                                      chan, r.start_time_raw)
+        if chan_id is None:
+            # ADR-006 seam 2: channel-less placement is kept, but there is no
+            # channel to key a slot on — skip allocation entirely (never a
+            # KeyError on seen["channel"][None]).
+            continue
 
         for d, amt in zip(dates_all, amounts):
             if not _time_ok(r.start_time_raw):

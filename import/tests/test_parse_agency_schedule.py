@@ -266,6 +266,18 @@ def test_noise_token_becomes_anomaly_not_channel(output):
     assert "noise_channel_token" in kinds
 
 
+def test_ppl_cancelled_token_becomes_anomaly_not_channel(tmp_path):
+    path = tmp_path / "agency_loud_keep.xlsx"
+    make_agency_fixture.build_loud_keep(path)
+    out = parse(path)
+
+    row = next(r for r in out.all_rows if r.ppl_show_raw == "PPL취소쇼")
+    assert row.channel_raw is None
+    assert row.start_time_raw is None
+    kinds = {a.kind for a in out.anomalies if a.source_ref == row.source_ref}
+    assert "noise_channel_token" in kinds
+
+
 # ---------------------------------------------------------------------------
 # shifted row -> column_shift_suspect; cost not swallowed into agency vocab
 # ---------------------------------------------------------------------------

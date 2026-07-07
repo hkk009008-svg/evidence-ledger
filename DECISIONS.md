@@ -165,3 +165,156 @@ per-workbook lock keys cannot serialize).
 - Regression pinned by
   `import/tests/test_agency_load.py::test_agency_updated_workbook_reload_blocked_on_scope_overlap`
   and `::test_agency_updated_workbook_loads_after_delete_and_reload`.
+
+---
+
+## ADR-004: net_amount may be negative — record returns-netting as reality (2026-07-07)
+
+**Status:** Accepted
+
+**Context:**
+The first real internal import (2026 workbook, 437 parsed rows) was rejected
+inside its single transaction by `broadcast_results_net_amount_check`
+(`net_amount >= 0`): 16 rows (2026-02..2026-04) carry positive 총주문(gross)
+with negative 순주문(net). The pattern — small gross with a much larger
+negative net — is cancellations/returns from earlier broadcasts being netted
+against a later date's row. The `>= 0` check was a schema-side assumption from
+the Task-3 migration (`순주문(+)` comment), not an owner-adjudicated rule; the
+design spec does not pin net non-negativity anywhere.
+
+**Decision:**
+Owner adjudicated 2026-07-07 (same Q&A lane as the T14 item-4/5 decisions):
+record reality. Migration `20260707000100_allow_negative_net.sql` drops the
+net_amount non-negativity check; `gross_amount >= 0` and NOT NULL are
+unchanged. P&L views pass the negative net through arithmetic unchanged —
+the loss is shown, not masked. Alternatives rejected: treating the 16 rows
+as workbook data errors (they are systematic, not typos) and loud-skipping
+them (a P&L system of record must not drop real money movements).
+
+**Consequences:**
+- All 437 workbook rows import as recorded; the trust surface stays
+  fail-loud for negative gross.
+- Downstream consumers (slot_pnl 손익/B.E.P math, iOS KRW display) already
+  handle negative values; conversion-rate style metrics may exceed [0,1]
+  bounds on netting rows — readers of ppl_monthly/slot_pnl must expect that.
+- Regression pinned by
+  `db/tests/test_broadcasts.py::test_negative_net_is_recorded_reality`;
+  negative-gross rejection remains pinned by
+  `::test_universal_checks_reject_negative_money`.
+
+---
+
+## ADR-005: commission_model may be NULL — 미정 for unsettled deals (2026-07-07)
+
+**Status:** Accepted
+
+**Context:**
+The real internal import surfaced that the workbook is also a forward
+schedule: 16 of 437 rows have a blank 수수료형태 — 15 upcoming broadcasts
+(2026-07-09..07-30 at adjudication time) whose commission deal is not yet
+settled, plus one past zero-order slot. `broadcast_slots.commission_model`
+was NOT NULL with a six-value check, so the single-transaction import
+rolled back. slot_pnl arithmetic already NULL-guards on commission_rate
+(all 16 rows have none), and the iOS app does not decode commission_model,
+so an unknown model cannot break any consumer.
+
+**Decision:**
+Owner adjudicated 2026-07-07: import as 미정. Migration
+`20260707000200_allow_null_commission_model.sql` drops NOT NULL and adds
+`commission_model IS NULL OR IN (…)`; the loader maps blank cells to NULL
+(`import/load_staging.py`). Same NULL-loud doctrine as the 정액 P&L decision
+(T14 item 4): record the unknown, never invent a value, never drop the row.
+Deal terms get filled later via the Phase-2 entry lane. Alternatives
+rejected: loud-dropping the 16 rows (the upcoming schedule is a product
+feature — 계획 rows), owner pre-filling the workbook (forces invented data
+for genuinely unsettled deals).
+
+**Consequences:**
+- All 437 rows import; future-schedule slots render with NULL economics
+  until settled (P&L 계산 불가, consistent with NULL-loud).
+- Known-model strings remain fail-loud (check keeps the six-value set).
+- Regression pinned by
+  `db/tests/test_rpcs.py::test_null_commission_model_accepted_unknown_string_rejected`.
+
+---
+
+## ADR-006: Agency-lane loud-keep — memo whitelist, channel-less costed rows, weekday mismatch, placeholder products (2026-07-07)
+
+**Status:** Accepted
+
+**Context:**
+The first real agency workbook (0706 루템 편성 공유, collapsed ~1067 rows;
+counts from a gitignored local run, R-DATA) cannot load through
+`import/load_agency.py`. The 108-agent adversarial verification + a Codex
+read-only cross-check (`.superpowers/sdd/agency-checklist-verification-2026-07-07.md`)
+found: (1) 61 costed rows with an empty/noise 홈쇼핑 방송 cell (no channel) and
+3 weekday_ok=false rows each hit a REJECT path, and ANY reject aborts the
+one-transaction load — so nothing could ever load; (2) `company_raw` (홈쇼핑사
+열) doubles as a free-text memo column ('NS 불가', 'GS, LT 가능', '편성비중 이슈',
+'PPL 삭제 완료', '롯데->홈앤으로 이동', '정률', …) whose strings were swept into the
+channel entity stream and would be INSERTed into `biz.channels`; (3) the
+`AGENCY_CHANNEL_ALIASES` mappings 'GSD'→'GS_D' / 'LTD'→'LT_D' predate the
+owner's session-2 override that merged GS_D/LT_D back into the base codes, so
+they would insert channel codes that do not exist internally and break
+`_find_slot`; (4) placeholder product tokens ('미정', 'PS 예정', …) had the same
+entity-leak problem as the memos, and `read_checklist` has only MERGE|KEEP —
+no way to express EXCLUDE.
+
+**Decision:**
+Owner adjudicated 2026-07-07 (same Q&A lane as ADR-004/005): the agency source
+exists for its cost evidence, so *record reality loudly, never drop it*. Four
+seams, all loader-side (`import/load_agency.py`), each surfacing a loud warning
+that rides the sha-bound import evidence + the report CSV:
+
+- **Seam 1 — memo text never becomes a channel entity.** `company_raw` is
+  whitelisted against the (case-folded) `AGENCY_CHANNEL_ALIASES`; a value not
+  in the table is excluded from the channel stream in BOTH the propose path and
+  `_ensure_entities`, aggregated per distinct value into a warning. Token
+  matching is insufficient ('정률' has no space/issue token, defeating the
+  parser's `_looks_like_issue_text`), so the alias table is the whitelist.
+  `channel_raw` (the real, regex-guarded channel column) is NOT whitelisted —
+  unknown channel spellings still propose normally.
+- **Seam 2 — channel-less costed rows load, no slot allocation.** A costed row
+  with no channel is KEPT as a placement (cost evidence is the reconciliation
+  value — the loader's own docstring principle) with no allocation, warned;
+  formerly a reject. No schema change: `biz.ppl_placements` has no channel/slot
+  column (verified `\d` on the live table), so a channel-less placement is
+  structurally identical to the existing loud no-slot forward-schedule path.
+- **Seam 3 — weekday-mismatch rows load with a warning.** Same loud-keep
+  principle; formerly a reject. The alias table is also refreshed:
+  'GSD'→'GS', 'LTD'→'LT', add '롯데'→'LT', and lookups are case-insensitive so
+  'sk' resolves to SK. 'CJD'→'CJ' etc. unchanged.
+- **Seam 4 — placeholder product tokens excluded.** An owner-ruled constant set
+  `PRODUCT_PLACEHOLDER_TOKENS` = {'미정','아이템 미정','아이템미정','PS 예정',
+  'PS? 마그네슘? 재방이 롯데임'} is excluded from the product stream in both the
+  propose path and `_ensure_entities`; the row stays in the agency lane, and
+  costed rows still load placements (agency placements carry no product_id).
+  Each excluded value is warned. 'PS MAX 런칭' is deliberately NOT a placeholder
+  (owner merged it into PS MAX via the checklist).
+
+Rule #13 disposition: the ONLY remaining reject is a costed row with no PPL
+name — it has no `tv_show` entity, so no placement is constructible; unlike the
+weekday/channel-less cases it cannot be loud-kept, so it stays a reject that
+aborts the one-transaction load. Alternatives rejected: manual pre-adjudication
+of every channel-less row (defeats the one-shot import), and an EXCLUDE
+decision in the checklist (a schema/format change for values the owner has
+already ruled are never entities).
+
+Final owner gate (2026-07-07): `PPL 취소완료` in the 홈쇼핑 방송 cell is also a
+seam-2 noise/cancellation token, not a real `PPL` channel. Costed rows carrying
+that token load as channel-less placements with no slot allocation.
+
+**Consequences:**
+- The real agency workbook can load: former hard blockers become loud-kept
+  placements + accounted warnings, all in one committed transaction.
+- New `AgencyLoadReport` accounting (`placements_without_channel`,
+  `rows_weekday_mismatch`, `channel_memos_excluded`,
+  `product_placeholders_excluded`) is bound into the `import_report` evidence
+  and printed loudly in the run summary (parity with the internal lane's
+  dropped-row breakdown).
+- Memo/placeholder strings never reach `biz.channels`/`biz.products`; the
+  channel/product vocab stays clean without owner hand-editing.
+- Regressions pinned by `import/tests/test_load_agency_unit.py` (seam helpers,
+  alias refresh) and `import/tests/test_agency_load.py` (four live-DB seam
+  tests + the retained no-PPL-name rollback test). No migration — the seam
+  needed none.

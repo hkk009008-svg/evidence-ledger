@@ -62,6 +62,17 @@ def test_universal_checks_reject_negative_money(db):
         _insert_result(db, slot, "provisional", -1, 0)
 
 
+def test_negative_net_is_recorded_reality(db):
+    # ADR-004 (owner, 2026-07-07): 순주문 may be negative — returns/cancellations
+    # from earlier broadcasts net against a later date's row. Gross stays >= 0.
+    slot = _seed_slot(db)
+    rid = _insert_result(db, slot, "provisional", 100, -50)
+    rows = db.execute(
+        "SELECT id, net_amount FROM biz.latest_results WHERE slot_id=%s", (slot,)
+    ).fetchall()
+    assert rows == [(rid, -50)]
+
+
 def test_cross_slot_supersede_is_forbidden(db):
     slot_a = _seed_slot(db)
     slot_b = _seed_slot(db)   # second slot, same helper

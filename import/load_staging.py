@@ -113,7 +113,8 @@ def load(conn, rows, ppl_payments, checklist, entered_by) -> LoadReport:
             "start_time": r.start_time.isoformat() if r.start_time else None,
             "channel_code": seen["channel"][r.channel_raw],
             "product_name_ko": seen["product"][r.product_raw],
-            "commission_model": r.commission_model,
+            # blank 수수료형태 = 미정 (unsettled deal, ADR-005) -> NULL, never ''
+            "commission_model": r.commission_model or None,
             "sale_price": r.sale_price, "commission_rate": r.commission_rate,
             "vendor_fee_rate": r.vendor_fee_rate, "set_cost": r.set_cost,
             "fixed_fee": r.fixed_fee,

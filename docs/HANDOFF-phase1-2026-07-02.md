@@ -2,6 +2,11 @@
 
 **Remote:** https://github.com/hkk009008-svg/evidence-ledger (PRIVATE; owner-authorized
 creation). Branches `main` (spec baseline) and `phase1-foundation` (all work).
+(2026-07-07 wrap: `main` is the WORKING BASE — @ d3d817f it carries all
+Phase-1 work + the real-import change, PR #8, main-push CI run 28842071079
+success; branch new work from main. phase1-foundation is retired at db47dd1,
+one doc commit ahead of what merged — fold that handoff fix in whenever it
+next merges.)
 
 **UPDATE (2026-07-07):** the phase1-foundation → main merge this handoff frames
 as a future step (resume step 4 below) LANDED 2026-07-04 at a5fb526 ("merge:
@@ -13,6 +18,28 @@ longer the bare spec baseline. Work continues post-merge on `phase1-foundation`
 (governance-binding fills 26262ce, 8dcfe5c). Still owner-gated: agenda items
 1/3/4/5, item 6's real-data import + reconciliation sign-off, and the workbook
 location question. Dated notes on the affected items below.
+(NOTE: phase1-foundation's db47dd1 — not yet merged here — narrows this list:
+item 5 was adjudicated 2026-07-04, decisions encoded in d87f2eb's body.)
+
+**UPDATE (2026-07-07 afternoon): T14 item 1 is DONE — real internal import
+landed.** Owner signed the merge checklist (data/merges.csv, 99 rows all
+decided, 12:49) and the signed import completed against the live default DB
+after three owner-adjudicated real-data blockers were fixed in one change:
+negative 순주문 allowed (ADR-004, migration 20260707000100 — 16 returns-netting
+rows), NULL commission_model allowed (ADR-005, migration 20260707000200 +
+loader blank→NULL — 15 future-schedule rows + 1 past), and non-numeric PPL금액
+annotation cells coerced loudly with the row kept (owner ruling recorded in
+.superpowers/sdd/FINDING-ppl-amount-annotation-2026-07-07.md; parser-side).
+Result: `완료: slots=443 results=421 warnings=119 diffs=400`; evidence chain
+verified 0 breaks; import_root binds workbook sha 50d762fd… (the workbook was
+updated 2026-07-07 13:01 — 443 emitted rows, superseding the earlier 437-row
+profile). The 400 operating_profit reconciliation diffs are checkpoint 2's
+designed artifact — owner readout pending (rides the cross-source
+reconciliation step). Fixture data was wiped before the run (owner-authorized;
+append-only fence re-verified live afterward); auth users untouched;
+entered_by=owner1. Remaining owner-gated queue: agency checklist → real agency
+load → cross-source reconciliation readout (비용 월 question), T16 Step 6
+acceptance (now unblocked — real data live in the default DB).
 
 **Read first:** spec `docs/superpowers/specs/2026-07-02-evidence-ledger-design.md`
 (approved by owner) → plan `docs/superpowers/plans/2026-07-02-phase1-foundation.md`
@@ -33,8 +60,8 @@ posture probes +2, final-review fix tests +13, KRW tests +3).
 | T15 iOS scaffold | **complete** — c0ebc80 + review fix 3a0adef (session-driven auth: .signedOut flips isAuthenticated); 3-lens review + re-review approved; interactive login verified on iPhone 17 Pro sim |
 | T16 read-only browse | **complete** — 2810c08; 3-lens review incl. live-integration payload check approved; browse/detail/PPL verified live on sim with fixture data |
 | Final whole-branch review | **done** — Codex (148k tokens) + 5-lens workflow (12 agents, 945k tokens). Runtime unanimously green. 4 import defects + 2 display must-fixes confirmed → fix waves 335b9ec (ios, re-review APPROVED) + 548d07b (import, re-review + narrow Codex GO-flip: check ledger tail for final verdicts) + docs 428ad42 |
-| T14 real import | **OWNER GATE — the next step** (7-item agenda below; 2026-07-04: items 2 and 7 landed, item 6's load lane built — see dated notes in the agenda) |
-| T16 Step 6 acceptance run | owner-gated, rides T14 |
+| T14 real import | **internal lane DONE 2026-07-07** (see the afternoon UPDATE above; PR #8 @ d3d817f) — agency-lane checklist → sign-off → real load still owner-gated |
+| T16 Step 6 acceptance run | **UNBLOCKED 2026-07-07** — real data live in the default DB; run next session (sim login → browse real slots) |
 
 ## Trust surface (verified state)
 
