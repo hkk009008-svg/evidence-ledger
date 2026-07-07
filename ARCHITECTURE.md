@@ -6,7 +6,7 @@
 > this file disagree about a fact, this file wins. Fix staleness in the same
 > commit that exposes it.
 
-*Last verified: 2026-07-07 @ c184878*
+*Last verified: 2026-07-07 @ 925ce21*
 
 ---
 
@@ -57,7 +57,7 @@ Excel sources (gitignored; NEVER committed)
 **Key directories:**
 | Path | Role |
 |------|------|
-| `import/` | Python import pipeline: 2 pure parsers, 2 loaders (internal + agency), merge-checklist, reconciler, orchestrator, profiler, measurement instrument (+ `import/tests/`, 107 tests) |
+| `import/` | Python import pipeline: 2 pure parsers, 2 loaders (internal + agency), merge-checklist, reconciler, orchestrator, profiler, measurement instrument (+ `import/tests/`, 109 tests) |
 | `supabase/` | Schema source of truth: 14 migrations in `supabase/migrations/` + `supabase/config.toml` (local-stack posture pins) |
 | `db/` | `db/tests/` — 56 pytest tests against a live local stack via per-test scratch databases |
 | `ios/` | `ios/EvidenceLedger/` — XcodeGen project, SwiftUI sources, 7 XCTest model/format tests |
@@ -133,7 +133,7 @@ over `biz.*` / `trust.evidence` for the authenticated role.
 - `biz.broadcast_slots` deliberately has NO unique(channel, datetime): same-day rebroadcasts are legitimate (`supabase/migrations/20260702000300_biz_broadcasts.sql:21`).
 - Dropping the role existence guards in migration 1 breaks the scratch-DB harness on second run (roles are cluster-level; `supabase/migrations/20260702000100_schemas_roles.sql:10-17`).
 
-Test coverage: db suite = 56 tests, all green (verified via `$ .venv/bin/python -m pytest db/tests -q` — run from this worktree → `56 passed in 4.22s`). The `db` fixture creates `test_` + uuid12 per test, applies all migrations, DROPs WITH (FORCE) in finally (`db/tests/conftest.py:14-31`) — hermetic w.r.t. the default database.
+Test coverage: db suite = 56 tests, all green (verified via `$ .venv/bin/python -m pytest db/tests -q` — run from this worktree → `56 passed in 3.45s`). The `db` fixture creates `test_` + uuid12 per test, applies all migrations, DROPs WITH (FORCE) in finally (`db/tests/conftest.py:14-31`) — hermetic w.r.t. the default database.
 
 ### §4.2 Import pipeline (Python, `import/`)
 
@@ -162,7 +162,7 @@ report is loud and hash-chained into `trust.evidence`.
 - `import/profile_agency_workbook.py` is an earlier, LOOSER profiler (read-only JSON; its numbers back `docs/data-sources/2026-07-03-agency-schedule-analysis.md`) — do not treat its counts as the parser's collapsed counts.
 - `import/measure_manual_example.py` is the committed measurement instrument behind the `docs/MANUAL.md` §3.5 worked example (scratch DB, create → import → query slot_pnl → DROP WITH (FORCE); `import/measure_manual_example.py:51-102`).
 
-Test coverage: 107 tests — 77 hermetic (agency-parse 38 + workbook 12 + merges 3 + agency-load-unit 24) + 30 live-DB (e2e 5 + load_staging 8 + agency-load 17, scratch databases; `import/tests/test_import_end_to_end.py:15-31`, `import/tests/test_load_staging.py:14-35`, `import/tests/test_agency_load.py`). Verified via `$ .venv/bin/python -m pytest import/tests -q` (venv with pytest+psycopg+openpyxl, live stack up) from this worktree → `107 passed in 5.46s`.
+Test coverage: 109 tests — 78 hermetic (agency-parse 39 + workbook 12 + merges 3 + agency-load-unit 24) + 31 live-DB (e2e 5 + load_staging 8 + agency-load 18, scratch databases; `import/tests/test_import_end_to_end.py:15-31`, `import/tests/test_load_staging.py:14-35`, `import/tests/test_agency_load.py`). Verified via `$ .venv/bin/python -m pytest import/tests -q` (venv with pytest+psycopg+openpyxl, live stack up) from this worktree → `109 passed in 5.61s`.
 
 ### §4.3 iOS client (`ios/EvidenceLedger/`)
 
@@ -326,7 +326,7 @@ Auth posture is triple-pinned: `db/tests/test_auth_posture.py:53` (password logi
   max_rows = 1000 (`supabase/config.toml:18`), so iOS list views hit a hard
   ceiling there before any performance cliff.
 - Suite wall-times observed this session (informational, not thresholds):
-  db 56 tests ≈ 4.2s, import 107 ≈ 5.5s, unit 47 ≈ 0.3s.
+  db 56 tests ≈ 3.5s, import 109 ≈ 5.6s, unit 47 ≈ 0.2s.
 
 ---
 
@@ -367,4 +367,4 @@ runs the script itself at session start.
 
 ---
 
-*Last verified: 2026-07-07 @ b614df2*
+*Last verified: 2026-07-07 @ 925ce21*

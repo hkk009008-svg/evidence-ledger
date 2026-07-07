@@ -427,8 +427,8 @@ def build_loadable_v2(path: pathlib.Path) -> None:
 #            entities ('NS 불가' spaced-issue text; '정률' has no space and no
 #            issue token, so it defeats _looks_like_issue_text — only the alias
 #            WHITELIST catches it). The placement still loads.
-#   seam 2 — a costed row with an empty 홈쇼핑 방송 cell (no channel) LOADS as a
-#            placement with no slot allocation (cost evidence is the value).
+#   seam 2 — a costed row with an empty/noise 홈쇼핑 방송 cell (no channel) LOADS
+#            as a placement with no slot allocation (cost evidence is the value).
 #   seam 3 — a weekday_ok=False row is loud-kept (warning), not rejected; with
 #            a matching internal slot it still earns its allocation.
 #   seam 4 — a placeholder product token ('미정') is excluded from the product
@@ -444,6 +444,9 @@ LOUD_KEEP_ROWS = [
     # seam 2: empty 홈쇼핑 방송 cell -> channel_raw None; costed -> loud-keep
     # placement, NO allocation (no channel to find a slot)
     ["PS", datetime.datetime(2026, 1, 20), "화", "채널없는쇼", "10:00", "", "", "", 600, "유안"],
+    # seam 2: owner-final PPL cancellation token -> noise_channel_token, not a
+    # real PPL channel; still costed, so it loads as a slotless placement
+    ["PS", datetime.datetime(2026, 1, 24), "토", "PPL취소쇼", "14:00", "PPL 취소완료", "", "", 650, "유안"],
     # seam 3: stored 2026-01-20 is 화(Tue) but 요일 says 월(Mon) -> weekday_ok
     # False; loud-kept, and with a seeded (2026-01-20, 20:00, NS) slot it still
     # allocates

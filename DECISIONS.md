@@ -300,6 +300,10 @@ of every channel-less row (defeats the one-shot import), and an EXCLUDE
 decision in the checklist (a schema/format change for values the owner has
 already ruled are never entities).
 
+Final owner gate (2026-07-07): `PPL 취소완료` in the 홈쇼핑 방송 cell is also a
+seam-2 noise/cancellation token, not a real `PPL` channel. Costed rows carrying
+that token load as channel-less placements with no slot allocation.
+
 **Consequences:**
 - The real agency workbook can load: former hard blockers become loud-kept
   placements + accounted warnings, all in one committed transaction.

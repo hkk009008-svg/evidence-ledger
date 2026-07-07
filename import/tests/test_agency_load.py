@@ -166,7 +166,7 @@ def _loud_keep_report(dsn):
 
 
 # ---------------------------------------------------------------------------
-# ADR-006 seam 2: a costed row with an empty 홈쇼핑 방송 cell (no channel)
+# ADR-006 seam 2: a costed row with an empty/noise 홈쇼핑 방송 cell (no channel)
 # LOADS as a placement with no slot allocation — the cost evidence is the
 # reconciliation value; a loud warning + a distinct count accompany it. Before
 # this seam the row was rejected and aborted the whole one-transaction load.
@@ -186,9 +186,36 @@ def test_agency_channel_less_costed_row_loads_without_allocation(fresh_db, tmp_p
             (rows[0][0],)).fetchone()[0]
         assert n_alloc == 0                            # no channel -> no allocation
     report = _loud_keep_report(dsn)
-    assert report["placements_without_channel"] == 1
+    assert report["placements_without_channel"] == 2
     assert any("채널없는쇼" in ref or "PS 0201" in ref for ref, _m in report["warnings"])
     assert any("채널" in msg and "슬롯 연결 없이" in msg for _r, msg in report["warnings"])
+
+
+def test_agency_ppl_cancelled_token_loads_without_ppl_channel(fresh_db, tmp_path, monkeypatch):
+    _, dsn = _loaded_loud_keep(fresh_db, tmp_path, monkeypatch)
+    with psycopg.connect(dsn) as conn:
+        rows = conn.execute(
+            """SELECT pl.id, pl.amount, pl.source_ref FROM biz.ppl_placements pl
+                 JOIN biz.tv_shows t ON t.id = pl.tv_show_id
+                WHERE t.name_ko = 'PPL취소쇼'""").fetchall()
+        channels = {c for (c,) in conn.execute(
+            "SELECT code FROM biz.channels").fetchall()}
+        root = conn.execute(
+            "SELECT payload FROM trust.evidence WHERE kind='import_root'"
+        ).fetchone()[0]
+        assert len(rows) == 1
+        row_id, amount, source_ref = rows[0]
+        assert int(amount) == 6_500_000
+        n_alloc = conn.execute(
+            "SELECT count(*) FROM biz.ppl_allocations WHERE placement_id=%s",
+            (row_id,)).fetchone()[0]
+        assert n_alloc == 0
+    report = _loud_keep_report(dsn)
+    assert "PPL" not in channels
+    assert report["placements_without_channel"] == 2
+    assert any(ref == source_ref and "채널" in msg for ref, msg in report["warnings"])
+    assert any(a["source_ref"] == source_ref and a["kind"] == "noise_channel_token"
+               for a in root["parse_anomalies"])
 
 
 # ---------------------------------------------------------------------------
@@ -267,11 +294,11 @@ def test_agency_product_placeholder_excluded_from_product_entities(fresh_db, tmp
 
 
 # ---------------------------------------------------------------------------
-# Whole-fixture accounting: all six loud-keep rows load in ONE committed
+# Whole-fixture accounting: all seven loud-keep rows load in ONE committed
 # transaction (nothing rejected), with the seam counts bound into evidence.
 # ---------------------------------------------------------------------------
 
-def test_agency_loud_keep_fixture_commits_all_six_rows(fresh_db, tmp_path, monkeypatch):
+def test_agency_loud_keep_fixture_commits_all_seven_rows(fresh_db, tmp_path, monkeypatch):
     _, dsn = _loaded_loud_keep(fresh_db, tmp_path, monkeypatch)
     with psycopg.connect(dsn) as conn:
         n_placements = conn.execute(
@@ -280,12 +307,12 @@ def test_agency_loud_keep_fixture_commits_all_six_rows(fresh_db, tmp_path, monke
         n_alloc = conn.execute(
             "SELECT count(*) FROM biz.ppl_allocations "
             "WHERE source='agency_excel_import'").fetchone()[0]
-    assert n_placements == 6                             # every row kept
-    assert n_alloc == 5                                  # all but the channel-less row
+    assert n_placements == 7                             # every row kept
+    assert n_alloc == 5                                  # both no-channel rows skip allocation
     report = _loud_keep_report(dsn)
-    assert report["placements"] == 6
+    assert report["placements"] == 7
     assert report["allocations"] == 5
-    assert report["placements_without_channel"] == 1
+    assert report["placements_without_channel"] == 2
     assert report["rows_weekday_mismatch"] == 1
 
 

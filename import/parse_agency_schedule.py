@@ -44,7 +44,7 @@ _OVERNIGHT_WD_RE = re.compile(r"^\s*([월화수목금토일])\s*(?:->|→)\s*([�
 _CHAN_RE = re.compile(r"^\s*([A-Za-z가-힣&]+)")
 _TIME_RE = re.compile(r"(\d{3,4})")
 _QUALIFIER_RE = re.compile(r"^(.*?)\s*\((\d{1,2}/\d{1,2})\)\s*$")
-_NOISE_TOKENS = {"삭제됨", "DATA 체크해볼것", "데이터~", "반납"}
+_NOISE_TOKENS = {"삭제됨", "DATA 체크해볼것", "데이터~", "반납", "PPL 취소완료"}
 
 SNAPSHOT_WINDOW_BEFORE_DAYS = 45
 SNAPSHOT_WINDOW_AFTER_DAYS = 400
