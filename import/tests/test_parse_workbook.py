@@ -145,3 +145,37 @@ def test_nonnumeric_ppl_amount_coerced_loudly_row_kept(tmp_path):
     anoms = [a for a in out.anomalies if a.kind == "nonnumeric_ppl_amount"]
     assert len(anoms) == 1
     assert "1/2 GS 합" in anoms[0].detail              # original text preserved
+
+
+def test_error_string_derived_cell_coerced_loudly_row_kept(tmp_path):
+    # FINDING-nonnumeric-derived-cells-2026-07-07: propagated Excel error
+    # strings ('#DIV/0!') in derived columns must coerce to None with a loud
+    # kinded anomaly (row kept) — reconcile()'s float() must never see them.
+    import openpyxl
+    from make_fixture import HEADER
+    from parse_workbook import parse
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "방송스케줄"
+    ws.append(HEADER)
+    row = [0.03, 129181.8, "", "", "1월", "01/02(금)", "GS", None, "알부민 3+3",
+           "반특", 379000, 0.25, 100000000, 848, 1000000, 90000000, "#DIV/0!",
+           80000000, 0.88, 0.9, None, "", "0.95", 0.9, 0.9, "", "", "",
+           None, "", "", ""]
+    ws.append(row)
+    ws2 = wb.create_sheet("PPL 지급 요약")
+    ws2.append(["[홈쇼핑] 비용 관련", ""])
+    ws2.append(["비용 월", "PPL 계"])
+    ws2.append(["1월", 0])
+    path = tmp_path / "errcell.xlsx"
+    wb.save(path)
+
+    out = parse(path, year=2026)
+    assert len(out.rows) == 1                                   # row KEPT
+    assert out.rows[0].derived_cells["achievement_rate"] is None  # error -> None
+    assert out.rows[0].derived_cells["operating_profit"] == 0.95  # numeric str survives
+    assert out.rows_dropped == 0
+    anoms = [a for a in out.anomalies if a.kind == "nonnumeric_derived_cell"]
+    assert len(anoms) == 1
+    assert "#DIV/0!" in anoms[0].detail                         # original text preserved

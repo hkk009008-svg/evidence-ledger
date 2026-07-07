@@ -101,6 +101,24 @@ def parse(path: pathlib.Path, year: int) -> ParseOutput:
             source_ref=f"{sheet_name}!r{row_no}", sheet=sheet_name, row=row_no,
             kind=kind, detail=detail, raw_date=raw_date, raw_product=product))
 
+    def _coerce_derived(v, col, row_no):
+        # Derived/reconciliation cells can carry propagated Excel error strings
+        # ('#DIV/0!' etc.) — reconcile()'s float() would crash at the END of the
+        # one-transaction import. Coerce to None with a loud kinded anomaly
+        # (row kept); numeric strings survive as numbers. Same doctrine as
+        # nonnumeric_ppl_amount (FINDING-nonnumeric-derived-cells-2026-07-07).
+        if not isinstance(v, str):
+            return v
+        try:
+            return float(v.strip().replace(",", "")) if v.strip() else None
+        except ValueError:
+            anomalies.append(WorkbookAnomaly(
+                source_ref=f"{sheet_name}!r{row_no}", sheet=sheet_name, row=row_no,
+                kind="nonnumeric_derived_cell",
+                detail=f"{col}={v!r} -> None (수식 오류 전파, 대사 제외, 행 유지)",
+                raw_date=None, raw_product=None))
+            return None
+
     for i, r in enumerate(all_rows[header_idx + 1:], start=header_idx + 2):
         raw_date, product = get(r, "방송일자"), get(r, "운영상품")
         if not raw_date and not product:
@@ -162,9 +180,9 @@ def parse(path: pathlib.Path, year: int) -> ParseOutput:
             ppl_allocated=get(r, "PPL안분비용"),
             responsible=str(get(r, "비고") or "").strip(),
             derived_cells={
-                "achievement_rate": get(r, "종합달성률"),
-                "conversion_rate": get(r, "전환률"),
-                "operating_profit": get(r, "영업이익"),
+                "achievement_rate": _coerce_derived(get(r, "종합달성률"), "종합달성률", i),
+                "conversion_rate": _coerce_derived(get(r, "전환률"), "전환률", i),
+                "operating_profit": _coerce_derived(get(r, "영업이익"), "영업이익", i),
             },
         ))
 

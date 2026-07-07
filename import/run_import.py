@@ -323,6 +323,11 @@ def main(argv=None) -> None:
         refs = ", ".join(a.source_ref for a in coerced)
         print(f"경고: PPL금액 합산 표기 {len(coerced)}건 — 값 무시, 행 유지 ({refs}) — "
               f"import_root.parse_anomalies 참조")
+    errcells = [a for a in out.anomalies if a.kind == "nonnumeric_derived_cell"]
+    if errcells:
+        refs = ", ".join(a.source_ref for a in errcells)
+        print(f"경고: 파생셀 수식 오류 {len(errcells)}건 (#DIV/0! 등) — 대사 제외, "
+              f"행 유지 ({refs}) — import_root.parse_anomalies 참조")
     print(f"완료: slots={rep.slots_inserted} results={rep.results_inserted} "
           f"warnings={len(rep.warnings)} diffs={len(diffs)}")
 
