@@ -32,7 +32,7 @@ would make you the implementer and void the verification.
 - The commit SHA (or BASE..HEAD range) under verification.
 - The brief / requirement it claims to satisfy (and, for a CRITICAL
   cross-cutting fix, the co-signed scope).
-- The defect row id from `docs/REMEDIATION-INVENTORY.md`, if applicable.
+- The defect id from the session handoff (`docs/HANDOFF-*.md`), if applicable.
 
 ## Protocol
 1. **Scope-match, not snippet-match.** Read

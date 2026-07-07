@@ -14,7 +14,7 @@ session — so CI, not the next session's agents, re-verifies it. (Or label it
 
 ## The pin (shape)
 ```python
-@pytest.mark.xfail(strict=True, reason="<defect-id>: <one line>; see docs/REMEDIATION-INVENTORY.md")
+@pytest.mark.xfail(strict=True, reason="<defect-id>: <one line>; see the session handoff (docs/HANDOFF-*.md)")
 def test_<defect_id>_regression():
     # Assert the CORRECT (post-fix) behavior. strict=True means:
     #   defect present -> test fails  -> xfail  (expected)   -> suite stays green
@@ -52,13 +52,16 @@ Before you trust it:
   post-fix contract from Trap 1).
 
 ## Steps
-1. Locate the defect row in `docs/REMEDIATION-INVENTORY.md`; get its id + severity.
+1. Locate (or add) the defect entry in the current session handoff
+   (`docs/HANDOFF-*.md`); get its id + severity. (This repo has no
+   `docs/REMEDIATION-INVENTORY.md` — that is an origin-bundle artifact not
+   bound here (ADR-001); the gate scripts treat its absence as PASS.)
 2. Write the test asserting post-fix behavior (Trap 1).
 3. Add the `xfail(strict=True, reason=…)` decorator citing the defect id.
 4. Run `--runxfail` and confirm RED + correct reason (Trap 3).
 5. Run the normal suite slice and confirm it reports `xfailed` (not `xpassed`,
    not `error`).
-6. Update the inventory row to note the pin (`file::test_name`).
+6. Update the handoff defect entry to note the pin (`file::test_name`).
 7. Commit with explicit pathspec (`-m` before `--`) and the git-hygiene prefix
    on the shared tree. This pins a DEFERRED defect — it does NOT substitute for
    per-commit production verification of a fix you DID land.
