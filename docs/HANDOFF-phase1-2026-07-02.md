@@ -41,6 +41,22 @@ entered_by=owner1. Remaining owner-gated queue: agency checklist → real agency
 load → cross-source reconciliation readout (비용 월 question), T16 Step 6
 acceptance (now unblocked — real data live in the default DB).
 
+**UPDATE (2026-07-07 evening → 2026-07-08 00:xx): the remaining queue is
+CLOSED — T14 is done end-to-end.** Agency checklist (290 rows) was signed after
+a two-lane adversarial verification (Claude 108-agent workflow + Codex;
+.superpowers/sdd/agency-checklist-verification-2026-07-07.md) and four
+owner-ruled loader seams (ADR-006, commit c184878: company_raw memo whitelist,
+channel-less costed rows loud-keep, weekday-mismatch loud-keep + alias refresh,
+product placeholders). The signed agency load landed 18:04 KST (placements=415,
+allocations=165, 62 channel-less loud-keeps; evidence ids 13–15, chain 0
+breaks) and the cross-source reconciliation readout instrument landed as
+import/measure_cross_source_reconciliation.py (1f1b7c2, published to
+origin/main). T16 Step 6 acceptance: owner ACCEPTED the non-interactive
+evidence (2026-07-08 session; artifacts
+.superpowers/sdd/t16-real-data-acceptance-2026-07-07.md) — literal simulator
+tap-through remains available any time but is no longer gating. Next durable
+step: Phase 2 planning from published main.
+
 **Read first:** spec `docs/superpowers/specs/2026-07-02-evidence-ledger-design.md`
 (approved by owner) → plan `docs/superpowers/plans/2026-07-02-phase1-foundation.md`
 (kept in sync with all review-mandated fixes; NOTE: a structural corruption —
@@ -60,8 +76,8 @@ posture probes +2, final-review fix tests +13, KRW tests +3).
 | T15 iOS scaffold | **complete** — c0ebc80 + review fix 3a0adef (session-driven auth: .signedOut flips isAuthenticated); 3-lens review + re-review approved; interactive login verified on iPhone 17 Pro sim |
 | T16 read-only browse | **complete** — 2810c08; 3-lens review incl. live-integration payload check approved; browse/detail/PPL verified live on sim with fixture data |
 | Final whole-branch review | **done** — Codex (148k tokens) + 5-lens workflow (12 agents, 945k tokens). Runtime unanimously green. 4 import defects + 2 display must-fixes confirmed → fix waves 335b9ec (ios, re-review APPROVED) + 548d07b (import, re-review + narrow Codex GO-flip: check ledger tail for final verdicts) + docs 428ad42 |
-| T14 real import | **internal lane DONE 2026-07-07** (see the afternoon UPDATE above; PR #8 @ d3d817f) — agency-lane checklist → sign-off → real load still owner-gated |
-| T16 Step 6 acceptance run | **UNBLOCKED 2026-07-07** — real data live in the default DB; run next session (sim login → browse real slots) |
+| T14 real import | **DONE end-to-end 2026-07-07** — internal lane (PR #8 @ d3d817f) + agency lane (ADR-006 seams, signed load 18:04, evidence ids 13–15; published @ 1f1b7c2) |
+| T16 Step 6 acceptance run | **ACCEPTED 2026-07-08** — owner accepted the non-interactive evidence (REST 2-user login, slot_pnl 443, ppl_monthly 12, XCTest 7/7; .superpowers/sdd/t16-real-data-acceptance-2026-07-07.md) |
 
 ## Trust surface (verified state)
 
