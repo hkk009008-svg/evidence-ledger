@@ -29,8 +29,9 @@ Concrete protocol at session start (≤2 minutes):
    stale OR the working tree is broken — fix one or the other before
    proceeding with the user's task.
 2. Skim `ARCHITECTURE.md` §2 component topology. Spot-check:
-   - `ls <PROJECT>/ <PROJECT>/phases/` (adapt to this project's package layout)
-   - `wc -l <entrypoint>.py` (the main orchestrator modules)
+   - `ls import/ supabase/migrations/ ios/EvidenceLedger/Sources/ db/tests/`
+     (this repo's package layout: import pipeline, SQL migrations, iOS app, DB tests)
+   - `wc -l import/run_import.py` (the import orchestrator)
 3. `git log --oneline -20` — if any commit touched a module documented in
    `ARCHITECTURE.md` since it was last edited (the `*Last verified: ...*`
    timestamp at the file footer), re-read that section against the new code.
@@ -113,7 +114,8 @@ Qualitative directional claims = use your judgment but flag uncertainty.
 
 The discipline that prevents UNDER-verification (R-EVIDENCE, Rule #9) has no companion
 that prevents OVER-verification. A doc-only paragraph about an undisputed, deferred
-defect drew ~25–31 adversarial agent-runs across four independent passes (<ref>), producing
+defect drew ~25–31 adversarial agent-runs across four independent passes
+(docs/PROTOCOL-RULES-LOG.md, "2026-06-13 addendum — R-VERIFY-TIER"), producing
 zero fix code. Past the second independent confirmation, more passes on the same question
 add cost, not confidence.
 
@@ -183,8 +185,12 @@ Reference this section from a handoff; don't restate it.*
 - **Subagent git uses `env -u GIT_INDEX_FILE`** (subagent shell state does not
   persist); main-seat commits go through the per-seat index directly — do NOT apply
   `env -u` there.
-- **A domain-graph subsystem re-run with identical inputs may return a cached result
-  instead of new output** (false-fail, not a real error). Cache-bust by varying a
-  seed / output-name / request parameter before concluding the subsystem is broken.
-  <!-- TODO(<PROJECT>): replace this placeholder with the specific caching behaviour of your domain-graph subsystem -->
+- **xcodebuild and the local Supabase stack cache aggressively** — a re-run
+  with identical inputs may return a cached result instead of fresh output
+  (false-fail, not a real error). Xcode reuses DerivedData
+  (`~/Library/Developer/Xcode/DerivedData/EvidenceLedger-*`); a still-running
+  `supabase` container serves the previously-applied migrations. Cache-bust
+  before concluding the code is broken: delete the DerivedData folder /
+  `supabase db reset`. Note `db/tests/conftest.py` already isolates by
+  creating a scratch DB per test.
 
