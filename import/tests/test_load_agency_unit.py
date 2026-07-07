@@ -16,8 +16,14 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from load_agency import (  # noqa: E402
     AGENCY_CHANNEL_ALIASES,
     MANWON,
+    PRODUCT_PLACEHOLDER_TOKENS,
+    _channel_alias,
     _equal_split,
+    _is_channel_spelling,
+    _is_product_placeholder,
     _time_ok,
+    agency_channel_exclusions,
+    agency_product_exclusions,
     package_dates,
     product_of,
     propose_agency,
@@ -147,10 +153,122 @@ def test_agency_channel_alias_table_matches_analysis_section4():
     assert AGENCY_CHANNEL_ALIASES["지"] == "GS"
     assert AGENCY_CHANNEL_ALIASES["HNS"] == "H&S"
     assert AGENCY_CHANNEL_ALIASES["홈앤"] == "H&S"
-    assert AGENCY_CHANNEL_ALIASES["GSD"] == "GS_D"
     assert AGENCY_CHANNEL_ALIASES["슥"] == "SSG"
     assert AGENCY_CHANNEL_ALIASES["롯"] == "LT"
     assert AGENCY_CHANNEL_ALIASES["씨"] == "CJ"
+
+
+# ---------------------------------------------------------------------------
+# Seam 3 (ADR-006): alias-table refresh — GS_D/LT_D were merged into GS/LT by
+# the owner's session-2 override, so 'GSD'/'LTD' must map to the base codes
+# (the stale GS_D/LT_D would insert channel codes that do not exist
+# internally). '롯데' is added; CJD→CJ is unchanged; lookup is case-insensitive.
+# ---------------------------------------------------------------------------
+
+def test_agency_alias_table_refresh_seam3():
+    assert AGENCY_CHANNEL_ALIASES["GSD"] == "GS"      # was GS_D (stale)
+    assert AGENCY_CHANNEL_ALIASES["LTD"] == "LT"      # was LT_D (stale)
+    assert AGENCY_CHANNEL_ALIASES["롯데"] == "LT"      # newly added
+    assert AGENCY_CHANNEL_ALIASES["CJD"] == "CJ"      # unchanged
+    # no mapping still points at a nonexistent split-channel code
+    assert "GS_D" not in AGENCY_CHANNEL_ALIASES.values()
+    assert "LT_D" not in AGENCY_CHANNEL_ALIASES.values()
+
+
+def test_channel_alias_lookup_is_case_insensitive():
+    assert _channel_alias("sk") == "SK"      # 'sk' resolves to SK (casefold)
+    assert _channel_alias("Gs") == "GS"
+    assert _channel_alias("롯데") == "LT"
+    assert _channel_alias("농") == "NS"
+    assert _channel_alias("없는채널") is None
+    assert _channel_alias("") is None
+    assert _channel_alias(None) is None
+
+
+# ---------------------------------------------------------------------------
+# Seam 1 (ADR-006): company_raw (홈쇼핑사 열) doubles as a free-text memo
+# column. Only whitelisted §4 alias spellings are real channel entities;
+# everything else ('NS 불가', 'GS, LT 가능', '정률', '롯데->홈앤으로 이동', …) is
+# a memo, excluded from the channel entity stream + surfaced as a warning.
+# Token-matching is NOT sufficient ('정률' has no space and no issue token, so
+# it defeats parse_agency_schedule._looks_like_issue_text) — the alias table is
+# the WHITELIST.
+# ---------------------------------------------------------------------------
+
+def test_is_channel_spelling_whitelists_alias_table_only():
+    assert _is_channel_spelling("농") is True         # §4 short code
+    assert _is_channel_spelling("sk") is True         # casefold match
+    assert _is_channel_spelling("NS 불가") is False    # memo (issue text)
+    assert _is_channel_spelling("GS, LT 가능") is False  # memo
+    assert _is_channel_spelling("정률") is False        # memo, no space/token
+    assert _is_channel_spelling("롯데->홈앤으로 이동") is False  # memo
+    assert _is_channel_spelling(None) is False
+
+
+def test_propose_agency_excludes_company_memo_from_channel_stream():
+    rows = [
+        _row(channel="GS", company="NS 불가"),   # real channel + memo company
+        _row(channel="NS", company="정률"),       # real channel + no-space memo
+        _row(channel="GS", company="농"),         # real channel spelling company
+    ]
+    merges = propose_agency(_output(rows))
+    channel_variants = {m.variant for m in merges if m.entity_type == "channel"}
+    # real channel_raw values still propose (not whitelisted, regex-guarded)
+    assert "GS" in channel_variants
+    assert "NS" in channel_variants
+    # whitelisted company spelling proposes
+    assert "농" in channel_variants
+    # memo strings NEVER become channel entities
+    assert "NS 불가" not in channel_variants
+    assert "정률" not in channel_variants
+
+
+def test_agency_channel_exclusions_aggregates_memos_per_distinct_value():
+    rows = [
+        _row(source_ref="s!r1", channel="GS", company="NS 불가"),
+        _row(source_ref="s!r2", channel="GS", company="NS 불가"),
+        _row(source_ref="s!r3", channel="NS", company="정률"),
+        _row(source_ref="s!r4", channel="NS", company="농"),  # whitelisted, not excluded
+    ]
+    excl = agency_channel_exclusions(_output(rows))
+    assert excl == {"NS 불가": 2, "정률": 1}
+
+
+# ---------------------------------------------------------------------------
+# Seam 4 (ADR-006): placeholder product tokens are owner-ruled — excluded from
+# the product entity stream (the placement still loads, keeps its raw product
+# text, gets NO product entity/alias), each surfaced as a warning.
+# ---------------------------------------------------------------------------
+
+def test_product_placeholder_token_set_is_exactly_owner_ruled():
+    assert PRODUCT_PLACEHOLDER_TOKENS == {
+        "미정", "아이템 미정", "아이템미정", "PS 예정", "PS? 마그네슘? 재방이 롯데임",
+    }
+    # owner merged 'PS MAX 런칭' into PS MAX via checklist — NOT a placeholder
+    assert "PS MAX 런칭" not in PRODUCT_PLACEHOLDER_TOKENS
+
+
+def test_is_product_placeholder_matches_owner_token_set():
+    assert _is_product_placeholder("미정") is True
+    assert _is_product_placeholder("PS 예정") is True
+    assert _is_product_placeholder("PS") is False
+    assert _is_product_placeholder("PS MAX") is False
+    assert _is_product_placeholder("알부민") is False
+
+
+def test_propose_agency_excludes_product_placeholder():
+    rows = [
+        _row(family="PS", item="PS"),
+        _row(family="PS", item="미정"),      # placeholder
+        _row(family="알부민", item=None),
+    ]
+    merges = propose_agency(_output(rows))
+    product_variants = {m.variant for m in merges if m.entity_type == "product"}
+    assert "PS" in product_variants
+    assert "알부민" in product_variants
+    assert "미정" not in product_variants     # placeholder excluded
+    excl = agency_product_exclusions(_output(rows))
+    assert excl == {"미정": 1}
 
 
 def test_propose_agency_channel_suggestions_use_section4_table():

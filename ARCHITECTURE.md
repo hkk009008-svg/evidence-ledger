@@ -6,7 +6,7 @@
 > this file disagree about a fact, this file wins. Fix staleness in the same
 > commit that exposes it.
 
-*Last verified: 2026-07-07 @ 43c9fd5*
+*Last verified: 2026-07-07 @ b614df2*
 
 ---
 
@@ -49,7 +49,7 @@ Excel sources (gitignored; NEVER committed)
 ```
 
 **Entry point(s):**
-- `import/run_import.py` — `main` (`import/run_import.py:216`) — one-time Excel-history import CLI (parse → checklist gate → one-transaction load).
+- `import/run_import.py` — `main` (`import/run_import.py:255`) — one-time Excel-history import CLI (parse → checklist gate → one-transaction load).
 - `import/parse_agency_schedule.py` — `main` (`import/parse_agency_schedule.py:653`) — propose-only agency-workbook CLI (no DB access).
 - `ios/EvidenceLedger/Sources/EvidenceLedgerApp.swift:3-4` — `@main` SwiftUI app.
 - `scripts/ci_smoke.py` — `main` (`scripts/ci_smoke.py:190`) — the single smoke/gate entry (project smoke + all governance gates).
@@ -83,9 +83,9 @@ Excel sources (gitignored; NEVER committed)
 | `propose` | `import/propose_merges.py:41` | Entity-merge proposals from parsed rows |
 | `read_checklist` | `import/propose_merges.py:65` | Owner-signed checklist reader; raises on any undecided row |
 | `reconcile` | `import/reconcile.py:18` | Recompute-and-diff `biz.slot_pnl` vs workbook derived cells (0.5% rel. tolerance) |
-| `main` | `import/run_import.py:216` | Import orchestrator: one transaction, reject → rollback |
-| `_evidence` | `import/run_import.py:37` | trust.evidence writer (kind, payload, content sha) |
-| `_lock_import_root` | `import/run_import.py:63` | Advisory-lock serialization of the re-run guard |
+| `main` | `import/run_import.py:255` | Import orchestrator: one transaction, reject → rollback |
+| `_evidence` | `import/run_import.py:39` | trust.evidence writer (kind, payload, content sha) |
+| `_lock_import_root` | `import/run_import.py:65` | Advisory-lock serialization of the re-run guard |
 | `record_slot` | `supabase/migrations/20260702000700_biz_rpcs.sql:26` | Tiered-validation slot write RPC (the only slot write path) |
 | `record_result` | `supabase/migrations/20260702000700_biz_rpcs.sql:69` | Tiered-validation result write RPC |
 | `evidence_chain` | `supabase/migrations/20260702000600_trust_evidence.sql:15-29` | Server-side hash-chain trigger fn on trust.evidence |
@@ -367,4 +367,4 @@ runs the script itself at session start.
 
 ---
 
-*Last verified: 2026-07-07 @ 43c9fd5*
+*Last verified: 2026-07-07 @ b614df2*

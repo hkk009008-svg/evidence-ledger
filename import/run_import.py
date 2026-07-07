@@ -22,6 +22,8 @@ import psycopg
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from load_agency import (  # noqa: E402
+    agency_channel_exclusions,
+    agency_product_exclusions,
     load_agency,
     propose_agency,
     scope_families,
@@ -98,6 +100,20 @@ def _agency_main(args) -> None:
 
     if args.propose_only:
         write_checklist(propose_agency(output), pathlib.Path(args.checklist))
+        # ADR-006 seams 1+4: memo/placeholder values are excluded from the
+        # checklist entirely (no MERGE|KEEP decision can express EXCLUDE), so
+        # the propose step surfaces them loudly here — the owner sees what was
+        # dropped from the channel/product vocab before signing.
+        memos = agency_channel_exclusions(output)
+        if memos:
+            names = ", ".join(f"{v}={n}" for v, n in sorted(memos.items()))
+            print(f"경고: 홈쇼핑사 열 메모 {len(memos)}종 채널 후보에서 제외 "
+                  f"({names}) — ADR-006 seam 1")
+        placeholders = agency_product_exclusions(output)
+        if placeholders:
+            names = ", ".join(f"{v}={n}" for v, n in sorted(placeholders.items()))
+            print(f"경고: 상품 placeholder {len(placeholders)}종 상품 후보에서 제외 "
+                  f"({names}) — ADR-006 seam 4")
         print(f"체크리스트 작성 완료 (agency): {args.checklist} — "
               f"decision 열을 채운 뒤 다시 실행하세요")
         return
@@ -196,6 +212,11 @@ def _agency_main(args) -> None:
             "allocations_skipped_no_slot": rep.allocations_skipped_no_slot,
             "allocations_skipped_bad_time": rep.allocations_skipped_bad_time,
             "rows_without_cost": rep.rows_without_cost,
+            # ADR-006 loud-keep accounting (owner 2026-07-07)
+            "placements_without_channel": rep.placements_without_channel,
+            "rows_weekday_mismatch": rep.rows_weekday_mismatch,
+            "channel_memos_excluded": rep.channel_memos_excluded,
+            "product_placeholders_excluded": rep.product_placeholders_excluded,
             "warning_count": len(rep.warnings), "warnings": rep.warnings,
             "report_files": {"agency_import_report.csv": report_sha},
         })
@@ -205,6 +226,24 @@ def _agency_main(args) -> None:
         counts = ", ".join(f"{k}={v}" for k, v in sorted(anomaly_counts.items()))
         print(f"경고: 대행사 파서 이상 {len(output.anomalies)}건 ({counts}) — "
               f"import_root.parse_anomalies 참조")
+    # ADR-006 loud-keep seams: LOUD run-summary lines (parity with the internal
+    # lane's dropped-row breakdown) — the kept-but-flagged rows must not hide in
+    # a bare warning count. Details ride import_report evidence + the report CSV.
+    if rep.placements_without_channel:
+        print(f"경고: 채널 없는 비용 행 {rep.placements_without_channel}건 — "
+              f"슬롯 연결 없이 placement만 반영 (ADR-006 seam 2) — "
+              f"agency_import_report.csv 참조")
+    if rep.rows_weekday_mismatch:
+        print(f"경고: 요일 불일치 행 {rep.rows_weekday_mismatch}건 — 경고 후 반영 "
+              f"(ADR-006 seam 3) — agency_import_report.csv 참조")
+    if rep.channel_memos_excluded:
+        memos = ", ".join(f"{v}={n}" for v, n in sorted(rep.channel_memos_excluded.items()))
+        print(f"경고: 홈쇼핑사 열 메모 {len(rep.channel_memos_excluded)}종 채널 "
+              f"엔티티에서 제외 ({memos}) — ADR-006 seam 1")
+    if rep.product_placeholders_excluded:
+        phs = ", ".join(f"{v}={n}" for v, n in sorted(rep.product_placeholders_excluded.items()))
+        print(f"경고: 상품 placeholder {len(rep.product_placeholders_excluded)}종 "
+              f"상품 엔티티에서 제외 ({phs}) — ADR-006 seam 4")
     print(f"완료 (agency): placements={rep.placements_inserted} "
           f"allocations={rep.allocations_inserted} "
           f"skipped_no_slot={rep.allocations_skipped_no_slot} "

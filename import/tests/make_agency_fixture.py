@@ -418,6 +418,82 @@ def build_loadable_v2(path: pathlib.Path) -> None:
     wb.save(path)
 
 
+# ---------------------------------------------------------------------------
+# LOUD-KEEP fixture (ADR-006, owner 2026-07-07): the four agency-lane seams
+# that turn former rejects / entity leaks into loud-but-kept behavior. ONE
+# 아이템-bearing PS-family sheet; every row is synthetic. Slots the loadable
+# rows link to are seeded by the e2e test (LOUD_KEEP_SLOTS there).
+#   seam 1 — company_raw (홈쇼핑사 열) memo strings never become channel
+#            entities ('NS 불가' spaced-issue text; '정률' has no space and no
+#            issue token, so it defeats _looks_like_issue_text — only the alias
+#            WHITELIST catches it). The placement still loads.
+#   seam 2 — a costed row with an empty 홈쇼핑 방송 cell (no channel) LOADS as a
+#            placement with no slot allocation (cost evidence is the value).
+#   seam 3 — a weekday_ok=False row is loud-kept (warning), not rejected; with
+#            a matching internal slot it still earns its allocation.
+#   seam 4 — a placeholder product token ('미정') is excluded from the product
+#            entity stream; the placement still loads.
+# ---------------------------------------------------------------------------
+LOUD_KEEP_SHEET = "PS 0201"
+LOUD_KEEP_HEADER = [
+    "아이템", "날짜", "요일", "PPL 명", "종료시간", "홈쇼핑 방송", "이슈사항", "홈쇼핑사", "비용", "대행사",
+]
+LOUD_KEEP_ROWS = [
+    # control: loads cleanly, links to its seeded slot
+    ["PS", datetime.datetime(2026, 1, 19), "월", "정상쇼", "09:00", "NS 0900", "", "농", 500, "유안"],
+    # seam 2: empty 홈쇼핑 방송 cell -> channel_raw None; costed -> loud-keep
+    # placement, NO allocation (no channel to find a slot)
+    ["PS", datetime.datetime(2026, 1, 20), "화", "채널없는쇼", "10:00", "", "", "", 600, "유안"],
+    # seam 3: stored 2026-01-20 is 화(Tue) but 요일 says 월(Mon) -> weekday_ok
+    # False; loud-kept, and with a seeded (2026-01-20, 20:00, NS) slot it still
+    # allocates
+    ["PS", datetime.datetime(2026, 1, 20), "월", "요일불일치쇼", "20:00", "NS 2000", "", "농", 1400, "유안"],
+    # seam 1: company_raw 'NS 불가' is spaced issue text (a memo) -> excluded
+    # from the channel entity stream; the placement loads on its real GS channel
+    ["PS", datetime.datetime(2026, 1, 21), "수", "메모회사쇼", "11:00", "GS 1100", "", "NS 불가", 900, "유안"],
+    # seam 1: company_raw '정률' has no space and no issue token (defeats
+    # _looks_like_issue_text) -> only the alias WHITELIST excludes it
+    ["PS", datetime.datetime(2026, 1, 22), "목", "정률메모쇼", "12:00", "GS 1200", "", "정률", 950, "유안"],
+    # seam 4: 아이템 '미정' is a placeholder product token -> excluded from the
+    # product entity stream; the placement loads on its NS channel
+    ["미정", datetime.datetime(2026, 1, 23), "금", "미정상품쇼", "13:00", "NS 1300", "", "농", 700, "유안"],
+]
+
+
+def build_loud_keep(path: pathlib.Path) -> None:
+    """Single-sheet workbook exercising all four ADR-006 loud-keep seams."""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = LOUD_KEEP_SHEET
+    _write_sheet(ws, LOUD_KEEP_HEADER, header_row=2, rows=LOUD_KEEP_ROWS)
+    wb.save(path)
+
+
+# ---------------------------------------------------------------------------
+# REJECT fixture: after ADR-006 the ONLY remaining agency reject is a costed
+# row with no PPL name (no tv_show entity -> no placement can be created). The
+# one-transaction rollback mechanic must still fire and discard everything.
+# ---------------------------------------------------------------------------
+REJECT_NO_PPL_SHEET = "PS거부 0201"
+REJECT_NO_PPL_HEADER = ["날짜", "요일", "PPL 명", "종료시간", "홈쇼핑 방송", "홈쇼핑사", "비용", "대행사"]
+REJECT_NO_PPL_ROWS = [
+    # a clean row that WOULD load — proves the rollback discards even committed-
+    # in-txn work when a later row rejects
+    [datetime.datetime(2026, 1, 19), "월", "정상쇼", "09:00", "NS 0900", "농", 500, "유안"],
+    # costed row with an EMPTY PPL 명 cell -> reject -> whole-transaction rollback
+    [datetime.datetime(2026, 1, 20), "화", "", "10:00", "GS 1000", "지", 800, "유안"],
+]
+
+
+def build_reject_no_ppl(path: pathlib.Path) -> None:
+    """Workbook whose costed no-PPL row still rejects (ADR-006 keeps this one)."""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = REJECT_NO_PPL_SHEET
+    _write_sheet(ws, REJECT_NO_PPL_HEADER, header_row=2, rows=REJECT_NO_PPL_ROWS)
+    wb.save(path)
+
+
 def build(path: pathlib.Path) -> None:
     wb = openpyxl.Workbook()
     ws1 = wb.active
