@@ -6,7 +6,7 @@
 > this file disagree about a fact, this file wins. Fix staleness in the same
 > commit that exposes it.
 
-*Last verified: 2026-07-07 @ b614df2*
+*Last verified: 2026-07-07 @ c184878*
 
 ---
 
@@ -20,9 +20,9 @@ append-only Postgres store behind RLS/grant fences, every import run is bound
 into a server-side hash-chained evidence ledger (`trust.evidence`), the iOS
 client is SELECT-only by construction and by grant, and the Excel-history import
 pipeline turns every silently-dropped or ambiguous source row into a loud,
-evidence-bound anomaly. This tree (branch `governance-binding`) is the Phase-1
-product (GO at `1b6d096`, see `DECISIONS.md:38`) plus the adopted governance kit
-— fail-closed gates, hooks, and CI (commits `fee5207`..`dd23c2b`, ADR-001).
+evidence-bound anomaly. This tree carries the Phase-1 product (GO at `1b6d096`,
+see `DECISIONS.md:38`) plus the adopted governance kit — fail-closed gates,
+hooks, and CI (commits `fee5207`..`dd23c2b`, ADR-001).
 
 ---
 
@@ -57,9 +57,9 @@ Excel sources (gitignored; NEVER committed)
 **Key directories:**
 | Path | Role |
 |------|------|
-| `import/` | Python import pipeline: 2 pure parsers, 2 loaders (internal + agency), merge-checklist, reconciler, orchestrator, profiler, measurement instrument (+ `import/tests/`, 92 tests) |
+| `import/` | Python import pipeline: 2 pure parsers, 2 loaders (internal + agency), merge-checklist, reconciler, orchestrator, profiler, measurement instrument (+ `import/tests/`, 107 tests) |
 | `supabase/` | Schema source of truth: 14 migrations in `supabase/migrations/` + `supabase/config.toml` (local-stack posture pins) |
-| `db/` | `db/tests/` — 54 pytest tests against a live local stack via per-test scratch databases |
+| `db/` | `db/tests/` — 56 pytest tests against a live local stack via per-test scratch databases |
 | `ios/` | `ios/EvidenceLedger/` — XcodeGen project, SwiftUI sources, 7 XCTest model/format tests |
 | `scripts/` | Governance gate scripts + shell harness (`db_test.sh`, `import_test.sh`, `ci_local.sh`, `seed_users.sh`) |
 | `tests/` | `tests/unit/` — 47 tests for the gate scripts themselves |
@@ -133,7 +133,7 @@ over `biz.*` / `trust.evidence` for the authenticated role.
 - `biz.broadcast_slots` deliberately has NO unique(channel, datetime): same-day rebroadcasts are legitimate (`supabase/migrations/20260702000300_biz_broadcasts.sql:21`).
 - Dropping the role existence guards in migration 1 breaks the scratch-DB harness on second run (roles are cluster-level; `supabase/migrations/20260702000100_schemas_roles.sql:10-17`).
 
-Test coverage: db suite = 54 tests, all green (verified via `$ python -m pytest db/tests -q` — a venv with pytest+psycopg, run from this worktree → `54 passed`). The `db` fixture creates `test_` + uuid12 per test, applies all migrations, DROPs WITH (FORCE) in finally (`db/tests/conftest.py:14-31`) — hermetic w.r.t. the default database.
+Test coverage: db suite = 56 tests, all green (verified via `$ .venv/bin/python -m pytest db/tests -q` — run from this worktree → `56 passed in 4.22s`). The `db` fixture creates `test_` + uuid12 per test, applies all migrations, DROPs WITH (FORCE) in finally (`db/tests/conftest.py:14-31`) — hermetic w.r.t. the default database.
 
 ### §4.2 Import pipeline (Python, `import/`)
 
@@ -149,7 +149,7 @@ report is loud and hash-chained into `trust.evidence`.
 - **Agency lane** — 8 anomaly kinds documented in the Anomaly docstring (`import/parse_agency_schedule.py:87-109`): year_ambiguous, unparseable_date, missing_date (:433-438 — the row's ONLY trace), column_shift_suspect (:464), noise_channel_token (:355-358; tokens at :47), non_numeric_cost (:444), sheet_unparseable (:584), same_snapshot_date_tie (:601). Collapse = latest MENTION per slot key (air_date, upper(channel), start_time) within a family, deterministic order (snapshot_date, intraday rank, physical position) (`import/parse_agency_schedule.py:506-552`); the ambiguous "latest sheet only" reading produced ~339 rows vs the correct ~765 (docstring :526-529). CLI is propose-only: writes agency_merges / agency_placements / agency_anomalies CSVs (:653-680).
 - **Loader** — writes go through the validation RPCs only (`import/load_staging.py:99` record_slot, :106-110 record_result, stage='provisional', source='excel_import'). Loud per-row rejects: weekday mismatch (:78-80), blank 홈사 channel cell (:84-86), orphan PPL allocation (:154-159). Two-pass PPL: pass 1 materializes one placement per `_placement_key` (canonical show, producer-or-None, month; :169-176), first mention wins, divergent later amounts warn loudly but are NOT stored (:138-143); pass 2 inserts every allocation independent of same-row amount, ON CONFLICT DO NOTHING (:149-165). Entity ensure + aliases with ON CONFLICT DO NOTHING (:22-57).
 - **Checklist gate** — `read_checklist` raises ValueError listing undecided rows (`import/propose_merges.py:65-77`); grouping joins variants on space-stripped equality/prefix or SequenceMatcher ratio >= 0.66 (:24-38).
-- **Agency lane (T14 item 6 build)** — second evidence source: the 루템 (our vendor) placement agency's 편성 공유 workbook. Flow mirrors the internal lane: T17 propose-only CSVs → owner-signed checklist → `import/load_agency.py` (506 LOC) one-transaction load via `run_import.py --agency-workbook` (year inferred from snapshots, no `--year`; `import/run_import.py:218-224`). Owner decisions encoded: 비용 만원×10,000 → KRW (Q1); source='agency_excel_import' + workbook sha256 in import_root evidence (Q2; CHECK extension `supabase/migrations/20260704000900_agency_source_label.sql:17-23`); PS ≠ PS MAX — distinct products via the owner alias flow, never auto-merged (Q3); package deals → ONE placement at FIRST air month, package noted (Q4). Forward-schedule semantics: a costed agency row with no matching internal slot loads its placement but SKIPS the allocation with a loud warning + evidence counter (reviewer-adjudicated design — agency data is a forward schedule, missing internal slots are expected); scope-overlap re-runs are blocked (review round 2). Cross-lane double-count guard: P&L arithmetic counts internal-lane allocations ONLY; agency sums surface as separate reconciliation columns (ADR-002, `supabase/migrations/20260704001000_source_aware_ppl_views.sql:27-94`).
+- **Agency lane (T14 item 6 build)** — second evidence source: the 루템 (our vendor) placement agency's 편성 공유 workbook. Flow mirrors the internal lane: T17 propose-only CSVs → owner-signed checklist → `import/load_agency.py` (653 LOC) one-transaction load via `run_import.py --agency-workbook` (year inferred from snapshots, no `--year`; `import/run_import.py:218-224`). Owner decisions encoded: 비용 만원×10,000 → KRW (Q1); source='agency_excel_import' + workbook sha256 in import_root evidence (Q2; CHECK extension `supabase/migrations/20260704000900_agency_source_label.sql:17-23`); PS ≠ PS MAX — distinct products via the owner alias flow, never auto-merged (Q3); package deals → ONE placement at FIRST air month, package noted (Q4). Forward-schedule semantics: a costed agency row with no matching internal slot loads its placement but SKIPS the allocation with a loud warning + evidence counter (reviewer-adjudicated design — agency data is a forward schedule, missing internal slots are expected); scope-overlap re-runs are blocked (review round 2). Cross-lane double-count guard: P&L arithmetic counts internal-lane allocations ONLY; agency sums surface as separate reconciliation columns (ADR-002, `supabase/migrations/20260704001000_source_aware_ppl_views.sql:27-94`).
 - **Reconciliation** — recomputes achievement_rate/conversion_rate/operating_profit from `biz.slot_pnl` joined on source_ref vs the workbook's derived cells, relative tolerance 0.005 (`import/reconcile.py:18-40`; skips planned rows :21-22 and rejected rows :30-31).
 
 **Public interface:** the `run_import.py` CLI (`--workbook --year --checklist --entered-by [--db-name] [--propose-only]`, `import/run_import.py:64-71`; DSN hardcoded to 127.0.0.1:54322 at :84) and the `parse_agency_schedule.py` CLI (:653-657).
@@ -162,7 +162,7 @@ report is loud and hash-chained into `trust.evidence`.
 - `import/profile_agency_workbook.py` is an earlier, LOOSER profiler (read-only JSON; its numbers back `docs/data-sources/2026-07-03-agency-schedule-analysis.md`) — do not treat its counts as the parser's collapsed counts.
 - `import/measure_manual_example.py` is the committed measurement instrument behind the `docs/MANUAL.md` §3.5 worked example (scratch DB, create → import → query slot_pnl → DROP WITH (FORCE); `import/measure_manual_example.py:51-102`).
 
-Test coverage: 92 tests — 67 hermetic (agency-parse 38 + workbook 10 + merges 3 + agency-load-unit 16) + 25 live-DB (e2e 5 + load_staging 8 + agency-load 12, scratch databases; `import/tests/test_import_end_to_end.py:15-31`, `import/tests/test_load_staging.py:14-35`, `import/tests/test_agency_load.py`). Verified via `$ python -m pytest import/tests -q` (venv with pytest+psycopg+openpyxl, live stack up) from this worktree → `92 passed in 4.85s`.
+Test coverage: 107 tests — 77 hermetic (agency-parse 38 + workbook 12 + merges 3 + agency-load-unit 24) + 30 live-DB (e2e 5 + load_staging 8 + agency-load 17, scratch databases; `import/tests/test_import_end_to_end.py:15-31`, `import/tests/test_load_staging.py:14-35`, `import/tests/test_agency_load.py`). Verified via `$ .venv/bin/python -m pytest import/tests -q` (venv with pytest+psycopg+openpyxl, live stack up) from this worktree → `107 passed in 5.46s`.
 
 ### §4.3 iOS client (`ios/EvidenceLedger/`)
 
@@ -326,7 +326,7 @@ Auth posture is triple-pinned: `db/tests/test_auth_posture.py:53` (password logi
   max_rows = 1000 (`supabase/config.toml:18`), so iOS list views hit a hard
   ceiling there before any performance cliff.
 - Suite wall-times observed this session (informational, not thresholds):
-  db 54 tests ≈ 3.5s, import 92 ≈ 4.9s, unit 47 ≈ 0.2s.
+  db 56 tests ≈ 4.2s, import 107 ≈ 5.5s, unit 47 ≈ 0.3s.
 
 ---
 

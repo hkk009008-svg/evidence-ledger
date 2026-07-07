@@ -287,10 +287,10 @@ that rides the sha-bound import evidence + the report CSV:
 - **Seam 4 — placeholder product tokens excluded.** An owner-ruled constant set
   `PRODUCT_PLACEHOLDER_TOKENS` = {'미정','아이템 미정','아이템미정','PS 예정',
   'PS? 마그네슘? 재방이 롯데임'} is excluded from the product stream in both the
-  propose path and `_ensure_entities`; the placement still loads (agency
-  placements carry no product_id) and each excluded value is warned. 'PS MAX
-  런칭' is deliberately NOT a placeholder (owner merged it into PS MAX via the
-  checklist).
+  propose path and `_ensure_entities`; the row stays in the agency lane, and
+  costed rows still load placements (agency placements carry no product_id).
+  Each excluded value is warned. 'PS MAX 런칭' is deliberately NOT a placeholder
+  (owner merged it into PS MAX via the checklist).
 
 Rule #13 disposition: the ONLY remaining reject is a costed row with no PPL
 name — it has no `tv_show` entity, so no placement is constructible; unlike the

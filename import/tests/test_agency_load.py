@@ -263,6 +263,7 @@ def test_agency_product_placeholder_excluded_from_product_entities(fresh_db, tmp
     report = _loud_keep_report(dsn)
     assert report["product_placeholders_excluded"] == {"미정": 1}
     assert any("placeholder" in msg or "상품" in msg for _r, msg in report["warnings"])
+    assert all("placement은 반영" not in msg for _r, msg in report["warnings"])
 
 
 # ---------------------------------------------------------------------------

@@ -476,7 +476,7 @@ def load_agency(conn, output, checklist, entered_by) -> AgencyLoadReport:
         rep.warnings.append((
             "<집계:상품placeholder>",
             f"상품 placeholder 토큰 '{val}' {n}건 — 상품 엔티티에서 제외 "
-            f"(placement은 반영, ADR-006 seam 4)"))
+            f"(행은 유지, 비용 있는 행만 placement 반영, ADR-006 seam 4)"))
 
     # package dedup: (family, show, producer, date-set) -> (placement_id, krw,
     # dates_all, first mention's channel + start time). Amount is NOT in the
