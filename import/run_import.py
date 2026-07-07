@@ -23,13 +23,14 @@ import psycopg
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from load_agency import (  # noqa: E402
     agency_channel_exclusions,
+    agency_entity_pairs,
     agency_product_exclusions,
     load_agency,
     propose_agency,
     scope_families,
     snapshot_scope,
 )
-from load_staging import load  # noqa: E402
+from load_staging import entity_pairs, load, uncovered_variants  # noqa: E402
 from parse_agency_schedule import parse as parse_agency  # noqa: E402
 from parse_workbook import parse  # noqa: E402
 from propose_merges import propose, read_checklist, write_checklist  # noqa: E402
@@ -121,6 +122,25 @@ def _agency_main(args) -> None:
     checklist = read_checklist(pathlib.Path(args.checklist))  # raises if unsigned
     workbook_sha = hashlib.sha256(wb_path.read_bytes()).hexdigest()
     scope = snapshot_scope(output)
+
+    # Pre-write coverage guard, symmetric with the internal lane (Rule #13):
+    # an agency (entity_type, raw) variant absent from the owner-signed
+    # checklist silently became its own canonical entity at signed import.
+    # Byte-exact coverage over the SAME pairs _ensure_entities materializes
+    # (collapsed is exactly what load_agency consumes) — runs before
+    # psycopg.connect. agency_entity_pairs already encodes ADR-006 seams 1+4, so
+    # memo company_raw strings + placeholder products (which the loader never
+    # writes) are absent from the pair-set and never trigger a false abort.
+    missing = uncovered_variants(agency_entity_pairs(output.collapsed), checklist)
+    if missing:
+        print("반영 차단(체크리스트 미포함): 대행사 워크북에 서명된 체크리스트가 "
+              "다루지 않는 항목이 있습니다. 이 항목들은 반영 시 각각 별도의 표준 "
+              "항목으로 잘못 등록될 수 있어 반영을 중단합니다.")
+        for etype, variant in missing:
+            print(f"  - {etype}:{variant}")
+        print("조치: --propose-only 로 체크리스트를 재생성/추가하여 위 항목의 "
+              "결정(MERGE/KEEP)을 채우고 다시 서명한 뒤 다시 실행하세요.")
+        raise SystemExit(1)
 
     dsn = f"postgresql://postgres:postgres@127.0.0.1:54322/{args.db_name}"
     with psycopg.connect(dsn) as conn:  # ONE transaction: reject → rollback
@@ -280,6 +300,22 @@ def main(argv=None) -> None:
 
     checklist = read_checklist(pathlib.Path(args.checklist))  # raises if unsigned
     workbook_sha = hashlib.sha256(wb_path.read_bytes()).hexdigest()
+
+    # Pre-write coverage guard (defect confirmed on real data 2026-07-07):
+    # a workbook (entity_type, raw) variant absent from the owner-signed
+    # checklist silently became its own canonical entity at signed import.
+    # Byte-exact coverage over the SAME pairs _ensure_entities writes — runs
+    # before psycopg.connect, so it needs no DB and cannot possibly write.
+    missing = uncovered_variants(entity_pairs(out.rows), checklist)
+    if missing:
+        print("반영 차단(체크리스트 미포함): 워크북에 서명된 체크리스트가 다루지 "
+              "않는 항목이 있습니다. 이 항목들은 반영 시 각각 별도의 표준 항목으로 "
+              "잘못 등록될 수 있어 반영을 중단합니다.")
+        for etype, variant in missing:
+            print(f"  - {etype}:{variant}")
+        print("조치: --propose-only 로 체크리스트를 재생성/추가하여 위 항목의 "
+              "결정(MERGE/KEEP)을 채우고 다시 서명한 뒤 다시 실행하세요.")
+        raise SystemExit(1)
 
     dsn = f"postgresql://postgres:postgres@127.0.0.1:54322/{args.db_name}"
     with psycopg.connect(dsn) as conn:  # ONE transaction: reject → rollback (spec §9.5)

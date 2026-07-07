@@ -667,6 +667,65 @@ def test_agency_rerun_guard_blocks_same_workbook_and_scope(fresh_db, tmp_path, m
 
 
 # ---------------------------------------------------------------------------
+# Symmetric-sibling guard (Rule #13): an agency workbook (entity_type, raw)
+# variant absent from the owner-signed checklist silently became its own
+# canonical entity at signed import (load_agency._ensure_entities cmap.get
+# fallback). The pre-write coverage guard must ABORT loudly BEFORE psycopg
+# touches the DB — same defect, same fix as the internal lane.
+# ---------------------------------------------------------------------------
+
+def test_agency_uncovered_checklist_variant_blocks_signed_import(fresh_db, tmp_path, monkeypatch, capsys):
+    name, dsn = fresh_db
+    monkeypatch.chdir(tmp_path)
+    _seed_internal_slots(dsn)
+    wb = tmp_path / "agency.xlsx"
+    make_agency_fixture.build_loadable(wb)
+    checklist = tmp_path / "agency_merges.csv"
+    _run_agency(tmp_path, name, wb, checklist, propose_only=True)
+    _sign_agency(checklist)
+
+    # signed checklist loses one decided tv_show data row (the simulated new
+    # delivery variant / CRLF-corrupted field)
+    lines = checklist.read_text(encoding="utf-8-sig").splitlines()
+    kept, deleted_variant = [lines[0]], None
+    for ln in lines[1:]:
+        parts = ln.split(",")
+        if deleted_variant is None and parts[0] == "tv_show":
+            deleted_variant = parts[2]
+            continue
+        kept.append(ln)
+    assert deleted_variant, "fixture must yield at least one tv_show checklist row"
+    checklist.write_text("﻿" + "\n".join(kept), encoding="utf-8")
+
+    # Pin the pre-connect property directly: patch the connect the guard would
+    # reach so it fails LOUD if the guard ever gets there. A post-connect
+    # rollback would also leave the counts below at 0, so the row-count
+    # assertions alone cannot distinguish pre-connect abort from rollback.
+    # run_import.psycopg is the same module object this file imports, so scope
+    # the patch to the failing run only (monkeypatch.context) — the count
+    # checks further down do their own psycopg.connect(dsn) and must see the
+    # real connect.
+    with monkeypatch.context() as m:
+        m.setattr(run_import.psycopg, "connect",
+                  lambda *a, **k: pytest.fail("coverage guard must abort BEFORE psycopg.connect"))
+        with pytest.raises(SystemExit) as exc_info:
+            _run_agency(tmp_path, name, wb, checklist)
+    assert exc_info.value.code != 0
+
+    # Belt-and-suspenders after the pre-connect proof above: the DB really is
+    # untouched (no evidence, no placements).
+    with psycopg.connect(dsn) as conn:
+        assert conn.execute("SELECT count(*) FROM trust.evidence").fetchone()[0] == 0
+        assert conn.execute("SELECT count(*) FROM biz.ppl_placements").fetchone()[0] == 0
+
+    out = capsys.readouterr().out
+    assert deleted_variant in out
+    assert f"tv_show:{deleted_variant}" in out
+    assert "차단" in out
+    assert "propose-only" in out
+
+
+# ---------------------------------------------------------------------------
 # (b) one-transaction load with loud rejects -> full rollback. After ADR-006
 # (owner 2026-07-07) weekday mismatch and channel-less costed rows are
 # loud-KEPT, so the ONLY remaining reject is a costed row with no PPL name (no

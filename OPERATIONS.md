@@ -78,11 +78,11 @@ template only, never read at runtime (`ios/EvidenceLedger/project.yml:14-18`).
 The runnable program is the import pipeline (the iOS app is run from Xcode after
 §2 step 6). Two lanes. Both are Python CLIs; run them from the repo root — the
 signed import writes its report CSVs to the **relative** path `data/reports/`
-(`import/run_import.py:128-129`), so cwd matters.
+(`import/run_import.py:364-365`; agency lane `:223-224`), so cwd matters.
 
 ### Internal workbook lane — `import/run_import.py`
 
-Flags (argparse, `import/run_import.py:218-224`): exactly one of `--workbook`
+Flags (argparse, `import/run_import.py:277-283`): exactly one of `--workbook`
 (internal lane; `--year` int becomes required) or `--agency-workbook` (agency
 lane; year is inferred from the snapshot sheets, `--year` is not used), plus
 `--checklist` (required), `--entered-by` (required), `--db-name` (default
@@ -91,7 +91,7 @@ stack: `postgresql://postgres:postgres@127.0.0.1:54322/` + db-name.
 
 ```bash
 # Pass 1 — propose-only: parse the workbook and write the merge checklist.
-# No DB access at all on this path (import/run_import.py:76-79).
+# No DB access at all on this path (import/run_import.py:296-299).
 .venv/bin/python import/run_import.py \
   --workbook data/홈쇼핑분석.xlsx \
   --year 2026 \
@@ -142,19 +142,19 @@ Behavior you must know before running pass 2:
 
 - An unsigned/undecided checklist row aborts before any DB work:
   `read_checklist` raises `ValueError` listing the undecided rows
-  (`import/propose_merges.py:72-76`, called at `import/run_import.py:81`).
+  (`import/propose_merges.py:72-76`, called at `import/run_import.py:301`).
 - Re-run guard: an advisory lock + pre-check on `(workbook_sha256, year)` against
   existing `trust.evidence` `import_root` rows blocks a duplicate import with
-  `재실행 차단: 동일 워크북이 이미 반영됨` (`import/run_import.py:86-97`). The guard
+  `재실행 차단: 동일 워크북이 이미 반영됨` (`import/run_import.py:322-333`). The guard
   keys on exact file bytes — re-saving the workbook in Excel changes the sha and
   will NOT be caught. `--propose-only` never checks the guard.
 - Reject = full rollback: any loader reject prints `거부된 행 발생 — 전체 롤백` and
-  exits 1 inside the transaction (`import/run_import.py:113-115`).
+  exits 1 inside the transaction (`import/run_import.py:349-351`).
 - Dropped-row accounting is loud: a per-reason Korean warning is printed whenever
-  the parser dropped rows (`import/run_import.py:151-156`).
+  the parser dropped rows (`import/run_import.py:387-392`).
 - Every run writes 4 evidence rows (import_root, merge_checklist, import_report,
   reconciliation_report) and 2 CSVs under `data/reports/`
-  (`import/run_import.py:103-146`) — see §8.
+  (`import/run_import.py:339-381`) — see §8.
 
 ### Agency 편성공유 lane — `import/parse_agency_schedule.py` (propose-only, no DB)
 
@@ -385,9 +385,9 @@ first commit that lands the real file must self-police its stamp.
 | iOS queries 404 on `biz.slot_pnl` | `biz`/`trust` removed from `[api]` schemas | Restore `supabase/config.toml:13`, restart stack |
 | Bare `pytest` is green but db/import bugs slip through | testpaths runs only `tests/` (`pyproject.toml:15`) | Invoke the domain suites explicitly (§5) |
 | Query silently returns exactly 1000 rows | `max_rows = 1000` caps every PostgREST response (`supabase/config.toml:18`) | Paginate in the client; do not raise the cap casually |
-| `재실행 차단: 동일 워크북이 이미 반영됨` on import | Re-run guard: an `import_root` evidence row already exists for this (workbook_sha256, year) (`import/run_import.py:86-97`) | This is the fence working. A genuinely new import needs a genuinely new workbook file; note a re-saved-in-Excel copy changes the sha and will NOT be blocked |
+| `재실행 차단: 동일 워크북이 이미 반영됨` on import | Re-run guard: an `import_root` evidence row already exists for this (workbook_sha256, year) (`import/run_import.py:322-333`) | This is the fence working. A genuinely new import needs a genuinely new workbook file; note a re-saved-in-Excel copy changes the sha and will NOT be blocked |
 | A previously green suite reddens after a dep/Python upgrade, failure is a warning | `filterwarnings = ["error"]` (`pyproject.toml:20-29`) | Fix the warning, or pin a narrow exception with a dated comment like the existing openpyxl ResourceWarning one |
-| Files exist in `data/reports/` but no matching trust.evidence rows | The CSVs are written inside the import transaction before commit; a rejected/rolled-back run leaves the files with their evidence discarded (`import/run_import.py:118-129` comment) | Expected: the next successful run rewrites them. Trust the evidence chain, not stray CSVs |
+| Files exist in `data/reports/` but no matching trust.evidence rows | The CSVs are written inside the import transaction before commit; a rejected/rolled-back run leaves the files with their evidence discarded (`import/run_import.py:354-363` comment) | Expected: the next successful run rewrites them. Trust the evidence chain, not stray CSVs |
 
 ---
 
@@ -395,18 +395,18 @@ first commit that lands the real file must self-police its stamp.
 
 - Import-run reports: `data/reports/import_report.csv` (per-row warnings) and
   `data/reports/reconciliation_diff.csv` (recomputed-vs-workbook metric diffs),
-  written relative to cwd (`import/run_import.py:128-135`). Both are gitignored
+  written relative to cwd (`import/run_import.py:364-372`). Both are gitignored
   (real data). Each CSV's sha256 over its exact on-disk bytes is bound into the
-  corresponding evidence payload (`import/run_import.py:137-146`), so a reviewer
+  corresponding evidence payload (`import/run_import.py:373-381`), so a reviewer
   can re-verify file integrity against the ledger.
 - The audit log IS the ledger: every signed import appends 4 hash-chained rows
   to `trust.evidence` — kinds `import_root` (incl. rows_scanned/emitted/dropped
   and parse anomalies), `merge_checklist`, `import_report` (uncapped warnings),
-  `reconciliation_report` (all diffs) (`import/run_import.py:103-146`).
+  `reconciliation_report` (all diffs) (`import/run_import.py:339-381`).
 - Key stdout markers (Korean, deliberate loud channels): `재실행 차단` =
   duplicate-import fence fired; `거부된 행 발생 — 전체 롤백` = reject + full
   rollback; `경고: 내부 파서가 N개 행을 드롭했습니다` = parser drop accounting
-  (`import/run_import.py:151-156`); `완료: slots=… results=…` = success summary.
+  (`import/run_import.py:387-392`); `완료: slots=… results=…` = success summary.
 - Governance smoke prints per-gate PASS lines and a final `OK`; the SessionStart
   hook surfaces the tail on failure (`.claude/hooks/session-smoke.sh:38-44`).
 - CI: `gh run view RUN_ID` / `gh run watch`; maiden green run 28669957605.

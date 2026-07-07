@@ -348,6 +348,34 @@ def propose_agency(output) -> list[MergeRow]:
 # Entity materialization (same owner-approved alias flow as the internal lane)
 # ---------------------------------------------------------------------------
 
+def agency_entity_pairs(rows):
+    """Yield (entity_type, raw) for every entity field _ensure_entities
+    MATERIALIZES for every collapsed agency row — the single source of the agency
+    (etype, raw) write universe: _ensure_entities' DB-write path AND run_import's
+    pre-write coverage guard both consume this, so the guard can never demand
+    checklist coverage for a variant the loader never writes.
+
+    ADR-006 seams 1+4 are encoded HERE so the yield-set stays EXACTLY the
+    write-set (no-drift property):
+      - seam 1 — company_raw (홈쇼핑사 열) is a memo-bearing column; only values
+        passing the §4 whitelist (_is_channel_spelling) are real channel
+        spellings and get yielded. Memo strings ('NS 불가', '정률', …) are NOT
+        yielded — _ensure_entities counts + warns them, never writes them, so
+        the guard must not demand coverage for them either.
+      - seam 4 — a placeholder product token (_is_product_placeholder, e.g.
+        '미정') is never yielded as a product entity (same reason).
+    channel_raw / tv_show / producer always yield when truthy."""
+    for r in rows:
+        for etype, raw in (("channel", r.channel_raw), ("product", product_of(r)),
+                           ("tv_show", r.ppl_show_raw), ("producer", r.agency_raw)):
+            if etype == "product" and _is_product_placeholder(raw):
+                continue  # seam 4: placeholder tokens never become product entities
+            if raw:
+                yield (etype, raw)
+        if r.company_raw and _is_channel_spelling(r.company_raw):
+            yield ("channel", r.company_raw)  # seam 1: §4 whitelist spellings only
+
+
 def _ensure_entities(conn, rows, checklist, entered_by):
     """Insert canonical entities + owner-approved aliases (Q3 flow parity
     with load_staging._ensure_entities); aliases carry
@@ -360,22 +388,26 @@ def _ensure_entities(conn, rows, checklist, entered_by):
     (seen, channel_ids, excluded_memos, excluded_products)."""
     cmap = _canonical_map(checklist)
     seen = {"channel": {}, "product": {}, "tv_show": {}, "producer": {}}
+    # WRITE universe = agency_entity_pairs, verbatim (the SAME generator
+    # run_import's pre-write coverage guard consumes — no-drift property). The
+    # generator already encodes ADR-006 seams 1+4, so nothing memo/placeholder
+    # reaches `seen` here.
+    for etype, raw in agency_entity_pairs(rows):
+        seen[etype][raw] = cmap.get((etype, raw), raw)
+    # ADR-006 seams 1+4 accounting: the values agency_entity_pairs deliberately
+    # does NOT yield (company_raw memo strings, placeholder product tokens) are
+    # counted in a SEPARATE pass — the exact complement of the generator's
+    # exclusion tests — so load_agency() can surface a loud warning + bind the
+    # exclusion into the sha-bound import evidence. Kept separate from the write
+    # loop so counting can never perturb the write universe.
     excluded_memos: dict[str, int] = {}
     excluded_products: dict[str, int] = {}
     for r in rows:
-        for etype, raw in (("channel", r.channel_raw), ("product", product_of(r)),
-                           ("tv_show", r.ppl_show_raw), ("producer", r.agency_raw)):
-            if etype == "product" and _is_product_placeholder(raw):
-                excluded_products[raw] = excluded_products.get(raw, 0) + 1  # seam 4
-                continue
-            if raw:
-                seen[etype][raw] = cmap.get((etype, raw), raw)
-        if r.company_raw:  # 홈쇼핑사 열: whitelisted spellings are channels (§4)…
-            if _is_channel_spelling(r.company_raw):
-                seen["channel"][r.company_raw] = cmap.get(("channel", r.company_raw),
-                                                          r.company_raw)
-            else:  # …everything else is a memo — never an entity (seam 1)
-                excluded_memos[r.company_raw] = excluded_memos.get(r.company_raw, 0) + 1
+        prod = product_of(r)
+        if _is_product_placeholder(prod):  # seam 4 (complement of the generator)
+            excluded_products[prod] = excluded_products.get(prod, 0) + 1
+        if r.company_raw and not _is_channel_spelling(r.company_raw):  # seam 1
+            excluded_memos[r.company_raw] = excluded_memos.get(r.company_raw, 0) + 1
     inserts = {
         "channel":  "INSERT INTO biz.channels(code, name_ko) VALUES (%s,%s) ON CONFLICT (code) DO NOTHING",
         "product":  "INSERT INTO biz.products(name_ko) VALUES (%s) ON CONFLICT (name_ko) DO NOTHING",
