@@ -6,7 +6,7 @@
 > this file disagree about a fact, this file wins. Fix staleness in the same
 > commit that exposes it.
 
-*Last verified: 2026-07-08 @ 1f1b7c2*
+*Last verified: 2026-07-08 @ dcba8c9*
 
 ---
 
@@ -371,4 +371,4 @@ runs the script itself at session start.
 
 ---
 
-*Last verified: 2026-07-08 @ 1f1b7c2*
+*Last verified: 2026-07-08 @ dcba8c9*
