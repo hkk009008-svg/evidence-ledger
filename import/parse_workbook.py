@@ -101,6 +101,24 @@ def parse(path: pathlib.Path, year: int) -> ParseOutput:
             source_ref=f"{sheet_name}!r{row_no}", sheet=sheet_name, row=row_no,
             kind=kind, detail=detail, raw_date=raw_date, raw_product=product))
 
+    def _coerce_derived(v, col, row_no):
+        # Derived/reconciliation cells can carry propagated Excel error strings
+        # ('#DIV/0!' etc.) — reconcile()'s float() would crash at the END of the
+        # one-transaction import. Coerce to None with a loud kinded anomaly
+        # (row kept); numeric strings survive as numbers. Same doctrine as
+        # nonnumeric_ppl_amount (FINDING-nonnumeric-derived-cells-2026-07-07).
+        if not isinstance(v, str):
+            return v
+        try:
+            return float(v.strip().replace(",", "")) if v.strip() else None
+        except ValueError:
+            anomalies.append(WorkbookAnomaly(
+                source_ref=f"{sheet_name}!r{row_no}", sheet=sheet_name, row=row_no,
+                kind="nonnumeric_derived_cell",
+                detail=f"{col}={v!r} -> None (수식 오류 전파, 대사 제외, 행 유지)",
+                raw_date=None, raw_product=None))
+            return None
+
     for i, r in enumerate(all_rows[header_idx + 1:], start=header_idx + 2):
         raw_date, product = get(r, "방송일자"), get(r, "운영상품")
         if not raw_date and not product:
@@ -123,6 +141,22 @@ def parse(path: pathlib.Path, year: int) -> ParseOutput:
             continue
         d = datetime.date(year, int(m.group(1)), int(m.group(2)))
         st = get(r, "시작시간")
+        ppl_amount = get(r, "PPL금액")
+        if isinstance(ppl_amount, str):
+            s_val = ppl_amount.strip().replace(",", "")
+            try:
+                ppl_amount = int(float(s_val)) if s_val else None
+            except ValueError:
+                # Owner ruling 2026-07-07: annotation strings ('4/3 KT 합') mean
+                # this row's PPL cost is consolidated into the referenced row's
+                # amount — no independent amount here. Keep the row (its 안분
+                # still loads); record the original text as a loud anomaly.
+                anomalies.append(WorkbookAnomaly(
+                    source_ref=f"{sheet_name}!r{i}", sheet=sheet_name, row=i,
+                    kind="nonnumeric_ppl_amount",
+                    detail=f"PPL금액={ppl_amount!r} -> None (합산 표기, 행 유지)",
+                    raw_date=raw_date, raw_product=product))
+                ppl_amount = None
         rows.append(BroadcastRow(
             source_ref=f"방송스케줄!r{i}",
             broadcast_date=d,
@@ -142,13 +176,13 @@ def parse(path: pathlib.Path, year: int) -> ParseOutput:
             net_amount=get(r, "순주문(+)"),
             ppl_show_raw=str(get(r, "PPL명") or "").strip(),
             producer_raw=str(get(r, "제작사") or "").strip(),
-            ppl_amount=get(r, "PPL금액"),
+            ppl_amount=ppl_amount,
             ppl_allocated=get(r, "PPL안분비용"),
             responsible=str(get(r, "비고") or "").strip(),
             derived_cells={
-                "achievement_rate": get(r, "종합달성률"),
-                "conversion_rate": get(r, "전환률"),
-                "operating_profit": get(r, "영업이익"),
+                "achievement_rate": _coerce_derived(get(r, "종합달성률"), "종합달성률", i),
+                "conversion_rate": _coerce_derived(get(r, "전환률"), "전환률", i),
+                "operating_profit": _coerce_derived(get(r, "영업이익"), "영업이익", i),
             },
         ))
 

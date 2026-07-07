@@ -13,6 +13,28 @@ longer the bare spec baseline. Work continues post-merge on `phase1-foundation`
 (governance-binding fills 26262ce, 8dcfe5c). Still owner-gated: agenda items
 1/3/4/5, item 6's real-data import + reconciliation sign-off, and the workbook
 location question. Dated notes on the affected items below.
+(NOTE: phase1-foundation's db47dd1 — not yet merged here — narrows this list:
+item 5 was adjudicated 2026-07-04, decisions encoded in d87f2eb's body.)
+
+**UPDATE (2026-07-07 afternoon): T14 item 1 is DONE — real internal import
+landed.** Owner signed the merge checklist (data/merges.csv, 99 rows all
+decided, 12:49) and the signed import completed against the live default DB
+after three owner-adjudicated real-data blockers were fixed in one change:
+negative 순주문 allowed (ADR-004, migration 20260707000100 — 16 returns-netting
+rows), NULL commission_model allowed (ADR-005, migration 20260707000200 +
+loader blank→NULL — 15 future-schedule rows + 1 past), and non-numeric PPL금액
+annotation cells coerced loudly with the row kept (owner ruling recorded in
+.superpowers/sdd/FINDING-ppl-amount-annotation-2026-07-07.md; parser-side).
+Result: `완료: slots=443 results=421 warnings=119 diffs=400`; evidence chain
+verified 0 breaks; import_root binds workbook sha 50d762fd… (the workbook was
+updated 2026-07-07 13:01 — 443 emitted rows, superseding the earlier 437-row
+profile). The 400 operating_profit reconciliation diffs are checkpoint 2's
+designed artifact — owner readout pending (rides the cross-source
+reconciliation step). Fixture data was wiped before the run (owner-authorized;
+append-only fence re-verified live afterward); auth users untouched;
+entered_by=owner1. Remaining owner-gated queue: agency checklist → real agency
+load → cross-source reconciliation readout (비용 월 question), T16 Step 6
+acceptance (now unblocked — real data live in the default DB).
 
 **Read first:** spec `docs/superpowers/specs/2026-07-02-evidence-ledger-design.md`
 (approved by owner) → plan `docs/superpowers/plans/2026-07-02-phase1-foundation.md`
