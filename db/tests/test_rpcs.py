@@ -38,6 +38,24 @@ def test_record_slot_resolves_alias(db):
     assert ch == "GS"
 
 
+def test_null_commission_model_accepted_unknown_string_rejected(db):
+    # ADR-005 (owner, 2026-07-07): blank 수수료형태 = 미정 — future-schedule rows
+    # import with commission_model NULL; unknown model strings still fail loud.
+    _seed_entities(db)
+    res = db.execute(
+        "SELECT biz.record_slot(%s::jsonb)", (_slot_payload(commission_model=None),)
+    ).fetchone()[0]
+    model = db.execute(
+        "SELECT commission_model FROM biz.broadcast_slots WHERE id=%s", (res["id"],)
+    ).fetchone()[0]
+    assert model is None
+    with pytest.raises(psycopg.errors.CheckViolation):
+        db.execute(
+            "SELECT biz.record_slot(%s::jsonb)",
+            (_slot_payload(commission_model="반값특가"),),
+        )
+
+
 def test_goforward_violation_warns_for_import_but_raises_for_form(db):
     _seed_entities(db)
     res = db.execute(

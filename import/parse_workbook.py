@@ -123,6 +123,22 @@ def parse(path: pathlib.Path, year: int) -> ParseOutput:
             continue
         d = datetime.date(year, int(m.group(1)), int(m.group(2)))
         st = get(r, "시작시간")
+        ppl_amount = get(r, "PPL금액")
+        if isinstance(ppl_amount, str):
+            s_val = ppl_amount.strip().replace(",", "")
+            try:
+                ppl_amount = int(float(s_val)) if s_val else None
+            except ValueError:
+                # Owner ruling 2026-07-07: annotation strings ('4/3 KT 합') mean
+                # this row's PPL cost is consolidated into the referenced row's
+                # amount — no independent amount here. Keep the row (its 안분
+                # still loads); record the original text as a loud anomaly.
+                anomalies.append(WorkbookAnomaly(
+                    source_ref=f"{sheet_name}!r{i}", sheet=sheet_name, row=i,
+                    kind="nonnumeric_ppl_amount",
+                    detail=f"PPL금액={ppl_amount!r} -> None (합산 표기, 행 유지)",
+                    raw_date=raw_date, raw_product=product))
+                ppl_amount = None
         rows.append(BroadcastRow(
             source_ref=f"방송스케줄!r{i}",
             broadcast_date=d,
@@ -142,7 +158,7 @@ def parse(path: pathlib.Path, year: int) -> ParseOutput:
             net_amount=get(r, "순주문(+)"),
             ppl_show_raw=str(get(r, "PPL명") or "").strip(),
             producer_raw=str(get(r, "제작사") or "").strip(),
-            ppl_amount=get(r, "PPL금액"),
+            ppl_amount=ppl_amount,
             ppl_allocated=get(r, "PPL안분비용"),
             responsible=str(get(r, "비고") or "").strip(),
             derived_cells={

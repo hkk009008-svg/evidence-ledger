@@ -165,3 +165,73 @@ per-workbook lock keys cannot serialize).
 - Regression pinned by
   `import/tests/test_agency_load.py::test_agency_updated_workbook_reload_blocked_on_scope_overlap`
   and `::test_agency_updated_workbook_loads_after_delete_and_reload`.
+
+---
+
+## ADR-004: net_amount may be negative — record returns-netting as reality (2026-07-07)
+
+**Status:** Accepted
+
+**Context:**
+The first real internal import (2026 workbook, 437 parsed rows) was rejected
+inside its single transaction by `broadcast_results_net_amount_check`
+(`net_amount >= 0`): 16 rows (2026-02..2026-04) carry positive 총주문(gross)
+with negative 순주문(net). The pattern — small gross with a much larger
+negative net — is cancellations/returns from earlier broadcasts being netted
+against a later date's row. The `>= 0` check was a schema-side assumption from
+the Task-3 migration (`순주문(+)` comment), not an owner-adjudicated rule; the
+design spec does not pin net non-negativity anywhere.
+
+**Decision:**
+Owner adjudicated 2026-07-07 (same Q&A lane as the T14 item-4/5 decisions):
+record reality. Migration `20260707000100_allow_negative_net.sql` drops the
+net_amount non-negativity check; `gross_amount >= 0` and NOT NULL are
+unchanged. P&L views pass the negative net through arithmetic unchanged —
+the loss is shown, not masked. Alternatives rejected: treating the 16 rows
+as workbook data errors (they are systematic, not typos) and loud-skipping
+them (a P&L system of record must not drop real money movements).
+
+**Consequences:**
+- All 437 workbook rows import as recorded; the trust surface stays
+  fail-loud for negative gross.
+- Downstream consumers (slot_pnl 손익/B.E.P math, iOS KRW display) already
+  handle negative values; conversion-rate style metrics may exceed [0,1]
+  bounds on netting rows — readers of ppl_monthly/slot_pnl must expect that.
+- Regression pinned by
+  `db/tests/test_broadcasts.py::test_negative_net_is_recorded_reality`;
+  negative-gross rejection remains pinned by
+  `::test_universal_checks_reject_negative_money`.
+
+---
+
+## ADR-005: commission_model may be NULL — 미정 for unsettled deals (2026-07-07)
+
+**Status:** Accepted
+
+**Context:**
+The real internal import surfaced that the workbook is also a forward
+schedule: 16 of 437 rows have a blank 수수료형태 — 15 upcoming broadcasts
+(2026-07-09..07-30 at adjudication time) whose commission deal is not yet
+settled, plus one past zero-order slot. `broadcast_slots.commission_model`
+was NOT NULL with a six-value check, so the single-transaction import
+rolled back. slot_pnl arithmetic already NULL-guards on commission_rate
+(all 16 rows have none), and the iOS app does not decode commission_model,
+so an unknown model cannot break any consumer.
+
+**Decision:**
+Owner adjudicated 2026-07-07: import as 미정. Migration
+`20260707000200_allow_null_commission_model.sql` drops NOT NULL and adds
+`commission_model IS NULL OR IN (…)`; the loader maps blank cells to NULL
+(`import/load_staging.py`). Same NULL-loud doctrine as the 정액 P&L decision
+(T14 item 4): record the unknown, never invent a value, never drop the row.
+Deal terms get filled later via the Phase-2 entry lane. Alternatives
+rejected: loud-dropping the 16 rows (the upcoming schedule is a product
+feature — 계획 rows), owner pre-filling the workbook (forces invented data
+for genuinely unsettled deals).
+
+**Consequences:**
+- All 437 rows import; future-schedule slots render with NULL economics
+  until settled (P&L 계산 불가, consistent with NULL-loud).
+- Known-model strings remain fail-loud (check keeps the six-value set).
+- Regression pinned by
+  `db/tests/test_rpcs.py::test_null_commission_model_accepted_unknown_string_rejected`.

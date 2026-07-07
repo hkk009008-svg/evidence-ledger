@@ -315,6 +315,14 @@ def main(argv=None) -> None:
               f"(scanned={out.rows_scanned} emitted={out.rows_emitted} "
               f"dropped={out.rows_dropped}; {reasons}) — "
               f"import_root.parse_anomalies 참조")
+    # nonnumeric_ppl_amount is a FIELD coercion (row kept, 안분 still loads) —
+    # not counted in rows_dropped, so it needs its own loud line (owner ruling
+    # 2026-07-07: annotation cells are consolidated amounts, never values).
+    coerced = [a for a in out.anomalies if a.kind == "nonnumeric_ppl_amount"]
+    if coerced:
+        refs = ", ".join(a.source_ref for a in coerced)
+        print(f"경고: PPL금액 합산 표기 {len(coerced)}건 — 값 무시, 행 유지 ({refs}) — "
+              f"import_root.parse_anomalies 참조")
     print(f"완료: slots={rep.slots_inserted} results={rep.results_inserted} "
           f"warnings={len(rep.warnings)} diffs={len(diffs)}")
 

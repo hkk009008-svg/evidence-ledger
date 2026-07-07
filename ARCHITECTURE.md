@@ -6,7 +6,7 @@
 > this file disagree about a fact, this file wins. Fix staleness in the same
 > commit that exposes it.
 
-*Last verified: 2026-07-04 @ f5971b6*
+*Last verified: 2026-07-07 @ 43c9fd5*
 
 ---
 
@@ -58,7 +58,7 @@ Excel sources (gitignored; NEVER committed)
 | Path | Role |
 |------|------|
 | `import/` | Python import pipeline: 2 pure parsers, 2 loaders (internal + agency), merge-checklist, reconciler, orchestrator, profiler, measurement instrument (+ `import/tests/`, 92 tests) |
-| `supabase/` | Schema source of truth: 12 migrations in `supabase/migrations/` + `supabase/config.toml` (local-stack posture pins) |
+| `supabase/` | Schema source of truth: 14 migrations in `supabase/migrations/` + `supabase/config.toml` (local-stack posture pins) |
 | `db/` | `db/tests/` — 54 pytest tests against a live local stack via per-test scratch databases |
 | `ios/` | `ios/EvidenceLedger/` — XcodeGen project, SwiftUI sources, 7 XCTest model/format tests |
 | `scripts/` | Governance gate scripts + shell harness (`db_test.sh`, `import_test.sh`, `ci_local.sh`, `seed_users.sh`) |
@@ -109,7 +109,7 @@ Excel sources (gitignored; NEVER committed)
 one place; the evidence chain is computed server-side and can never fork; the
 client role can read everything and write nothing.
 
-Schema source of truth = the 12 timestamp-prefixed migrations in
+Schema source of truth = the 14 timestamp-prefixed migrations in
 `supabase/migrations/` (applied in sorted order by every test harness). Fences,
 each with its ground truth:
 
@@ -354,7 +354,7 @@ the code:
 |---|----------------------|--------------|
 | 1 | every `import/*.py` pipeline module imports cleanly, by stem with `import/` on sys.path (`scripts/ci_smoke.py:82-99`) | the 9 production modules in §4.2 (`import/run_import.py`, both parsers, both loaders, merges, reconcile, profiler, measurement instrument) |
 | 2 | fixture generators `make_fixture` and `make_agency_fixture` exist and import (`scripts/ci_smoke.py:100-107`) | `import/tests/make_fixture.py`, `import/tests/make_agency_fixture.py` |
-| 3 | `supabase/migrations/*.sql` inventory is non-empty AND every basename is timestamp-prefixed, `_MIGRATION_NAME_RE` (`scripts/ci_smoke.py:68`, checked :112-122) | the 10 migrations, all named 20260702000100-20260704001000 (verified via `$ ls supabase/migrations/` → 12 files) |
+| 3 | `supabase/migrations/*.sql` inventory is non-empty AND every basename is timestamp-prefixed, `_MIGRATION_NAME_RE` (`scripts/ci_smoke.py:68`, checked :112-122) | the 14 migrations, all named 20260702000100-20260707000200 (verified via `$ ls supabase/migrations/ | wc -l` → 14) |
 | 4 | DDL pins in the single `*_trust_evidence.sql`: tokens content_sha256, prev_hash, chain_hash, pg_advisory_xact_lock (`scripts/ci_smoke.py:138-141`; helper :126-136) | columns at `supabase/migrations/20260702000600_trust_evidence.sql:7-9`; lock call :54 |
 | 5 | DDL pins in the single `*_biz_metric_views.sql`: tokens commission_revenue, operating_profit, bep_ratio (`scripts/ci_smoke.py:142-145`) | `supabase/migrations/20260702000500_biz_metric_views.sql:37`, :43, :56 |
 | 6 | `docs/MANUAL.md` exists and carries a real Last-verified stamp, `_MANUAL_STAMP_RE` (`scripts/ci_smoke.py:65`, checked :147-157) | stamp at `docs/MANUAL.md:513` |
@@ -367,4 +367,4 @@ runs the script itself at session start.
 
 ---
 
-*Last verified: 2026-07-04 @ f5971b6*
+*Last verified: 2026-07-07 @ 43c9fd5*
