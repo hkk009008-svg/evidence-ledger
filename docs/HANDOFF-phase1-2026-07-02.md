@@ -1,7 +1,8 @@
 # HANDOFF — Phase 1 (2026-07-02; rewritten 2026-07-03 late session — T15/T16 complete, final review + fix waves landed, T14 owner gate is the next stop)
 
 **Remote:** https://github.com/hkk009008-svg/evidence-ledger (PRIVATE; owner-authorized
-creation). Branches `main` (spec baseline) and `phase1-foundation` (all work).
+creation). Branches `main` (spec baseline; since 2026-07-04 also carries the
+merged Phase 1 + governance work — see UPDATE) and `phase1-foundation` (all work).
 
 **UPDATE (2026-07-07):** the phase1-foundation → main merge this handoff frames
 as a future step (resume step 4 below) LANDED 2026-07-04 at a5fb526 ("merge:
@@ -10,9 +11,11 @@ Phase 1 + governance"), and that merge already carries T14 agenda items 2
 source-aware views), and 7 (e388576) — verified via
 `git merge-base --is-ancestor <sha> a5fb526` for each. `main` is therefore no
 longer the bare spec baseline. Work continues post-merge on `phase1-foundation`
-(governance-binding fills 26262ce, 8dcfe5c). Still owner-gated: agenda items
-1/3/4/5, item 6's real-data import + reconciliation sign-off, and the workbook
-location question. Dated notes on the affected items below.
+(governance-binding fills 26262ce, 8dcfe5c). Item 5 was also adjudicated
+2026-07-04 — the owner's Q1–Q4 decisions are encoded in d87f2eb's commit body.
+Still owner-gated: agenda items 1/3/4, item 6's real-data import +
+reconciliation sign-off, and the workbook location question. Dated notes on
+the affected items below.
 
 **Read first:** spec `docs/superpowers/specs/2026-07-02-evidence-ledger-design.md`
 (approved by owner) → plan `docs/superpowers/plans/2026-07-02-phase1-foundation.md`
@@ -33,7 +36,7 @@ posture probes +2, final-review fix tests +13, KRW tests +3).
 | T15 iOS scaffold | **complete** — c0ebc80 + review fix 3a0adef (session-driven auth: .signedOut flips isAuthenticated); 3-lens review + re-review approved; interactive login verified on iPhone 17 Pro sim |
 | T16 read-only browse | **complete** — 2810c08; 3-lens review incl. live-integration payload check approved; browse/detail/PPL verified live on sim with fixture data |
 | Final whole-branch review | **done** — Codex (148k tokens) + 5-lens workflow (12 agents, 945k tokens). Runtime unanimously green. 4 import defects + 2 display must-fixes confirmed → fix waves 335b9ec (ios, re-review APPROVED) + 548d07b (import, re-review + narrow Codex GO-flip: check ledger tail for final verdicts) + docs 428ad42 |
-| T14 real import | **OWNER GATE — the next step** (7-item agenda below; 2026-07-04: items 2 and 7 landed, item 6's load lane built — see dated notes in the agenda) |
+| T14 real import | **OWNER GATE — the next step** (7-item agenda below; 2026-07-04: items 2 and 7 landed, item 5 adjudicated, item 6's load lane built — see dated notes in the agenda) |
 | T16 Step 6 acceptance run | owner-gated, rides T14 |
 
 ## Trust surface (verified state)
@@ -90,6 +93,10 @@ posture probes +2, final-review fix tests +13, KRW tests +3).
 5. Agency-source questions (analysis doc §8): 비용 unit (만원?), 루템 identity,
    product mapping 알부민/PS/PS MAX/마그네슘 → canonical `biz.products`,
    cross-month package deals' `period_month` (interacts with item 4).
+   ADJUDICATED 2026-07-04: owner decisions Q1–Q4 encoded in d87f2eb — 비용
+   unit 만원 ×10,000 → KRW; 루템 = our vendor/manufacturer; 알부민/PS/PS MAX/
+   마그네슘 = four distinct canonical products; cross-month packages → one
+   placement at the first air month (member air dates kept via allocations).
 6. Agency real import + cross-source cost reconciliation sign-off. NOTE: no
    agency→DB load path exists yet by design (T17 is propose-only) — building
    the load lane is part of this item once adjudicated.
