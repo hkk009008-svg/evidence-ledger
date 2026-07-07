@@ -34,7 +34,7 @@ passing as xfail forever. Match the assertion to the fix's contract:
 
 ## Trap 2 — the lock column is the MODULE, not the wave number
 The cross-cutting lock for a shared file is one per **module across all waves**
-(e.g. `W2-<entrypoint>.py.lock` — the `W2` is just the column name; it does NOT
+(e.g. `W2-import__run_import.py.lock` — the `W2` is just the column name; it does NOT
 mean "wave 2 only"). Claim / release by module, not by wave. See
 `coordination/bin/claim-lock` and `coordination/bin/release-lock`. For a
 same-commit-as-GO release, `git rm` the lock manually in the GO commit

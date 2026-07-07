@@ -260,8 +260,9 @@ registry table above → candidate row removed from this section.
 
 - **Refines:** Rule #13 (symmetric-endpoint audit discipline; codified
   `8ab0bbb`).
-- **N=1 instance:** Lane V #10 (cycle 11; mid-cycle); audit on
-  `<PROJECT>_AUTO_APPROVE_<ACTION>` flag emergence raised a nuance the
+- **N=1 instance:** Lane V #10 (cycle 11; mid-cycle); audit on an
+  origin-repo `AUTO_APPROVE` flag emergence (origin-repo evidence; see
+  hkk009008-svg/governance-os PROTOCOL-RULES-LOG) raised a nuance the
   current Rule #13 wording elides: when the audit IS complete but the
   disposition decision is the gap (mirror vs. defer vs. document), the
   rule's "audit + symmetric fold OR follow-up issue" language doesn't
@@ -340,7 +341,8 @@ registry table above → candidate row removed from this section.
   `8ab0bbb`). Possible scope-refinement at codification time.
 - **N=1 instance:** Cycle-12 Lane V #12 I1 — IMPORTANT-advisory
   ValidationError-swallow at 2 broad-A helper-function caller sites in
-  `<entrypoint>.py` <ref>. The audit on the helper-function
+  the origin repo's main entrypoint module (origin-repo evidence; see
+  hkk009008-svg/governance-os PROTOCOL-RULES-LOG). The audit on the helper-function
   migration surfaced caller-side transitive concerns. Operator's
   parallel Lane V #13 transitive audit on broad-B route-handler
   migration (14/15 clean) demonstrates the failure mode is
@@ -401,8 +403,9 @@ registry table above → candidate row removed from this section.
   survives ≥2 cycle handoffs unverified, then is found materially
   false (not merely refined) at re-verification. Watch cycle-15+
   carry-forward chains; specifically watch for any current carry-forward
-  (a GPU compute pod state, `<entrypoint>.py` LoC, the main orchestrator module LoC,
-  a key UI component LoC) whose re-verification at handoff-receipt
+  (a GPU compute pod state, the origin repo's HTTP entrypoint module LoC, the
+  main orchestrator module LoC, a key UI component LoC) whose re-verification
+  at handoff-receipt
   time produces a materially different answer than the inheriting
   handoff asserts. The 4 remaining N=1 candidates above (#1/#3/#4/#5)
   do NOT count as N=2 emergence for #7 — they have explicit re-audit
@@ -536,11 +539,12 @@ during director's substrate work covers: cycle-13's open candidates
   carry-forward retired at `dbcde8b` (cycle-14 entry) after 4-cycle
   inheritance (cycle-10 → 14). **Scope clarification surfaced
   during cycle-14 POST-ROADMAP refresh (`69202da`):** state-of-
-  affairs LoC claims (the main orchestrator module <ref> inherited 4 cycles
+  affairs LoC claims (the main orchestrator module LoC inherited 4 cycles
   in POST-ROADMAP doc cycle-9 → cycle-13 unchanged; the HTTP entrypoint module
-  <ref> inherited 1 cycle in cycle-13 handoff; a key UI component
-  <ref> inherited 1 cycle in cycle-13 handoff) drifted from actual
-  values (see <ref>). **These drifts are Rule #1 violations
+  LoC inherited 1 cycle in cycle-13 handoff; a key UI component LoC inherited
+  1 cycle in cycle-13 handoff) drifted from actual values (origin-repo
+  evidence; see hkk009008-svg/governance-os PROTOCOL-RULES-LOG). **These
+  drifts are Rule #1 violations
   (claims without verification output), NOT Candidate #7 instances
   per scope clarification.** Candidate #7's scope is *operational
   carry-forwards* (open tasks / open decisions / open hypotheses
@@ -681,23 +685,31 @@ shipped Sessions 7, 8, 9, Monitor.tsx wiring, P3-1 audit, P4-3 product design
 
 ### R-SKILL — project-skill load triggers (2026-06-12, operator ship)
 
-**Mechanism:** CLAUDE.md/AGENTS.md rule block — invoke `<domain-skill>`
-before authoring/reviewing/debugging domain-graph code or configuration, and
-`<domain-skill>` before pipeline-level design work; when a
-skill prior shapes a verdict, name it in the work product.
+**Mechanism:** CLAUDE.md/AGENTS.md rule block — invoke the matching project
+skill before authoring/reviewing/debugging domain-specific subsystem code or
+configuration, and before pipeline-level design work; when a skill prior
+shapes a verdict, name it in the work product.
 
-<!-- TODO(<PROJECT>): add this project's domain-skill triggers -->
-**Empirical basis:** <ref> GO/NO-GO verdicts on a domain-graph subsystem were
-shaped by `<domain-skill>` priors (documented single-instance constraint →
-identity blending is the expected dual-chain failure mode → a measurable
-pass/fail criterion; a documented escape-hatch parameter became the recorded
-Pass-B direction). The priors only entered the review because the operator
-happened to have the skill loaded — the user asked whether both seats use it
-(<ref>); operator offered codification; user approved
+**evidence-ledger domain-skill triggers:** the repo ships one project skill —
+`create-regression-pin` (.claude/skills/create-regression-pin/SKILL.md);
+invoke it before authoring any strict-xfail regression pin in tests/unit.
+No domain-graph skill exists yet; when a Phase-2 subsystem gains one, add its
+trigger here in the same commit that lands the skill.
+
+**Empirical basis (origin-repo evidence; see hkk009008-svg/governance-os
+PROTOCOL-RULES-LOG):** origin-repo GO/NO-GO verdicts on a domain-graph
+subsystem were shaped by a domain-skill's priors (documented single-instance
+constraint → identity blending is the expected dual-chain failure mode → a
+measurable pass/fail criterion; a documented escape-hatch parameter became
+the recorded Pass-B direction). The priors only entered the review because
+the operator happened to have the skill loaded — the user asked whether both
+seats use it (origin-repo evidence; see hkk009008-svg/governance-os
+PROTOCOL-RULES-LOG); operator offered codification; user approved
 ("proceed with recommendation"). Shipped with the same commit: the skill's
-integration section re-synced against live code (domain-graph node count <ref>;
-compute host updated to current provider; production parameter table
-re-snapshotted from `<PROJECT>` workflow templates; max-tier graph documented).
+integration section re-synced against live code (origin-repo domain-graph
+node count; compute host updated to current provider; production parameter
+table re-snapshotted from the origin repo's workflow templates; max-tier
+graph documented).
 
 **Beneficiary (per Rule #11): `both` seats + user** — verdicts grounded in
 documented subsystem semantics rather than recall, on both authoring and reviewing
@@ -718,8 +730,9 @@ items surfaced by the 2026-06-11/12 sessions; plan
   unreviewed script carried the F1 fee-respend defect (`3a589da`
   guard). Beneficiary: both + user (fee protection).
   Enforcement: SOFT
-- **R-MEASURE** — basis: <ref> verdict numbers were REPL-only
-  (operator Lane V <ref>, disposed `b91c6c9`; a domain metric scorer queued
+- **R-MEASURE** — basis (origin-repo evidence; see hkk009008-svg/governance-os
+  PROTOCOL-RULES-LOG): verdict numbers were REPL-only
+  (operator Lane V, disposed `b91c6c9`; a domain metric scorer queued
   wave-2 is the instance). Beneficiary: both + user
   (reproducible records).
   Enforcement: SOFT

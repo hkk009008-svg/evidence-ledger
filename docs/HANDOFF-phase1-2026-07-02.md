@@ -3,6 +3,17 @@
 **Remote:** https://github.com/hkk009008-svg/evidence-ledger (PRIVATE; owner-authorized
 creation). Branches `main` (spec baseline) and `phase1-foundation` (all work).
 
+**UPDATE (2026-07-07):** the phase1-foundation → main merge this handoff frames
+as a future step (resume step 4 below) LANDED 2026-07-04 at a5fb526 ("merge:
+Phase 1 + governance"), and that merge already carries T14 agenda items 2
+(cb0909b), 6's load-lane build (d87f2eb, merged 731866c with ADR-002
+source-aware views), and 7 (e388576) — verified via
+`git merge-base --is-ancestor <sha> a5fb526` for each. `main` is therefore no
+longer the bare spec baseline. Work continues post-merge on `phase1-foundation`
+(governance-binding fills 26262ce, 8dcfe5c). Still owner-gated: agenda items
+1/3/4/5, item 6's real-data import + reconciliation sign-off, and the workbook
+location question. Dated notes on the affected items below.
+
 **Read first:** spec `docs/superpowers/specs/2026-07-02-evidence-ledger-design.md`
 (approved by owner) → plan `docs/superpowers/plans/2026-07-02-phase1-foundation.md`
 (kept in sync with all review-mandated fixes; NOTE: a structural corruption —
@@ -22,7 +33,7 @@ posture probes +2, final-review fix tests +13, KRW tests +3).
 | T15 iOS scaffold | **complete** — c0ebc80 + review fix 3a0adef (session-driven auth: .signedOut flips isAuthenticated); 3-lens review + re-review approved; interactive login verified on iPhone 17 Pro sim |
 | T16 read-only browse | **complete** — 2810c08; 3-lens review incl. live-integration payload check approved; browse/detail/PPL verified live on sim with fixture data |
 | Final whole-branch review | **done** — Codex (148k tokens) + 5-lens workflow (12 agents, 945k tokens). Runtime unanimously green. 4 import defects + 2 display must-fixes confirmed → fix waves 335b9ec (ios, re-review APPROVED) + 548d07b (import, re-review + narrow Codex GO-flip: check ledger tail for final verdicts) + docs 428ad42 |
-| T14 real import | **OWNER GATE — the next step** (7-item agenda below) |
+| T14 real import | **OWNER GATE — the next step** (7-item agenda below; 2026-07-04: items 2 and 7 landed, item 6's load lane built — see dated notes in the agenda) |
 | T16 Step 6 acceptance run | owner-gated, rides T14 |
 
 ## Trust surface (verified state)
@@ -68,6 +79,8 @@ posture probes +2, final-review fix tests +13, KRW tests +3).
 2. `entity_aliases.entity_id` has no FK (polymorphic over 4 tables) — orphaned
    alias resolves to a dangling id (contained by downstream FKs at record_slot).
    Options: validation trigger / append-only entity rule / accept.
+   LANDED 2026-07-04: the validation-trigger option shipped (cb0909b) —
+   dangling entity_id now fails loud.
 3. Spec §9 "rate bounds per commission model" narrowed to flat
    `commission_rate ≤ 1` — per-model bounds are a business-rule decision.
 4. Formula-hypothesis items: 정액 NULL P&L rows, net-basis B.E.P vs gross
@@ -80,10 +93,15 @@ posture probes +2, final-review fix tests +13, KRW tests +3).
 6. Agency real import + cross-source cost reconciliation sign-off. NOTE: no
    agency→DB load path exists yet by design (T17 is propose-only) — building
    the load lane is part of this item once adjudicated.
+   UPDATE 2026-07-04: the load lane is BUILT (d87f2eb; merged 731866c with
+   ADR-002 source-aware views) — the real-data import + reconciliation
+   sign-off remains owner-gated.
 7. **Provenance footer contradiction (from final review):** spec prose wants
    `source`/`entered_by` on the detail screen; shipped footer is the §4.1
    disclaimer; `biz.slot_pnl` doesn't project those columns. Either extend the
    Task-7 view + SlotPnl + footer, or amend the spec.
+   LANDED 2026-07-04: the extend option shipped (e388576) — slot_pnl projects
+   source/entered_by and the detail footer renders provenance.
 
 Also: confirm where the canonical agency workbook (`TalkFile_루템 편성 공유.xlsx`,
 SHA-256 `7db343a6…39c39`) lives — the Downloads copy disappeared 2026-07-03.
@@ -109,9 +127,12 @@ month labels "2026년 01월", empty-state/loading polish.
    `SIM_DEVICE="iPhone 17 Pro" scripts/ci_local.sh` for the full lane (no plain
    "iPhone 17" device exists on this machine).
 3. T14 owner gate (agenda above) — includes the T16 Step 6 acceptance run and
-   possibly a formula migration + re-import, then the agency load lane.
+   possibly a formula migration + re-import, then the agency load lane
+   (lane BUILT 2026-07-04, d87f2eb — what rides here now is its real-data run).
 4. After T14: merge decision for phase1-foundation → main
    (superpowers:finishing-a-development-branch), then Phase 2 planning.
+   DONE 2026-07-04, ahead of the full T14 gate: merged at a5fb526 (see UPDATE
+   at top). Remaining after T14: Phase 2 planning.
 
 ## Environment cautions
 

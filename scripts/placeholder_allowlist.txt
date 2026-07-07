@@ -6,10 +6,8 @@
 #
 # Shrink history: 2026-07-03 doctrine binding removed AGENTS.md / CLAUDE.md /
 # DECISIONS.md; 2026-07-04 presence-README rewrite removed it; 2026-07-04
-# truth-doc fill removed ARCHITECTURE.md / OPERATIONS.md.
+# truth-doc fill removed ARCHITECTURE.md / OPERATIONS.md; 2026-07-07 skeleton
+# fill removed core.md / PROTOCOL-RULES-LOG.md / claim-lock / SKILL.md (4
+# real fills — repo now fully bound except the intentional test fixture).
 # Each remaining entry verified to still contain >=1 token via grep.
-.claude/skills/create-regression-pin/SKILL.md
-coordination/bin/claim-lock
-docs/PROTOCOL-RULES-LOG.md
-docs/protocol/claude/core.md
 tests/unit/test_check_placeholders.py  # intentional: raw tokens are this test's fixture data
