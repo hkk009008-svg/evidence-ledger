@@ -1,3 +1,5 @@
+import json
+
 import psycopg
 import pytest
 
@@ -34,13 +36,55 @@ def test_authenticated_can_select_but_never_write(db):
         db.execute("RESET ROLE")
 
 
-def test_authenticated_cannot_execute_write_rpcs(db):
+def test_authenticated_can_execute_only_entry_rpcs(db):
+    db.execute("INSERT INTO biz.channels(code,name_ko) VALUES ('NS','NS홈쇼핑')")
+    db.execute("INSERT INTO biz.products(name_ko) VALUES ('테스트상품A')")
     db.execute("SET ROLE authenticated")
+    db.execute(
+        "SELECT set_config('request.jwt.claim.sub', '11111111-1111-4111-8111-111111111111', false)"
+    )
+    db.execute(
+        "SELECT set_config('request.jwt.claims', %s, false)",
+        (json.dumps({
+            "sub": "11111111-1111-4111-8111-111111111111",
+            "email": "owner1@example.test",
+        }),),
+    )
     try:
+        slot = db.execute(
+            "SELECT biz.record_slot(%s::jsonb)",
+            (json.dumps({
+                "broadcast_date": "2026-08-05",
+                "channel_code": "NS",
+                "product_name_ko": "테스트상품A",
+                "source": "form",
+                "entered_by": "위조된입력자",
+            }),),
+        ).fetchone()[0]
+        assert slot["id"]
+        result = db.execute(
+            "SELECT biz.record_result(%s::jsonb)",
+            (json.dumps({
+                "slot_id": slot["id"],
+                "stage": "provisional",
+                "gross_amount": 100,
+                "net_amount": 90,
+                "source": "form",
+                "entered_by": "위조된입력자",
+            }),),
+        ).fetchone()[0]
+        assert result["id"]
+
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            db.execute("SELECT biz.record_slot('{}'::jsonb)")
+            db.execute("SELECT biz.resolve_channel('NS')")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            db.execute("SELECT biz.resolve_product('테스트상품A')")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            db.execute("INSERT INTO biz.channels(code,name_ko) VALUES ('GS','GS홈쇼핑')")
     finally:
         db.execute("RESET ROLE")
+        db.execute("SELECT set_config('request.jwt.claim.sub', '', false)")
+        db.execute("SELECT set_config('request.jwt.claims', '', false)")
 
 
 def test_anon_sees_nothing(db):

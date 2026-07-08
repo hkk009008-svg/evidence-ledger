@@ -318,3 +318,32 @@ that token load as channel-less placements with no slot allocation.
   alias refresh) and `import/tests/test_agency_load.py` (four live-DB seam
   tests + the retained no-PPL-name rollback test). No migration — the seam
   needed none.
+
+## ADR-007: Phase 2 client write path uses exactly two auth-stamped RPCs (2026-07-08)
+
+**Status:** Accepted
+
+**Context:**
+Phase 1 deliberately kept authenticated clients SELECT-only: tables had RLS +
+SELECT grants, direct INSERT/UPDATE/DELETE was revoked, and `record_slot` /
+`record_result` EXECUTE was not granted. Phase 2's system-of-record acceptance
+requires in-app entry of a real week's broadcasts, but the trust fence still
+requires clients to avoid table writes and avoid client-supplied provenance.
+
+**Decision:**
+Expose exactly two mutation surfaces to role `authenticated`:
+`biz.record_slot(jsonb)` and `biz.record_result(jsonb)`. Migration
+`20260708000100_entry_write_path.sql` recreates both as SECURITY DEFINER with a
+fixed `search_path`, stamps authenticated writes from Supabase auth identity
+(`auth.jwt()->>'email'`, falling back to `auth.uid()`), and forces
+`source='form'` when an auth identity is present. Resolver helpers and tables
+remain ungranted; imports/service-role calls keep the existing payload-driven
+`source='excel_import'` and `entered_by` behavior.
+
+**Consequences:**
+- The iOS app can gain entry forms without receiving table mutation grants.
+- Spoofed `entered_by` and `source` fields from authenticated clients are ignored.
+- The RLS/grant pin changed from "no write RPC execute" to "only these two
+  entry RPCs execute"; direct table writes and resolver RPCs stay denied.
+- Regression coverage lives in `db/tests/test_entry_write_path.py` and the
+  flipped pin in `db/tests/test_rls_grants.py`.

@@ -6,7 +6,7 @@
 > this file disagree about a fact, this file wins. Fix staleness in the same
 > commit that exposes it.
 
-*Last verified: 2026-07-08 @ dcba8c9*
+*Last verified: 2026-07-08 @ 0aff135*
 
 ---
 
@@ -17,12 +17,12 @@ P&L decisions. The two owners record broadcast slots and results, PPL contracts,
 payments, and allocations; the database derives every P&L metric in exactly one
 place (two SQL views). The design is trust-first: business truth lives in an
 append-only Postgres store behind RLS/grant fences, every import run is bound
-into a server-side hash-chained evidence ledger (`trust.evidence`), the iOS
-client is SELECT-only by construction and by grant, and the Excel-history import
-pipeline turns every silently-dropped or ambiguous source row into a loud,
-evidence-bound anomaly. This tree carries the Phase-1 product (GO at `1b6d096`,
-see `DECISIONS.md:38`) plus the adopted governance kit — fail-closed gates,
-hooks, and CI (commits `fee5207`..`dd23c2b`, ADR-001).
+into a server-side hash-chained evidence ledger (`trust.evidence`), clients can
+SELECT and may mutate only through two auth-stamped entry RPCs, and the
+Excel-history import pipeline turns every silently-dropped or ambiguous source
+row into a loud, evidence-bound anomaly. This tree carries the Phase-1 product
+(GO at `1b6d096`, see `DECISIONS.md:38`) plus the adopted governance kit —
+fail-closed gates, hooks, and CI (commits `fee5207`..`dd23c2b`, ADR-001).
 
 ---
 
@@ -41,7 +41,7 @@ Excel sources (gitignored; NEVER committed)
              Supabase local stack (Docker): Postgres 54322 / PostgREST+GoTrue 54321
                ├─ biz.*            10 tables + views slot_pnl, ppl_monthly (single formula source)
                └─ trust.evidence   append-only, server-side hash chain
-                                                │ SELECT-only (RLS + grants; 2 seeded users)
+                                                │ SELECT + two auth-stamped entry RPCs (RLS + grants; 2 seeded users)
                                                 ▼
                      ios/EvidenceLedger — SwiftUI app (방송 / PPL tabs)
 
@@ -58,8 +58,8 @@ Excel sources (gitignored; NEVER committed)
 | Path | Role |
 |------|------|
 | `import/` | Python import pipeline: 2 pure parsers, 2 loaders (internal + agency), merge-checklist, reconciler, orchestrator, profiler, measurement instrument (+ `import/tests/`, 124 tests) |
-| `supabase/` | Schema source of truth: 14 migrations in `supabase/migrations/` + `supabase/config.toml` (local-stack posture pins) |
-| `db/` | `db/tests/` — 56 pytest tests against a live local stack via per-test scratch databases |
+| `supabase/` | Schema source of truth: 15 migrations in `supabase/migrations/` + `supabase/config.toml` (local-stack posture pins) |
+| `db/` | `db/tests/` — 60 pytest tests against a live local stack via per-test scratch databases |
 | `ios/` | `ios/EvidenceLedger/` — XcodeGen project, SwiftUI sources, 7 XCTest model/format tests |
 | `scripts/` | Governance gate scripts + shell harness (`db_test.sh`, `import_test.sh`, `ci_local.sh`, `seed_users.sh`) |
 | `tests/` | `tests/unit/` — 49 tests (gate scripts + the cross-source reconciliation instrument) |
@@ -96,7 +96,7 @@ Excel sources (gitignored; NEVER committed)
 | `BroadcastListModel` | `ios/EvidenceLedger/Sources/Features/Broadcasts/BroadcastListModel.swift:4-15` | @Observable slot_pnl fetch + by-month grouping |
 | `SlotPnl` | `ios/EvidenceLedger/Sources/Models/SlotPnl.swift:3-60` | 24-field mirror of view biz.slot_pnl (20 base + 4 provenance) |
 | `KRW` | `ios/EvidenceLedger/Sources/Models/SlotPnl.swift:62-94` | Compact 만원/억원 formatter (signed/unsigned rules) |
-| `db` | `db/tests/conftest.py:15` | Per-test scratch-database fixture (create → migrate → drop WITH (FORCE)) |
+| `db` | `db/tests/conftest.py:39` | Per-test scratch-database fixture (create → migrate → drop WITH (FORCE)) |
 | `_project_smoke` | `scripts/ci_smoke.py:71` | Hermetic project-runtime smoke (§N contract) |
 | `arch_freshness_violation` | `scripts/check_arch_freshness.py:45` | Pure gate fn: body change without a Last-verified bump |
 | `check_line_anchors` | `scripts/check_doc_claims.py:968` | file:line anchor verifier used by the doc-claims gate |
@@ -112,7 +112,7 @@ Excel sources (gitignored; NEVER committed)
 one place; the evidence chain is computed server-side and can never fork; the
 client role can read everything and write nothing.
 
-Schema source of truth = the 14 timestamp-prefixed migrations in
+Schema source of truth = the 15 timestamp-prefixed migrations in
 `supabase/migrations/` (applied in sorted order by every test harness). Fences,
 each with its ground truth:
 
@@ -123,20 +123,21 @@ each with its ground truth:
 - **One root per slot** — partial unique index `one_root_result_per_slot` on (slot_id) WHERE supersedes_id IS NULL (`supabase/migrations/20260702000300_biz_broadcasts.sql:42-43`); a second root would give latest_results two heads and double-count P&L (comment :40-41). Violations surface as a unique-violation error, not a Korean RPC message.
 - **Same-slot supersede only** — BEFORE INSERT trigger raises on cross-slot supersedes (`supabase/migrations/20260702000300_biz_broadcasts.sql:62-79`; rationale :60-61). Head-of-chain view `biz.latest_results` (:82-87).
 - **Alias targets must exist** — BEFORE INSERT OR UPDATE trigger `entity_aliases_validate_target` validates `entity_id` against the table named by `entity_type`; a dangling alias fails loud with a Korean raise_exception; the separate unknown-entity_type fence uses errcode check_violation to match the column CHECK's error class (`supabase/migrations/20260704000100_alias_validation_trigger.sql:7-34`; T14 item-2 owner decision; pinned by `db/tests/test_alias_validation.py`, 14 tests incl. UPDATE-path coverage for all 4 entity_types).
-- **SELECT-only client** — RLS enabled on all 11 tables (`supabase/migrations/20260702000800_rls_grants.sql:5-15`); a single `read_authenticated` FOR SELECT policy looped over all 11 (:18-29; one shared workspace, two equal readers :17); usage + SELECT granted to authenticated (:31-34); INSERT/UPDATE/DELETE explicitly revoked from authenticated (:37-38); nothing granted to anon (:36). Pinned by `db/tests/test_rls_grants.py:12` (RLS everywhere), :24 (select-never-write), :37 (no RPC execute), :46 (anon sees nothing).
-- **Write-path lockdown** — the only write paths are `record_slot` (`supabase/migrations/20260702000700_biz_rpcs.sql:26-67`) and `record_result` (:69-94); EXECUTE revoked from public on both plus the resolvers (:97-100). Tiered validation: warnings are HARD errors for source='form', warn-only for 'excel_import' (:43-51 slots — commission_rate > 1, target_amount <= 0; :76-82 results — net > gross). Unknown channel/product is a HARD error always, Korean message (:35-40).
+- **Authenticated table fence** — RLS enabled on all 11 tables (`supabase/migrations/20260702000800_rls_grants.sql:5-15`); a single `read_authenticated` FOR SELECT policy looped over all 11 (:18-29; one shared workspace, two equal readers :17); usage + SELECT granted to authenticated (:31-34); INSERT/UPDATE/DELETE explicitly revoked from authenticated (:37-38); nothing granted to anon (:36). Pinned by `db/tests/test_rls_grants.py:14` (RLS everywhere), :26 (select-never-write), :39 (only entry RPCs execute; resolvers and table INSERT still fail), :90 (anon sees nothing).
+- **Write-path lockdown plus Phase-2 entry grant** — the only write paths are `record_slot` (`supabase/migrations/20260702000700_biz_rpcs.sql:26-67`) and `record_result` (:69-94). Migration 15 recreates both as SECURITY DEFINER with `set search_path = biz, trust, pg_temp` (`supabase/migrations/20260708000100_entry_write_path.sql:12-16`, :60-64), stamps authenticated writes with `auth.jwt()->>'email'` / `auth.uid()` via `_entry_identity` (:5-10, :20-22, :66-68), forces authenticated `source='form'`, grants EXECUTE only on those two RPCs to `authenticated` (:92-98), and keeps `resolve_channel` / `resolve_product` ungranted (:94-95). Pinned by `db/tests/test_entry_write_path.py:64-127`.
 - **Explicit resolution precedence** — `resolve_channel` / `resolve_product` order canonical (prec 0) before approved alias (prec 1) via ORDER BY prec LIMIT 1 (`supabase/migrations/20260702000700_biz_rpcs.sql:8-24`); UNION ALL without ORDER BY has no cross-branch guarantee — a planner flip could let an alias shadow the canonical row (comment :5-7).
 - **AI roles pre-staged, powerless** — nologin roles `ai_readonly` and `catalog_executor` created with existence guards (CREATE ROLE is cluster-level, not idempotent across scratch DBs; `supabase/migrations/20260702000100_schemas_roles.sql:10-17`), ZERO grants in Phase 1 (verified via `$ grep -rniE 'grant|revoke' supabase/migrations/*.sql | grep -iE 'ai_readonly|catalog_executor'` → exit 1, no matches). Phase-3 wiring is "a GRANT, not a migration ordering problem" (comment :7-9); intended shape at `docs/superpowers/specs/2026-07-02-evidence-ledger-design.md:133-137`.
 
-**Public interface:** the two RPCs above, the two views (§6), and plain SELECTs
-over `biz.*` / `trust.evidence` for the authenticated role.
+**Public interface:** plain SELECTs over `biz.*` / `trust.evidence` for the
+authenticated role, views (§6), and exactly two authenticated write RPCs:
+`biz.record_slot(jsonb)` and `biz.record_result(jsonb)`.
 
 **Sharp edges / known traps:**
 - pgcrypto is created in migration 1 (`supabase/migrations/20260702000100_schemas_roles.sql:2`) — the chain trigger's digest() calls depend on it.
 - `biz.broadcast_slots` deliberately has NO unique(channel, datetime): same-day rebroadcasts are legitimate (`supabase/migrations/20260702000300_biz_broadcasts.sql:21`).
 - Dropping the role existence guards in migration 1 breaks the scratch-DB harness on second run (roles are cluster-level; `supabase/migrations/20260702000100_schemas_roles.sql:10-17`).
 
-Test coverage: db suite = 56 tests, all green (verified via `$ .venv/bin/python -m pytest db/tests -q` — run from this worktree → `56 passed in 3.45s`). The `db` fixture creates `test_` + uuid12 per test, applies all migrations, DROPs WITH (FORCE) in finally (`db/tests/conftest.py:14-31`) — hermetic w.r.t. the default database.
+Test coverage: db suite = 60 tests, all green (verified via `$ /Users/hyungkoookkim/evidence-ledger/.venv/bin/python -m pytest db/tests -q` — run from this worktree → `60 passed in 4.72s`). The `db` fixture starts at `db/tests/conftest.py:39`, installs scratch Supabase auth helpers, creates `test_` + uuid12 per test, applies all migrations, and DROPs WITH (FORCE) in finally — hermetic w.r.t. the default database.
 
 ### §4.2 Import pipeline (Python, `import/`)
 
@@ -330,7 +331,7 @@ Auth posture is triple-pinned: `db/tests/test_auth_posture.py:53` (password logi
   max_rows = 1000 (`supabase/config.toml:18`), so iOS list views hit a hard
   ceiling there before any performance cliff.
 - Suite wall-times observed this session (informational, not thresholds):
-  db 56 tests ≈ 3.5s, import 124 ≈ 6.1s, unit 49 ≈ 0.3s.
+  db 60 tests ≈ 4.7s, import 124 ≈ 6.1s, unit 49 ≈ 0.3s.
 
 ---
 
@@ -358,10 +359,10 @@ the code:
 |---|----------------------|--------------|
 | 1 | every `import/*.py` pipeline module imports cleanly, by stem with `import/` on sys.path (`scripts/ci_smoke.py:82-99`) | the 9 production modules in §4.2 (`import/run_import.py`, both parsers, both loaders, merges, reconcile, profiler, measurement instrument) |
 | 2 | fixture generators `make_fixture` and `make_agency_fixture` exist and import (`scripts/ci_smoke.py:100-107`) | `import/tests/make_fixture.py`, `import/tests/make_agency_fixture.py` |
-| 3 | `supabase/migrations/*.sql` inventory is non-empty AND every basename is timestamp-prefixed, `_MIGRATION_NAME_RE` (`scripts/ci_smoke.py:68`, checked :112-122) | the 14 migrations, all named 20260702000100-20260707000200 (verified via `$ ls supabase/migrations/ | wc -l` → 14) |
+| 3 | `supabase/migrations/*.sql` inventory is non-empty AND every basename is timestamp-prefixed, `_MIGRATION_NAME_RE` (`scripts/ci_smoke.py:68`, checked :112-122) | the 15 migrations, all named 20260702000100-20260708000100 (verified via `$ find supabase/migrations -maxdepth 1 -name '*.sql' -print | wc -l` → 15) |
 | 4 | DDL pins in the single `*_trust_evidence.sql`: tokens content_sha256, prev_hash, chain_hash, pg_advisory_xact_lock (`scripts/ci_smoke.py:138-141`; helper :126-136) | columns at `supabase/migrations/20260702000600_trust_evidence.sql:7-9`; lock call :54 |
 | 5 | DDL pins in the single `*_biz_metric_views.sql`: tokens commission_revenue, operating_profit, bep_ratio (`scripts/ci_smoke.py:142-145`) | `supabase/migrations/20260702000500_biz_metric_views.sql:37`, :43, :56 |
-| 6 | `docs/MANUAL.md` exists and carries a real Last-verified stamp, `_MANUAL_STAMP_RE` (`scripts/ci_smoke.py:65`, checked :147-157) | stamp at `docs/MANUAL.md:513` |
+| 6 | `docs/MANUAL.md` exists and carries a real Last-verified stamp, `_MANUAL_STAMP_RE` (`scripts/ci_smoke.py:65`, checked :147-157) | stamp at `docs/MANUAL.md:596` |
 | 7 | auth posture in `supabase/config.toml`: `[auth]` enable_signup is false AND `[auth.email]` enable_signup is true (`scripts/ci_smoke.py:161-179`) | `supabase/config.toml:176` + :225 (the twice-burned regression, §7) |
 
 **Co-evolution contract:** a new smoke invariant lands as ONE commit that adds
@@ -371,4 +372,4 @@ runs the script itself at session start.
 
 ---
 
-*Last verified: 2026-07-08 @ dcba8c9*
+*Last verified: 2026-07-08 @ 0aff135*

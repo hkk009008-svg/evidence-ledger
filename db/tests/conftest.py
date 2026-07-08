@@ -11,6 +11,30 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 MIGRATIONS = sorted((REPO_ROOT / "supabase" / "migrations").glob("*.sql"))
 
 
+def _install_supabase_auth_helpers(conn):
+    conn.execute(
+        """
+        create schema if not exists auth;
+
+        create or replace function auth.jwt() returns jsonb
+        language sql stable as $$
+          select coalesce(nullif(current_setting('request.jwt.claims', true), '')::jsonb, '{}'::jsonb)
+        $$;
+
+        create or replace function auth.uid() returns uuid
+        language sql stable as $$
+          select nullif(
+            coalesce(
+              current_setting('request.jwt.claim.sub', true),
+              nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub'
+            ),
+            ''
+          )::uuid
+        $$;
+        """
+    )
+
+
 @pytest.fixture()
 def db():
     name = f"test_{uuid.uuid4().hex[:12]}"
@@ -21,6 +45,7 @@ def db():
     try:
         conn = psycopg.connect(dsn, autocommit=True)  # inside try: a failed connect must still drop the DB
         assert MIGRATIONS, "no migration files found — did Task 3 create them?"
+        _install_supabase_auth_helpers(conn)
         for mig in MIGRATIONS:
             conn.execute(mig.read_text())  # no params → multi-statement OK in psycopg3
         yield conn

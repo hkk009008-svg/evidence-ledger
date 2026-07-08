@@ -265,7 +265,7 @@ ignoring any client-supplied `entered_by`; `source` forced to `'form'` for
 authenticated callers (import lane keeps passing `excel_import` via the
 service-role DSN which bypasses PostgREST).
 
-- [ ] **Step 1: Write the failing db tests** in
+- [x] **Step 1: Write the failing db tests** in
       `db/tests/test_entry_write_path.py` (mirror the conftest/auth helpers
       used by `db/tests/test_rls_grants.py` for an authenticated PostgREST
       client):
@@ -296,9 +296,9 @@ def test_authenticated_cannot_execute_resolvers_or_tables_still(authed_client):
     assert r.status_code in (401, 403, 404)   # resolvers stay unexposed
 ```
 
-- [ ] **Step 2:** `scripts/db_test.sh` → the three new tests FAIL (403 on rpc;
+- [x] **Step 2:** `scripts/db_test.sh` → the three new tests FAIL (403 on rpc;
       capture output).
-- [ ] **Step 3: Migration** `supabase/migrations/20260708000100_entry_write_path.sql`:
+- [x] **Step 3: Migration** `supabase/migrations/20260708000100_entry_write_path.sql`:
 
 ```sql
 -- ADR-007: Phase 2 client write path — exactly two RPCs, auth-stamped.
@@ -321,17 +321,17 @@ grant execute on function biz.record_result(jsonb) to authenticated;
   Write the full function bodies in the migration (copy from
   `20260702000700_biz_rpcs.sql:26-94`, apply only the two changes above). Do
   NOT edit the old migration file — recreate the functions in the new one.
-- [ ] **Step 4:** Update the flipped pins in `db/tests/test_rls_grants.py`:
+- [x] **Step 4:** Update the flipped pins in `db/tests/test_rls_grants.py`:
       `test_authenticated_cannot_execute_write_rpcs` becomes
       `test_authenticated_can_execute_only_entry_rpcs` — asserts record_slot /
       record_result succeed AND any other function (resolve_channel,
       resolve_product) still fails; direct table INSERT still fails.
-- [ ] **Step 5:** `supabase migration up` then `scripts/db_test.sh` → all green
+- [x] **Step 5:** `supabase migration up` then `scripts/db_test.sh` → all green
       (baseline 56 + 3 new, minus/plus renames). Paste output.
-- [ ] **Step 6:** Same-commit docs: MANUAL.md promise 4 ("앱은 … 읽기만" →
+- [x] **Step 6:** Same-commit docs: MANUAL.md promise 4 ("앱은 … 읽기만" →
       "쓰기는 서명 RPC 두 개만, 입력자는 서버가 로그인 계정으로 기록"),
       ARCHITECTURE.md write-surface section, DECISIONS.md **ADR-007** (append).
-- [ ] **Step 7:** `.venv/bin/python scripts/ci_smoke.py` → OK. Commit:
+- [x] **Step 7:** `.venv/bin/python scripts/ci_smoke.py` → OK. Commit:
       `feat(db): ADR-007 Phase-2 client write path — entry RPC grants + auth stamping`
 - [ ] **Step 8:** Fresh read-only Codex verification (auth-posture change =
       important verification): re-derive grants/stamping/fence-pins from the
