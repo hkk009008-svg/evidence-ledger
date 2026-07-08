@@ -10,6 +10,7 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from load_staging import load  # noqa: E402
 from parse_workbook import BroadcastRow  # noqa: E402
+from db_setup import install_supabase_auth_helpers  # noqa: E402
 
 ADMIN_DSN = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -25,6 +26,7 @@ def fresh_conn():
     conn = None
     try:
         conn = psycopg.connect(dsn, autocommit=True)
+        install_supabase_auth_helpers(conn)
         for m in MIGRATIONS:
             conn.execute(m.read_text())
         yield conn

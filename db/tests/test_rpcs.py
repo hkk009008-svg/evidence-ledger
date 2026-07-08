@@ -69,6 +69,117 @@ def test_goforward_violation_warns_for_import_but_raises_for_form(db):
         )
 
 
+def test_form_rejects_nonpositive_target_qty(db):
+    _seed_entities(db)
+    with pytest.raises(psycopg.errors.RaiseException, match="입력 검증 실패"):
+        db.execute(
+            "SELECT biz.record_slot(%s::jsonb)",
+            (_slot_payload(target_qty=0, source="form"),),
+        )
+
+
+def test_near_duplicate_slot_warns_never_blocks(db):
+    _seed_entities(db)
+    first = db.execute(
+        "SELECT biz.record_slot(%s::jsonb)", (_slot_payload(source="form"),)
+    ).fetchone()[0]
+    out = db.execute(
+        "SELECT biz.record_slot(%s::jsonb)", (_slot_payload(source="form"),)
+    ).fetchone()[0]
+    assert first["id"] and out["id"]
+    assert any("근접 중복" in w for w in out["warnings"])
+
+
+def test_excel_import_source_only_warns_on_target_qty(db):
+    _seed_entities(db)
+    out = db.execute(
+        "SELECT biz.record_slot(%s::jsonb)",
+        (_slot_payload(target_qty=0, source="excel_import"),),
+    ).fetchone()[0]
+    assert out["id"]
+    assert any("target_qty" in w for w in out["warnings"])
+
+
+@pytest.mark.parametrize(
+    ("model", "limit"),
+    [
+        ("정률", 0.48),
+        ("반특", 0.45),
+        ("완특", 0.25),
+        ("직매입", 0.49),
+        ("반반특", 0.30),
+        ("정액", 0.15),
+    ],
+)
+def test_form_rejects_model_specific_commission_rate_upper_bounds(db, model, limit):
+    _seed_entities(db)
+    with pytest.raises(psycopg.errors.RaiseException, match="입력 검증 실패"):
+        db.execute(
+            "SELECT biz.record_slot(%s::jsonb)",
+            (
+                _slot_payload(
+                    commission_model=model,
+                    commission_rate=limit + 0.01,
+                    source="form",
+                ),
+            ),
+        )
+
+
+@pytest.mark.parametrize(
+    ("model", "limit"),
+    [
+        ("정률", 0.48),
+        ("반특", 0.45),
+        ("완특", 0.25),
+        ("직매입", 0.49),
+        ("반반특", 0.30),
+        ("정액", 0.15),
+    ],
+)
+def test_commission_rate_upper_bounds_accept_limit_and_null(db, model, limit):
+    _seed_entities(db)
+    at_limit = db.execute(
+        "SELECT biz.record_slot(%s::jsonb)",
+        (
+            _slot_payload(
+                commission_model=model,
+                commission_rate=limit,
+                source="form",
+            ),
+        ),
+    ).fetchone()[0]
+    null_rate = db.execute(
+        "SELECT biz.record_slot(%s::jsonb)",
+        (
+            _slot_payload(
+                broadcast_date="2026-01-03",
+                commission_model=model,
+                commission_rate=None,
+                source="form",
+            ),
+        ),
+    ).fetchone()[0]
+    assert at_limit["warnings"] == []
+    assert null_rate["warnings"] == []
+
+
+def test_excel_import_source_only_warns_on_model_specific_commission_rate(db):
+    _seed_entities(db)
+    out = db.execute(
+        "SELECT biz.record_slot(%s::jsonb)",
+        (
+            _slot_payload(
+                commission_model="완특",
+                commission_rate=0.26,
+                source="excel_import",
+            ),
+        ),
+    ).fetchone()[0]
+    assert out["id"]
+    assert any("commission_rate" in w and "완특" in w for w in out["warnings"])
+
+
 def test_record_result_net_gross_rule(db):
     _seed_entities(db)
     slot = db.execute(

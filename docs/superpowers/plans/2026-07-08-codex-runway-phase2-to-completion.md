@@ -344,7 +344,7 @@ grant execute on function biz.record_result(jsonb) to authenticated;
 `"근접 중복: 같은 채널·같은 날짜에 기존 편성 N건"`; hard-fails (source='form')
 on target_qty <= 0, per-model rate-bound violations (per the (d) ruling).
 
-- [ ] **Step 1: Failing tests** appended to `db/tests/test_rpcs.py`:
+- [x] **Step 1: Failing tests** appended to `db/tests/test_rpcs.py`:
 
 ```python
 def test_form_rejects_nonpositive_target_qty(db_conn):
@@ -365,7 +365,7 @@ def test_excel_import_source_only_warns_on_target_qty(db_conn):
 
   (`call_record_slot` / `VALID_FORM_SLOT` = the file's existing helpers; keep
   synthetic values.)
-- [ ] **Step 2:** Run → FAIL. **Step 3:** Migration
+- [x] **Step 2:** Run → FAIL. **Step 3:** Migration
       `20260708000200_entry_validations.sql` recreating `record_slot` with the
       added checks in the existing warning-accumulator pattern
       (biz_rpcs.sql:42-51): `target_qty <= 0` → warning; near-duplicate
@@ -375,7 +375,7 @@ def test_excel_import_source_only_warns_on_target_qty(db_conn):
       second array `v_notices` returned in `warnings` but not raising);
       per-model rate bounds exactly as ruled in 0.4(d) (if ruling = "generic
       suffices", record that in the migration comment and skip bounds).
-- [ ] **Step 4:** `scripts/db_test.sh` green; `ci_smoke.py` OK; import suite
+- [x] **Step 4:** `scripts/db_test.sh` green; `ci_smoke.py` OK; import suite
       `scripts/import_test.sh` green (the import lane calls the same RPCs —
       Rule #13: confirm excel_import rows still warn-not-fail). Commit:
       `feat(db): complete Phase-2 go-forward validations + near-duplicate notice`

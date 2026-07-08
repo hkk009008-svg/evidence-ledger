@@ -11,6 +11,7 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import make_fixture  # noqa: E402
 import run_import  # noqa: E402
+from db_setup import install_supabase_auth_helpers  # noqa: E402
 
 ADMIN_DSN = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -24,6 +25,7 @@ def fresh_db():
         admin.execute(f"CREATE DATABASE {name}")
     dsn = f"postgresql://postgres:postgres@127.0.0.1:54322/{name}"
     with psycopg.connect(dsn, autocommit=True) as conn:
+        install_supabase_auth_helpers(conn)
         for m in MIGRATIONS:
             conn.execute(m.read_text())
     yield name, dsn
