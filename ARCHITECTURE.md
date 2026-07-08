@@ -6,7 +6,7 @@
 > this file disagree about a fact, this file wins. Fix staleness in the same
 > commit that exposes it.
 
-*Last verified: 2026-07-08 @ 0aff135*
+*Last verified: 2026-07-08 @ 35dc478*
 
 ---
 
@@ -110,7 +110,8 @@ Excel sources (gitignored; NEVER committed)
 
 **Invariant:** business truth is append-only and derives its metrics in exactly
 one place; the evidence chain is computed server-side and can never fork; the
-client role can read everything and write nothing.
+client role has no direct table-write grants and may mutate only through the
+two auth-stamped entry RPCs.
 
 Schema source of truth = the 15 timestamp-prefixed migrations in
 `supabase/migrations/` (applied in sorted order by every test harness). Fences,
@@ -171,8 +172,8 @@ Test coverage: 124 tests — 91 hermetic (agency-parse 39 + workbook 12 + merges
 
 ### §4.3 iOS client (`ios/EvidenceLedger/`)
 
-**Invariant:** the app can authenticate and SELECT — nothing else. Zero mutation
-call sites (verified via `$ grep -rnE '\.(insert|update|delete|upsert|rpc)\(' ios/` → exit 1, no matches), and the DB enforces the same fence anyway (§4.1 grants).
+**Invariant:** the app can authenticate and SELECT today, with zero mutation
+call sites (verified via `$ grep -rnE '\.(insert|update|delete|upsert|rpc)\(' ios/` → exit 1, no matches). Future app writes must use the two server-stamped entry RPCs; the DB still denies direct table writes (§4.1 grants).
 
 - **Complete Supabase call-site inventory:** auth state stream (`ios/EvidenceLedger/Sources/EvidenceLedgerApp.swift:18`), `auth.signIn` (`ios/EvidenceLedger/Sources/Features/Auth/LoginView.swift:35`), SELECT biz.slot_pnl (`ios/EvidenceLedger/Sources/Features/Broadcasts/BroadcastListModel.swift:21-27`), SELECT biz.ppl_monthly (`ios/EvidenceLedger/Sources/Features/PPL/PplMonthlyView.swift:34-35`).
 - **Session-driven auth** — isAuthenticated is set ONLY by the authStateChanges for-await loop (`ios/EvidenceLedger/Sources/EvidenceLedgerApp.swift:16-21`); LoginView deliberately discards the signIn result (`ios/EvidenceLedger/Sources/Features/Auth/LoginView.swift:34-35`). Setting isAuthenticated directly in signIn() reintroduces the T15 bug (.signedOut no longer flips the UI back).
@@ -372,4 +373,4 @@ runs the script itself at session start.
 
 ---
 
-*Last verified: 2026-07-08 @ 0aff135*
+*Last verified: 2026-07-08 @ 35dc478*
