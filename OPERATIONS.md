@@ -78,7 +78,7 @@ template only, never read at runtime (`ios/EvidenceLedger/project.yml:14-18`).
 The runnable program is the import pipeline (the iOS app is run from Xcode after
 §2 step 6). Two lanes. Both are Python CLIs; run them from the repo root — the
 signed import writes its report CSVs to the **relative** path `data/reports/`
-(`import/run_import.py:364-365`; agency lane `:223-224`), so cwd matters.
+(`import/run_import.py:364-371` internal lane, agency lane `:223-227`), so cwd matters.
 
 ### Internal workbook lane — `import/run_import.py`
 
@@ -142,19 +142,26 @@ Behavior you must know before running pass 2:
 
 - An unsigned/undecided checklist row aborts before any DB work:
   `read_checklist` raises `ValueError` listing the undecided rows
-  (`import/propose_merges.py:72-76`, called at `import/run_import.py:301`).
+  (`import/propose_merges.py:72-76`, called at `import/run_import.py:301`
+  internal lane, `:122` agency lane).
 - Re-run guard: an advisory lock + pre-check on `(workbook_sha256, year)` against
   existing `trust.evidence` `import_root` rows blocks a duplicate import with
-  `재실행 차단: 동일 워크북이 이미 반영됨` (`import/run_import.py:322-333`). The guard
-  keys on exact file bytes — re-saving the workbook in Excel changes the sha and
-  will NOT be caught. `--propose-only` never checks the guard.
+  `재실행 차단: 동일 워크북이 이미 반영됨` (`import/run_import.py:322-333`). The
+  agency lane's twin is lane-wide: keyed `(workbook_sha256, snapshot_scope)` plus
+  a family-overlap block while agency-sourced rows are live (`:145-191`). Both
+  guards key on exact file bytes — re-saving the workbook in Excel changes the
+  sha and will NOT be caught. `--propose-only` never checks the guard.
 - Reject = full rollback: any loader reject prints `거부된 행 발생 — 전체 롤백` and
-  exits 1 inside the transaction (`import/run_import.py:349-351`).
+  exits 1 inside the transaction (`import/run_import.py:348-351` internal lane,
+  `:216-219` agency lane).
 - Dropped-row accounting is loud: a per-reason Korean warning is printed whenever
-  the parser dropped rows (`import/run_import.py:387-392`).
-- Every run writes 4 evidence rows (import_root, merge_checklist, import_report,
-  reconciliation_report) and 2 CSVs under `data/reports/`
-  (`import/run_import.py:339-381`) — see §8.
+  the parser dropped rows (`import/run_import.py:387-392`); kept-row coercions
+  for PPL amount annotations and derived-cell formula errors get separate loud
+  lines (`:393-405`).
+- Every internal-lane run writes 4 evidence rows (import_root, merge_checklist,
+  import_report, reconciliation_report) and 2 CSVs under `data/reports/`
+  (`import/run_import.py:339-381`); an agency run writes 3 (no
+  reconciliation_report) and 1 CSV (`:196-241`) — see §8.
 
 ### Agency 편성공유 lane — `import/parse_agency_schedule.py` (propose-only, no DB)
 
@@ -166,7 +173,8 @@ Behavior you must know before running pass 2:
 CLI: positional `workbook` + required `--out-dir` (`import/parse_agency_schedule.py:654-657`);
 writes `agency_merges.csv`, `agency_placements.csv`, `agency_anomalies.csv`
 (`import/parse_agency_schedule.py:671-678`). The module has no DB imports by
-design — the signed agency load lane is future work.
+design — the signed agency load is `run_import.py`'s `--agency-workbook` lane
+(above), landed as T14 item 6.
 
 ### Other entry points
 
@@ -238,33 +246,36 @@ Bare `pytest` runs ONLY `tests/` — the governance suite — per
 
 **Worktree caveat:** `scripts/db_test.sh:3-4`, `scripts/import_test.sh:3-4`, and
 `scripts/ci_local.sh:4-10` all resolve `.venv/bin/python` from their own repo
-root. Git worktrees have no `.venv`, so there the scripts fail with
-`.venv/bin/python: No such file or directory` (reproduced this session) — run
-the underlying pytest command with an explicit interpreter instead.
+root. Fresh git worktrees have no `.venv`, so there the scripts fail with
+`.venv/bin/python: No such file or directory` (reproduced 2026-07-04) — bootstrap
+a worktree-local `.venv` (§2 step 3) or run the underlying pytest command with an
+explicit interpreter instead.
 
 | Suite | Command | Expected | Status this session |
 |-------|---------|----------|---------------------|
-| db (live stack) | `.venv/bin/python -m pytest db/tests -q` (or `scripts/db_test.sh`) | 54 passed | **RAN** — `54 passed` (T14 items 2+7 added 16 tests incl. 4-type UPDATE alias coverage; item 6 added the cross-lane double-count pin) |
-| import (live stack; 67 hermetic + 25 live-DB) | `.venv/bin/python -m pytest import/tests -q` (or `scripts/import_test.sh`) | 92 passed | **RAN** — `92 passed in 4.85s` (T14 item 6 agency lane added 28) |
-| governance unit | `.venv/bin/python -m pytest tests/unit -q` | 47 passed | **RAN** — `47 passed in 0.22s` |
-| import hermetic only (no stack) | `.venv/bin/python -m pytest import/tests/test_parse_workbook.py import/tests/test_parse_agency_schedule.py import/tests/test_propose_merges.py -q` | 51 passed | **RAN** — `51 passed in 0.11s` |
+| db (live stack) | `.venv/bin/python -m pytest db/tests -q` (or `scripts/db_test.sh`) | 56 passed | **RAN** — `56 passed in 4.31s` |
+| import (live stack; 78 hermetic + 31 live-DB) | `.venv/bin/python -m pytest import/tests -q` (or `scripts/import_test.sh`) | 109 passed | **RAN** — `109 passed in 6.02s` (ADR-006 seams + checklist-coverage guard grew the suite from 92) |
+| governance unit | `.venv/bin/python -m pytest tests/unit -q` | 49 passed | **RAN** — `49 passed in 0.24s` |
+| import hermetic only (no stack; same 4 files as the CI import-hermetic job) | `.venv/bin/python -m pytest import/tests/test_parse_workbook.py import/tests/test_parse_agency_schedule.py import/tests/test_propose_merges.py import/tests/test_load_agency_unit.py -q` | 78 passed | **RAN** — `78 passed in 0.15s` |
 | iOS (7 XCTest) | `SIM_DEVICE="iPhone 17 Pro" scripts/ci_local.sh` (runs db + import first, then xcodebuild) | 7/7 | **RAN in the T14 task-B worktree session** (commit e388576 evidence body); earlier baseline: `docs/HANDOFF-phase1-2026-07-02.md:16-17` and CI run 28669957605 for the Python lanes |
 | governance smoke (all-in-one) | `.venv/bin/python scripts/ci_smoke.py` | exit 0, final line `OK` | **RAN** — HALF A OK, gates PASS, `OK`, exit 0 |
 
-(The RAN rows above were executed 2026-07-04 from the governance-binding git
-worktree with an explicit pytest+psycopg+openpyxl interpreter instead of
-`.venv/bin/python`, per the worktree caveat — same commands otherwise.)
+(The Python RAN rows above were executed 2026-07-08 from a follow-up git
+worktree with a worktree-local `.venv` (§2 step 3 bootstrap); the iOS row is
+from the earlier T14 task-B worktree session.)
 
 The live-DB tests are hermetic w.r.t. the default database: each test creates
 its own scratch database, applies all `supabase/migrations/*.sql`, and drops it
-WITH (FORCE) in teardown. Three fixtures, three name prefixes — when hunting
-for scratch databases leaked by a crashed run, grep pg for ALL three:
+WITH (FORCE) in teardown. Four fixtures, four name prefixes — when hunting
+for scratch databases leaked by a crashed run, grep pg for ALL four:
 
 - `test_<12hex>` — db suite (fixture `db/tests/conftest.py:14-31`; name `:16`)
 - `load_<12hex>` — the 8 loader-dedup live tests (fixture
   `import/tests/test_load_staging.py:19-35`; name `:21`)
 - `import_<12hex>` — the 5 end-to-end import tests (fixture
   `import/tests/test_import_end_to_end.py:20-31`; name `:22`)
+- `agency_<12hex>` — the 18 agency-load live tests (fixture
+  `import/tests/test_agency_load.py:30-40`; name `:31`)
 
 They need the stack up and superuser postgres/postgres on 54322 — nothing else.
 
@@ -336,7 +347,7 @@ jobs, all must pass (maiden green run: 28669957605):
 |-----|--------------|
 | smoke | `python scripts/ci_smoke.py` (fetch-depth 0 so arch-freshness can resolve a merge-base, `.github/workflows/ci.yml:53`; installs BOTH requirements files, `:64`) |
 | pytest-unit | `pytest tests/unit -q`, then `pytest tests/unit --runxfail -q` (executes strict-xfail pins; also satisfies check_no_ceremony R4 — do not remove the flag, `.github/workflows/ci.yml:94-99`), then `check_no_ceremony.py` |
-| import-hermetic | the 3 hermetic import suites only; the two live-DSN files are excluded (`.github/workflows/ci.yml:127-132`) |
+| import-hermetic | the 4 hermetic import suites only; the three live-DSN files are excluded (`.github/workflows/ci.yml:127-133`) |
 | db-tests | supabase/setup-cli@v1 pinned `2.109.0` + GITHUB_TOKEN (`.github/workflows/ci.yml:153-161`), `supabase start`, `pytest db/tests -q` — no seeded users needed (`:171-180`) |
 
 iOS is intentionally omitted (no paid macOS runner) — commented stub at
@@ -387,7 +398,7 @@ first commit that lands the real file must self-police its stamp.
 | Query silently returns exactly 1000 rows | `max_rows = 1000` caps every PostgREST response (`supabase/config.toml:18`) | Paginate in the client; do not raise the cap casually |
 | `재실행 차단: 동일 워크북이 이미 반영됨` on import | Re-run guard: an `import_root` evidence row already exists for this (workbook_sha256, year) (`import/run_import.py:322-333`) | This is the fence working. A genuinely new import needs a genuinely new workbook file; note a re-saved-in-Excel copy changes the sha and will NOT be blocked |
 | A previously green suite reddens after a dep/Python upgrade, failure is a warning | `filterwarnings = ["error"]` (`pyproject.toml:20-29`) | Fix the warning, or pin a narrow exception with a dated comment like the existing openpyxl ResourceWarning one |
-| Files exist in `data/reports/` but no matching trust.evidence rows | The CSVs are written inside the import transaction before commit; a rejected/rolled-back run leaves the files with their evidence discarded (`import/run_import.py:354-363` comment) | Expected: the next successful run rewrites them. Trust the evidence chain, not stray CSVs |
+| Files exist in `data/reports/` but no matching trust.evidence rows | The CSVs are written inside the import transaction before commit; a rejected/rolled-back run leaves the files with their evidence discarded (`import/run_import.py:354-363` comment; agency `:221-242`) | Expected: the next successful run rewrites them. Trust the evidence chain, not stray CSVs |
 
 ---
 
@@ -395,18 +406,23 @@ first commit that lands the real file must self-police its stamp.
 
 - Import-run reports: `data/reports/import_report.csv` (per-row warnings) and
   `data/reports/reconciliation_diff.csv` (recomputed-vs-workbook metric diffs),
-  written relative to cwd (`import/run_import.py:364-372`). Both are gitignored
-  (real data). Each CSV's sha256 over its exact on-disk bytes is bound into the
-  corresponding evidence payload (`import/run_import.py:373-381`), so a reviewer
-  can re-verify file integrity against the ledger.
-- The audit log IS the ledger: every signed import appends 4 hash-chained rows
-  to `trust.evidence` — kinds `import_root` (incl. rows_scanned/emitted/dropped
-  and parse anomalies), `merge_checklist`, `import_report` (uncapped warnings),
-  `reconciliation_report` (all diffs) (`import/run_import.py:339-381`).
+  written relative to cwd (`import/run_import.py:364-371`); the agency lane
+  writes `data/reports/agency_import_report.csv` (`:223-227`). All are
+  gitignored (real data). Each CSV's sha256 over its exact on-disk bytes is
+  bound into the corresponding evidence payload (`import/run_import.py:373-381`,
+  agency `:228-241`), so a reviewer can re-verify file integrity against the
+  ledger.
+- The audit log IS the ledger: every signed internal import appends 4
+  hash-chained rows to `trust.evidence` — kinds `import_root` (incl.
+  rows_scanned/emitted/dropped and parse anomalies), `merge_checklist`,
+  `import_report` (uncapped warnings), `reconciliation_report` (all diffs)
+  (`import/run_import.py:339-381`); a signed agency load appends the first 3
+  kinds with lane-tagged payloads (`:196-241`).
 - Key stdout markers (Korean, deliberate loud channels): `재실행 차단` =
   duplicate-import fence fired; `거부된 행 발생 — 전체 롤백` = reject + full
   rollback; `경고: 내부 파서가 N개 행을 드롭했습니다` = parser drop accounting
-  (`import/run_import.py:387-392`); `완료: slots=… results=…` = success summary.
+  (`import/run_import.py:387-392`); `완료: slots=… results=…` /
+  `완료 (agency): placements=…` = success summaries.
 - Governance smoke prints per-gate PASS lines and a final `OK`; the SessionStart
   hook surfaces the tail on failure (`.claude/hooks/session-smoke.sh:38-44`).
 - CI: `gh run view RUN_ID` / `gh run watch`; maiden green run 28669957605.
@@ -468,4 +484,4 @@ first commit that lands the real file must self-police its stamp.
   `ios/EvidenceLedger/Sources/Info.plist:5-9`).
 
 ---
-*Last verified: 2026-07-04 @ f5971b6 (t14-agency-lane)*
+*Last verified: 2026-07-08 @ 987ce61 (claude/nifty-wilson-17e35f)*
