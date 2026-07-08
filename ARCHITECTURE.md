@@ -6,7 +6,7 @@
 > this file disagree about a fact, this file wins. Fix staleness in the same
 > commit that exposes it.
 
-*Last verified: 2026-07-08 @ 07e4077*
+*Last verified: 2026-07-08 @ 6692131*
 
 ---
 
@@ -138,7 +138,7 @@ authenticated role, views (§6), and exactly two authenticated write RPCs:
 - `biz.broadcast_slots` deliberately has NO unique(channel, datetime): same-day rebroadcasts are legitimate (`supabase/migrations/20260702000300_biz_broadcasts.sql:21`).
 - Dropping the role existence guards in migration 1 breaks the scratch-DB harness on second run (roles are cluster-level; `supabase/migrations/20260702000100_schemas_roles.sql:10-17`).
 
-Test coverage: db suite = 60 tests, all green (verified via `$ /Users/hyungkoookkim/evidence-ledger/.venv/bin/python -m pytest db/tests -q` — run from this worktree → `60 passed in 4.72s`). The `db` fixture starts at `db/tests/conftest.py:39`, installs scratch Supabase auth helpers, creates `test_` + uuid12 per test, applies all migrations, and DROPs WITH (FORCE) in finally — hermetic w.r.t. the default database.
+Test coverage: db suite = 78 tests, all green (verified via `$ /Users/hyungkoookkim/evidence-ledger/.venv/bin/python -m pytest db/tests -q` — run from this worktree → `78 passed in 5.14s`). The `db` fixture starts at `db/tests/conftest.py:39`, installs scratch Supabase auth helpers, creates `test_` + uuid12 per test, applies all migrations, and DROPs WITH (FORCE) in finally — hermetic w.r.t. the default database.
 
 ### §4.2 Import pipeline (Python, `import/`)
 
@@ -332,7 +332,7 @@ Auth posture is triple-pinned: `db/tests/test_auth_posture.py:53` (password logi
   max_rows = 1000 (`supabase/config.toml:18`), so iOS list views hit a hard
   ceiling there before any performance cliff.
 - Suite wall-times observed this session (informational, not thresholds):
-  db 60 tests ≈ 4.7s, import 124 ≈ 6.1s, unit 49 ≈ 0.3s.
+  db 78 tests ≈ 5.1s, import 124 ≈ 6.1s, unit 49 ≈ 0.3s.
 
 ---
 
@@ -373,4 +373,4 @@ runs the script itself at session start.
 
 ---
 
-*Last verified: 2026-07-08 @ 07e4077*
+*Last verified: 2026-07-08 @ 6692131*
