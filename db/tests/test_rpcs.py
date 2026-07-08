@@ -90,14 +90,36 @@ def test_near_duplicate_slot_warns_never_blocks(db):
     assert any("근접 중복" in w for w in out["warnings"])
 
 
-def test_excel_import_source_only_warns_on_target_qty(db):
+@pytest.mark.parametrize("target_qty", [0, -1])
+def test_excel_import_source_only_warns_on_target_qty(db, target_qty):
     _seed_entities(db)
     out = db.execute(
         "SELECT biz.record_slot(%s::jsonb)",
-        (_slot_payload(target_qty=0, source="excel_import"),),
+        (_slot_payload(target_qty=target_qty, source="excel_import"),),
     ).fetchone()[0]
     assert out["id"]
     assert any("target_qty" in w for w in out["warnings"])
+    stored = db.execute(
+        "SELECT target_qty FROM biz.broadcast_slots WHERE id=%s", (out["id"],)
+    ).fetchone()[0]
+    if target_qty < 0:
+        assert stored is None
+    else:
+        assert stored == target_qty
+
+
+def test_excel_import_source_only_warns_on_negative_target_amount(db):
+    _seed_entities(db)
+    out = db.execute(
+        "SELECT biz.record_slot(%s::jsonb)",
+        (_slot_payload(target_amount=-1, source="excel_import"),),
+    ).fetchone()[0]
+    assert out["id"]
+    assert any("target_amount" in w for w in out["warnings"])
+    stored = db.execute(
+        "SELECT target_amount FROM biz.broadcast_slots WHERE id=%s", (out["id"],)
+    ).fetchone()[0]
+    assert stored is None
 
 
 @pytest.mark.parametrize(

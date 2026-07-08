@@ -6,7 +6,7 @@
 > this file disagree about a fact, this file wins. Fix staleness in the same
 > commit that exposes it.
 
-*Last verified: 2026-07-08 @ e446218*
+*Last verified: 2026-07-08 @ 07e4077*
 
 ---
 
@@ -58,8 +58,8 @@ Excel sources (gitignored; NEVER committed)
 | Path | Role |
 |------|------|
 | `import/` | Python import pipeline: 2 pure parsers, 2 loaders (internal + agency), merge-checklist, reconciler, orchestrator, profiler, measurement instrument (+ `import/tests/`, 124 tests) |
-| `supabase/` | Schema source of truth: 15 migrations in `supabase/migrations/` + `supabase/config.toml` (local-stack posture pins) |
-| `db/` | `db/tests/` — 60 pytest tests against a live local stack via per-test scratch databases |
+| `supabase/` | Schema source of truth: 16 migrations in `supabase/migrations/` + `supabase/config.toml` (local-stack posture pins) |
+| `db/` | `db/tests/` — 78 pytest tests against a live local stack via per-test scratch databases |
 | `ios/` | `ios/EvidenceLedger/` — XcodeGen project, SwiftUI sources, 7 XCTest model/format tests |
 | `scripts/` | Governance gate scripts + shell harness (`db_test.sh`, `import_test.sh`, `ci_local.sh`, `seed_users.sh`) |
 | `tests/` | `tests/unit/` — 49 tests (gate scripts + the cross-source reconciliation instrument) |
@@ -113,7 +113,7 @@ one place; the evidence chain is computed server-side and can never fork; the
 client role has no direct table-write grants and may mutate only through the
 two auth-stamped entry RPCs.
 
-Schema source of truth = the 15 timestamp-prefixed migrations in
+Schema source of truth = the 16 timestamp-prefixed migrations in
 `supabase/migrations/` (applied in sorted order by every test harness). Fences,
 each with its ground truth:
 
@@ -125,7 +125,7 @@ each with its ground truth:
 - **Same-slot supersede only** — BEFORE INSERT trigger raises on cross-slot supersedes (`supabase/migrations/20260702000300_biz_broadcasts.sql:62-79`; rationale :60-61). Head-of-chain view `biz.latest_results` (:82-87).
 - **Alias targets must exist** — BEFORE INSERT OR UPDATE trigger `entity_aliases_validate_target` validates `entity_id` against the table named by `entity_type`; a dangling alias fails loud with a Korean raise_exception; the separate unknown-entity_type fence uses errcode check_violation to match the column CHECK's error class (`supabase/migrations/20260704000100_alias_validation_trigger.sql:7-34`; T14 item-2 owner decision; pinned by `db/tests/test_alias_validation.py`, 14 tests incl. UPDATE-path coverage for all 4 entity_types).
 - **Authenticated table fence** — RLS enabled on all 11 tables (`supabase/migrations/20260702000800_rls_grants.sql:5-15`); a single `read_authenticated` FOR SELECT policy looped over all 11 (:18-29; one shared workspace, two equal readers :17); usage + SELECT granted to authenticated (:31-34); INSERT/UPDATE/DELETE explicitly revoked from authenticated (:37-38); nothing granted to anon (:36). Pinned by `db/tests/test_rls_grants.py:14` (RLS everywhere), :26 (select-never-write), :39 (only entry RPCs execute; resolvers and table INSERT still fail), :90 (anon sees nothing).
-- **Write-path lockdown plus Phase-2 entry grant** — the only write paths are `record_slot` (`supabase/migrations/20260708000200_entry_validations.sql:7-94`) and `record_result` (`supabase/migrations/20260708000100_entry_write_path.sql:60-90`). Migration 15 recreates both as SECURITY DEFINER with `set search_path = biz, trust, pg_temp` (`supabase/migrations/20260708000100_entry_write_path.sql:12-16`, :60-64), stamps authenticated writes with `auth.jwt()->>'email'` / `auth.uid()` via `_entry_identity` (:5-10, :20-22, :66-68), forces authenticated `source='form'`, grants EXECUTE only on those two RPCs to `authenticated` (:92-98), and keeps `resolve_channel` / `resolve_product` ungranted (:94-95). Migration 16 recreates `record_slot` with model-specific commission-rate upper bounds (:34-53), target_qty positivity (:59-60), and near-duplicate notices that return in `warnings` but never hard-fail (:67-90). Pinned by `db/tests/test_entry_write_path.py:64-127` and `db/tests/test_rpcs.py:72-180`.
+- **Write-path lockdown plus Phase-2 entry grant** — the only write paths are `record_slot` (`supabase/migrations/20260708000200_entry_validations.sql:7-107`) and `record_result` (`supabase/migrations/20260708000100_entry_write_path.sql:60-90`). Migration 15 recreates both as SECURITY DEFINER with `set search_path = biz, trust, pg_temp` (`supabase/migrations/20260708000100_entry_write_path.sql:12-16`, :60-64), stamps authenticated writes with `auth.jwt()->>'email'` / `auth.uid()` via `_entry_identity` (:5-10, :20-22, :66-68), forces authenticated `source='form'`, grants EXECUTE only on those two RPCs to `authenticated` (:92-98), and keeps `resolve_channel` / `resolve_product` ungranted (:94-95). Migration 16 recreates `record_slot` with model-specific commission-rate upper bounds (:38-56), target amount/quantity positivity warnings (:59-68), import-only negative target normalization to NULL before insert (:81-88), and near-duplicate notices that return in `warnings` but never hard-fail (:71-79). Pinned by `db/tests/test_entry_write_path.py:64-127` and `db/tests/test_rpcs.py:72-208`.
 - **Explicit resolution precedence** — `resolve_channel` / `resolve_product` order canonical (prec 0) before approved alias (prec 1) via ORDER BY prec LIMIT 1 (`supabase/migrations/20260702000700_biz_rpcs.sql:8-24`); UNION ALL without ORDER BY has no cross-branch guarantee — a planner flip could let an alias shadow the canonical row (comment :5-7).
 - **AI roles pre-staged, powerless** — nologin roles `ai_readonly` and `catalog_executor` created with existence guards (CREATE ROLE is cluster-level, not idempotent across scratch DBs; `supabase/migrations/20260702000100_schemas_roles.sql:10-17`), ZERO grants in Phase 1 (verified via `$ grep -rniE 'grant|revoke' supabase/migrations/*.sql | grep -iE 'ai_readonly|catalog_executor'` → exit 1, no matches). Phase-3 wiring is "a GRANT, not a migration ordering problem" (comment :7-9); intended shape at `docs/superpowers/specs/2026-07-02-evidence-ledger-design.md:133-137`.
 
@@ -236,7 +236,7 @@ Phase 1 creates exactly TWO schemas: `biz` and `trust` (`supabase/migrations/202
 | `biz.tv_shows` | `supabase/migrations/20260702000200_biz_entities.sql:15-20` | `import/load_staging.py:57` |
 | `biz.producers` | `supabase/migrations/20260702000200_biz_entities.sql:22-26` | `import/load_staging.py:58` |
 | `biz.entity_aliases` | `supabase/migrations/20260702000200_biz_entities.sql:29-38` (unique(entity_type, alias) :37; approved_by required :35) | `import/load_staging.py:75-80` |
-| `biz.broadcast_slots` | `supabase/migrations/20260702000300_biz_broadcasts.sql:2-22` | ONLY via record_slot INSERT, `supabase/migrations/20260708000200_entry_validations.sql:77-88` |
+| `biz.broadcast_slots` | `supabase/migrations/20260702000300_biz_broadcasts.sql:2-22` | ONLY via record_slot INSERT, `supabase/migrations/20260708000200_entry_validations.sql:90-100` |
 | `biz.broadcast_results` | `supabase/migrations/20260702000300_biz_broadcasts.sql:24-38` | ONLY via record_result INSERT, `supabase/migrations/20260702000700_biz_rpcs.sql:84-91` |
 | `biz.ppl_placements` | `supabase/migrations/20260702000400_biz_ppl.sql:2-13` | `import/load_staging.py:155-161` |
 | `biz.ppl_payments` | `supabase/migrations/20260702000400_biz_ppl.sql:16-24` (unique pay_month :18) | `import/load_staging.py:88-93` |
@@ -373,4 +373,4 @@ runs the script itself at session start.
 
 ---
 
-*Last verified: 2026-07-08 @ e446218*
+*Last verified: 2026-07-08 @ 07e4077*

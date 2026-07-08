@@ -16,6 +16,10 @@ declare
   v_commission_model     text    := p->>'commission_model';
   v_commission_rate      numeric := (p->>'commission_rate')::numeric;
   v_commission_limit     numeric;
+  v_target_amount        numeric := (p->>'target_amount')::numeric;
+  v_target_qty           numeric := (p->>'target_qty')::numeric;
+  v_insert_target_amount numeric;
+  v_insert_target_qty    numeric;
   v_auth_user            uuid    := auth.uid();
   v_source               text    := case when v_auth_user is not null then 'form' else p->>'source' end;
   v_entered_by           text    := case when v_auth_user is not null then biz._entry_identity() else p->>'entered_by' end;
@@ -52,11 +56,11 @@ begin
       format('commission_rate > 1: %s', v_commission_rate);
   end if;
 
-  if (p->>'target_amount') is not null and (p->>'target_amount')::numeric <= 0 then
+  if v_target_amount is not null and v_target_amount <= 0 then
     v_hard_warnings := v_hard_warnings || format('target_amount <= 0: %s', p->>'target_amount');
   end if;
 
-  if (p->>'target_qty') is not null and (p->>'target_qty')::numeric <= 0 then
+  if v_target_qty is not null and v_target_qty <= 0 then
     v_hard_warnings := v_hard_warnings || format('target_qty <= 0: %s', p->>'target_qty');
   end if;
 
@@ -74,6 +78,15 @@ begin
       format('근접 중복: 같은 채널·같은 날짜에 기존 편성 %s건', v_near_duplicate_count);
   end if;
 
+  v_insert_target_amount := case
+    when v_source = 'excel_import' and v_target_amount < 0 then null
+    else v_target_amount
+  end;
+  v_insert_target_qty := case
+    when v_source = 'excel_import' and v_target_qty < 0 then null
+    else v_target_qty
+  end;
+
   insert into biz.broadcast_slots
     (broadcast_date, start_time, channel_id, product_id, commission_model,
      sale_price, commission_rate, vendor_fee_rate, set_cost, fixed_fee,
@@ -83,7 +96,7 @@ begin
      v_commission_model,
      (p->>'sale_price')::numeric, v_commission_rate,
      (p->>'vendor_fee_rate')::numeric, (p->>'set_cost')::numeric, (p->>'fixed_fee')::numeric,
-     (p->>'target_amount')::numeric, (p->>'target_qty')::numeric,
+     v_insert_target_amount, v_insert_target_qty,
      p->>'responsible_ko', v_source, p->>'source_ref', v_entered_by)
   returning id into v_id;
 
