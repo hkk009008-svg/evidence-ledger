@@ -25,6 +25,9 @@ supabase/.temp/
 # Subagent-driven-development scratch ledger (skill-owned, never committed)
 .superpowers/
 
+# Local isolated implementation worktrees
+.worktrees/
+
 # Coordination runtime instances. coordination/bin/claim-lock writes
 # coordination/locks/<wave>-<module>.lock; seats publish <seat>.md +
 # <seat>-heartbeat.ts under coordination/presence/. Only the presence README
