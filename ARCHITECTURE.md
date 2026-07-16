@@ -6,7 +6,7 @@
 > this file disagree about a fact, this file wins. Fix staleness in the same
 > commit that exposes it.
 
-*Last verified: 2026-07-08 @ 6692131*
+*Last verified: 2026-07-17 @ 2b6f3c6*
 
 ---
 
@@ -23,6 +23,20 @@ Excel-history import pipeline turns every silently-dropped or ambiguous source
 row into a loud, evidence-bound anomaly. This tree carries the Phase-1 product
 (GO at `1b6d096`, see `DECISIONS.md:38`) plus the adopted governance kit —
 fail-closed gates, hooks, and CI (commits `fee5207`..`dd23c2b`, ADR-001).
+
+### Planned additive slice — not runtime
+
+ADR-008 and
+`docs/superpowers/specs/2026-07-17-ppl-offer-decision-engine-design.md`
+approve a planned `direct_sales` PPL offer comparison vertical slice. Its frozen
+wire is `docs/domain/ppl-offer-api-v1.md`; six child plans split authorization,
+revisioned domain, gated deterministic engine, optional signed file import,
+SwiftUI, and acceptance. No production surface exists yet: verified via
+`$ rg -n -i 'ppl_offer|command_receipts|manual_policy_action|decision_cutoff|formula_versions|risk_policies' supabase db scripts import ios tests`
+→ no output (exit 1) at `2b6f3c6`. Current runtime topology and public interfaces
+below are unchanged. Formula/risk/action/format behavior remains owner-gated;
+provider/network/scraping work is absent from this milestone. Broad chat and
+learning phases are deferred, not removed.
 
 ---
 
@@ -373,4 +387,4 @@ runs the script itself at session start.
 
 ---
 
-*Last verified: 2026-07-08 @ 6692131*
+*Last verified: 2026-07-17 @ 2b6f3c6*

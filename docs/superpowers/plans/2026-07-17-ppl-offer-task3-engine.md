@@ -1,0 +1,6783 @@
+# PPL Offer Task 3 — Approved Policies and Sealed Engine Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use
+> `superpowers:subagent-driven-development`, `superpowers:test-driven-development`,
+> and `superpowers:verification-before-completion`. Steps use checkbox (`- [ ]`)
+> syntax for tracking.
+
+**Contract:** `ppl-offer-api-v1`, SHA-256
+`7393fdca4cb1a957c5a6ec5b1ff277a09666d42c5ee470f6535dd0c5e0e8dc34`.
+
+**Status:** **Task 3A — generic fail-closed infrastructure — is DISPATCHABLE only
+after Task 1 and Task 2 each have a reviewed GO. Task 3B — the owner-approved
+formula document, private policy configuration, two-owner approvals, and pair
+activation — is BLOCKED on both Gate B and Gate C.** Task 3A ends in one
+independently reviewed local commit and MUST exclude
+`docs/domain/ppl-financial-formula-v1.md`, every owner private value/configuration,
+and every approval/activation operation. Task 3B requires a separate review,
+separate local documentation commit, and separate explicit owner authorization
+before any private operation. Neither slice authorizes push or merge.
+
+The closed engine, concurrency controls, serializers, and synthetic tests are
+Task 3A and may land before either owner ruling. Gates B/C authorize only Task
+3B's formula document, private policy rows, their two-owner approvals,
+owner-value acceptance packet, and live pair activation; they never authorize
+generated SQL or a change to trust/concurrency mechanics. Gate D controls only
+the optional Task-4 file lane; until that separate ruling, the capability
+reports `owner_ruling_required`. If Gate B selects a formula kind outside
+`linear_rate | per_settled_unit | direct_campaign_contribution`, stop and amend
+the design/API/plan before any Task-3B private configuration or activation. If
+that amendment changes Task 3A, authorize a separate focused plan, commit, and
+independent review; never mutate reviewed Task-3A infrastructure under Task-3B
+authority.
+
+**Goal:** Store owner-approved versioned formula/risk policy, bind manual
+scenarios to exact rules, calculate only after activation, seal every input and
+result before display, and keep human decisions/bookings distinct.
+
+**Architecture:** Private `decision` tables carry immutable policy, scenario,
+and evaluation rows. Fixed definer RPCs are the only bridge to clients. Public
+sealing stamps a server cutoff and delegates to one ungranted cutoff-taking
+function. Every as-of surface has a table-specific selector. The calculation
+engine is fixed code that interprets only closed, immutable, versioned
+formula/risk/action rows. Owner values are operations data, never SQL
+substitutions. The engine contains no fallback formula, inferred rate, or
+generated-code seam. Task 3A installs that inert fail-closed machinery with
+synthetic fixtures only. Task 3B supplies no new SQL: it binds the approved
+formula document and uses the already-reviewed operations client to create,
+approve, and activate private rows.
+
+## Authority and commit split
+
+| Slice | Entry condition | Durable tracked result | Forbidden in this slice |
+|---|---|---|---|
+| Task 3A | Reviewed GO for both Task 1 and Task 2 | One reviewed local infrastructure commit | Formula document, owner private config/values, approval or activation calls, push/merge |
+| Task 3B | Both Gate B and Gate C recorded; Task 3A reviewed commit available | One separately reviewed local formula-document commit, followed only after separate authorization by private operations | SQL regeneration/change, private config in git, implicit activation, push/merge |
+
+Completing or committing Task 3A does not dispatch Task 3B. Committing Task 3B's
+formula document does not authorize private policy writes or activation. The
+controller must stop at each boundary and obtain the named authority.
+
+## Task 3A — migration scheduling
+
+Planned ordered names:
+
+```text
+20260717000500_decision_policy.sql
+20260717000600_offer_evaluation.sql
+```
+
+Immediately before dispatch, inspect the live tail and allocate the first two
+unused strictly later one-second timestamps if needed. Update every path and
+test assertion first. Never edit applied migrations.
+
+## Files by slice
+
+### Task 3A tracked files
+
+- Create: `supabase/migrations/20260717000500_decision_policy.sql`
+- Create: `supabase/migrations/20260717000600_offer_evaluation.sql`
+- Create: `scripts/configure_ppl_decision_policy.py`
+- Create: `tests/unit/test_configure_ppl_decision_policy.py`
+- Create: `db/tests/test_ppl_decision_policy.py`
+- Create: `db/tests/test_ppl_offer_evaluation.py`
+- Create: `db/tests/test_ppl_offer_cutoff.py`
+- Create: `scripts/measure_ppl_offer_decision.py`
+- Create: `tests/unit/test_ppl_offer_measurement.py`
+- Modify: `db/tests/test_rls_grants.py`
+- Modify: `ARCHITECTURE.md`
+
+Task 3A's script and unit test are generic infrastructure. They use synthetic
+fixtures in git and do not themselves authorize or perform a production policy
+operation during implementation or verification.
+
+### Task 3B tracked and private artifacts
+
+- Create and commit only after both Gates B/C:
+  `docs/domain/ppl-financial-formula-v1.md`
+- Create only under gitignored `data/`, never stage or commit:
+  `data/ppl-decision-policy-owner1.json` and
+  `data/ppl-decision-policy-owner2.json`
+- Produce operational receipts only in the approved private evidence location;
+  do not paste owner values, digests tied to private values, tokens, or receipts
+  into tracked docs, tests, logs, or commit messages.
+
+No migration, source, test, or `ARCHITECTURE.md` edit belongs to Task 3B. If an
+owner ruling requires such a change, stop and return to design/API/plan review
+instead of widening Task 3B.
+
+## Task 3B — Gate data/activation protocol (blocked)
+
+- [ ] Do not begin this section merely because Task 3A is committed. First
+  verify that both owners' Gate-B/C answers are recorded in private owner
+  evidence and that neither answer nor any business value entered git.
+- [ ] Author `ppl-financial-formula-v1.md` with exactly these sections:
+  authority/ruling reference; defined variables; target metric; one explicit
+  commission-model mapping including null; returns/cancellation semantics;
+  VAT and each cost treatment; package/target allocation; timing; break-even;
+  scale/rounding/threshold semantics; symbolic equations; synthetic examples;
+  complete five-action truth table reference; null/abstention behavior.
+- [ ] Use symbols and synthetic values only. Compute its exact byte SHA-256 with
+  `shasum -a 256`; insert that hash into the private formula-version row and this
+  task's execution ledger. The API contract hash remains separate.
+- [ ] Encode sensitive limits/rates/timezone only in gitignored JSON passed to
+  the operations script. Two distinct active owners approve each exact digest;
+  a third owner does not exist; one owner cannot approve twice.
+- [ ] Activate formula and risk together through one serialized pair event. No
+  half-active state exists. A policy change supplies both exact IDs and
+  supersedes the current activation.
+
+Until all owner-data steps complete, capability is `policy_inactive`, scenario
+entry is disabled, and sealing raises `PPL_POLICY_INACTIVE` without any
+evaluation row. The already-landed generic engine remains inert.
+
+## Task 3A — Step 1: Write exact red policy/cutoff/ACL tests
+
+- [ ] Create `db/tests/test_ppl_decision_policy.py` with synthetic member/auth
+  helpers imported from `test_ppl_offer_api_contract.py` and these complete
+  cases:
+
+```python
+import json
+import psycopg
+import pytest
+
+from test_ppl_offer_api_contract import OWNER, VIEWER, add_member, auth, reset, command
+
+OWNER2 = "22222222-2222-4222-8222-222222222222"
+
+
+def formula_body():
+    return {
+        "version_label":"formula_synthetic_acceptance",
+        "formula_doc_sha256":"a"*64,
+        "target_metric_code":"synthetic_metric",
+        "scenario_input_net_of_returns":True,
+        "package_allocation_mode":"explicit_target_weights",
+        "timing_basis":"owner_synthetic_timing",
+        "scenario_mode":"target_lines",
+        "counterfactual_method":"owner_manual_without_ppl",
+        "scenario_input_scale":6,
+        "rules":[{
+            "rule_key":"rule_synthetic","commission_model":"정률",
+            "formula_kind":"linear_rate","metric_code":"synthetic_metric",
+            "unit_code":"krw","rate":"0.1","contribution_per_unit":None,
+            "scale":6,"rounding_mode":"half_up","rounding_point":"final_only",
+            "final_money_scale":0,"threshold_basis":"post_round",
+            "break_even_unit_rounding":"not_applicable",
+        }],
+        "owner_ruling_ref":"synthetic://task3-gate-fixture",
+    }
+
+
+def risk_body():
+    return {
+        "version_label":"risk_synthetic_acceptance",
+        "choice_set_budget_amount":"3000","monthly_budget_amount":"3000",
+        "downside_limit_amount":"1000","experimental_budget_amount":"1000",
+        "risk_reserve_amount":"0","manual_buy_allowed":False,
+        "pilot_booking_allowed":True,"business_timezone":"Asia/Seoul",
+        "monthly_budget_basis":"booked_at_calendar_month",
+        "action_truth_table":[{
+            "precedence":1,"condition_code":"calculation_available",
+            "comparison":"is_true","threshold_source":None,"action":"TEST",
+        }],
+        "owner_ruling_ref":"synthetic://task3-gate-fixture",
+    }
+
+
+def test_policy_cannot_activate_without_two_distinct_active_owner_approvals(db):
+    add_member(db, OWNER); add_member(db, OWNER2)
+    auth(db, OWNER)
+    formula = db.execute(
+        "select biz.create_ppl_formula_version(%s::jsonb)",
+        (json.dumps(command(formula_body())),),
+    ).fetchone()[0]["data"]
+    risk = db.execute(
+        "select biz.create_ppl_risk_policy(%s::jsonb)",
+        (json.dumps(command(risk_body())),),
+    ).fetchone()[0]["data"]
+    with pytest.raises(psycopg.errors.RaiseException) as exc:
+        db.execute("select biz.activate_ppl_policy_pair(%s::jsonb)", (json.dumps(command({
+            "formula_version_id":formula["formula_version_id"],
+            "risk_policy_id":risk["risk_policy_id"],
+            "formula_rule_set_sha256":formula["rule_set_sha256"],
+            "risk_policy_sha256":risk["policy_sha256"],
+            "activation_reason":"synthetic activation",
+        })),))
+    assert "PPL_POLICY_INACTIVE" in str(exc.value)
+
+
+def test_same_owner_cannot_supply_two_approvals(db):
+    add_member(db, OWNER); auth(db, OWNER)
+    formula = db.execute(
+        "select biz.create_ppl_formula_version(%s::jsonb)",
+        (json.dumps(command(formula_body())),),
+    ).fetchone()[0]["data"]
+    approval = {
+        "formula_version_id":formula["formula_version_id"],
+        "rule_set_sha256":formula["rule_set_sha256"],
+        "approval_reason":"synthetic approval",
+    }
+    db.execute("select biz.approve_ppl_formula_version(%s::jsonb)",
+               (json.dumps(command(approval, head=formula["formula_version_id"])),))
+    with pytest.raises(psycopg.errors.RaiseException) as exc:
+        db.execute("select biz.approve_ppl_formula_version(%s::jsonb)",
+                   (json.dumps(command(approval, head=formula["formula_version_id"])),))
+    assert "PPL_DUPLICATE_KEY" in str(exc.value)
+
+
+def test_unknown_named_handler_constraint_is_redacted_by_outer_boundary(db):
+    add_member(db, OWNER); auth(db, OWNER)
+    formula = db.execute(
+        "select biz.create_ppl_formula_version(%s::jsonb)",
+        (json.dumps(command(formula_body())),),
+    ).fetchone()[0]["data"]
+    secret = "synthetic_unknown_formula_constraint"
+    reset(db)
+    db.execute(f"""
+      create function pg_temp.raise_unknown_formula_constraint()
+      returns trigger language plpgsql as $$ begin
+        raise exception using errcode='23505',message='{secret}',
+          constraint='{secret}',table='formula_approvals';
+      end $$
+    """)
+    db.execute("""
+      create trigger unknown_formula_constraint before insert
+      on decision.formula_approvals for each row execute function
+      pg_temp.raise_unknown_formula_constraint()
+    """)
+    auth(db, OWNER)
+    approval = command({
+        "formula_version_id": formula["formula_version_id"],
+        "rule_set_sha256": formula["rule_set_sha256"],
+        "approval_reason": "합성 승인",
+    }, head=formula["formula_version_id"])
+    with pytest.raises(psycopg.errors.RaiseException) as exc:
+        db.execute(
+            "select biz.approve_ppl_formula_version(%s::jsonb)",
+            (json.dumps(approval),),
+        )
+    assert exc.value.diag.message_primary == "PPL_INTERNAL"
+    assert json.loads(exc.value.diag.message_detail) == {
+        "code": "PPL_INTERNAL", "detail": None,
+        "message_ko": "내부 오류가 발생했습니다.", "path": None,
+    }
+    assert secret not in str(exc.value)
+
+
+def test_revoked_approver_makes_live_evaluation_fail_closed(db):
+    # Revoking either approver invalidates the active pair before sealing.
+    from test_ppl_offer_evaluation import seed_active_pair_and_offer
+    seal = seed_active_pair_and_offer(db, owner_ids=(OWNER, OWNER2))
+    reset(db)
+    db.execute("update app.members set active=false,revoked_at=transaction_timestamp(),revoked_by=%s where user_id=%s",(OWNER,OWNER2))
+    auth(db, OWNER)
+    with pytest.raises(psycopg.errors.RaiseException) as exc:
+        db.execute("select biz.seal_ppl_offer_evaluation(%s::jsonb)",(json.dumps(seal),))
+    assert "PPL_POLICY_INACTIVE" in str(exc.value)
+    reset(db)
+    assert db.execute("select count(*) from decision.evaluation_batches").fetchone()[0] == 0
+
+
+def _capabilities(db):
+    return db.execute(
+        "select biz.get_ppl_decision_capabilities()"
+    ).fetchone()[0]
+
+
+def _format_ruling(status="manual_only", digest="d" * 64,
+                   reference="synthetic://task3-format-ruling"):
+    return command({
+        "format_status": status,
+        "ruling_sha256": digest,
+        "ruling_ref": reference,
+    })
+
+
+def test_initial_format_requires_same_current_two_owner_ruling(db):
+    add_member(db, OWNER); add_member(db, OWNER2)
+    auth(db, OWNER)
+    assert _capabilities(db)["data"]["initial_format_status"] == \
+        "owner_ruling_required"
+    first = db.execute(
+        "select biz.record_ppl_initial_format_ruling(%s::jsonb)",
+        (json.dumps(_format_ruling()),),
+    ).fetchone()[0]
+    assert first == {
+        "schema_version": 1,
+        "request_id": first["request_id"],
+        "replayed": False,
+        "data": {
+            "initial_format_ruling_id": first["data"]["initial_format_ruling_id"],
+            "format_status": "manual_only",
+            "ruling_sha256": "d" * 64,
+            "distinct_active_owner_approval_count": 1,
+        },
+        "warnings": [],
+    }
+    assert _capabilities(db)["data"]["initial_format_status"] == \
+        "owner_ruling_required"
+    reset(db); auth(db, OWNER2)
+    second = db.execute(
+        "select biz.record_ppl_initial_format_ruling(%s::jsonb)",
+        (json.dumps(_format_ruling()),),
+    ).fetchone()[0]
+    assert second["data"]["distinct_active_owner_approval_count"] == 2
+    capabilities = _capabilities(db)
+    assert set(capabilities) == {"schema_version", "data", "warnings"}
+    assert capabilities["warnings"] == []
+    assert capabilities["data"]["initial_format_status"] == "manual_only"
+    reset(db)
+    db.execute(
+        "update app.members set active=false,revoked_at=transaction_timestamp(),"
+        "revoked_by=%s where user_id=%s", (OWNER, OWNER2),
+    )
+    auth(db, OWNER)
+    assert _capabilities(db)["data"]["initial_format_status"] == \
+        "owner_ruling_required"
+
+
+def test_nonmember_capability_is_closed_and_does_not_touch_unassigned_policy(db):
+    auth(db, VIEWER)
+    response = _capabilities(db)
+    assert set(response) == {"schema_version", "data", "warnings"}
+    assert response["warnings"] == []
+    assert response["data"] == {
+        "contract_version": "ppl-offer-api-v1",
+        "feature_status": "policy_inactive",
+        "member_state": "nonmember",
+        "can_read": False,
+        "can_mutate": False,
+        "can_approve_policy": False,
+        "active_formula_version_id": None,
+        "active_risk_policy_id": None,
+        "active_policy_activation_id": None,
+        "initial_format_status": "owner_ruling_required",
+    }
+
+
+def test_mismatched_initial_format_votes_never_activate_a_format(db):
+    add_member(db, OWNER); add_member(db, OWNER2)
+    auth(db, OWNER)
+    db.execute(
+        "select biz.record_ppl_initial_format_ruling(%s::jsonb)",
+        (json.dumps(_format_ruling()),),
+    )
+    reset(db); auth(db, OWNER2)
+    db.execute(
+        "select biz.record_ppl_initial_format_ruling(%s::jsonb)",
+        (json.dumps(_format_ruling(
+            reference="synthetic://task3-other-format-ruling")),),
+    )
+    assert _capabilities(db)["data"]["initial_format_status"] == \
+        "owner_ruling_required"
+
+
+@pytest.mark.parametrize(("rpc_name", "request", "path"), [
+    ("list_ppl_choice_set_cards", {
+        "schema_version": 1, "statuses": [None], "limit": 50, "after": None,
+    }, "/statuses"),
+    ("get_ppl_offer_evidence", {
+        "schema_version": 1, "evaluation_batch_id": 1, "section": None,
+        "limit": 50, "after": None,
+    }, "/section"),
+    ("get_ppl_revision_history", {
+        "schema_version": 1, "entity_type": None, "entity_id": 1,
+        "limit": 50, "after": None,
+    }, "/entity_type"),
+])
+def test_read_enum_nulls_fail_as_types_before_lookup(db, rpc_name, request, path):
+    add_member(db, OWNER); auth(db, OWNER)
+    with pytest.raises(psycopg.errors.RaiseException) as error:
+        db.execute(
+            f"select biz.{rpc_name}(%s::jsonb)",
+            (json.dumps(request, separators=(",", ":")),),
+        )
+    rendered = str(error.value)
+    assert "PPL_INVALID_TYPE" in rendered
+    assert path in rendered
+
+
+@pytest.mark.parametrize("statuses", [
+    ["revised", "opened"], ["opened", "opened"],
+])
+def test_status_filter_requires_sorted_unique_enum_values(db, statuses):
+    add_member(db, OWNER); auth(db, OWNER)
+    request = {
+        "schema_version": 1, "statuses": statuses, "limit": 50, "after": None,
+    }
+    with pytest.raises(psycopg.errors.RaiseException) as error:
+        db.execute(
+            "select biz.list_ppl_choice_set_cards(%s::jsonb)",
+            (json.dumps(request, separators=(",", ":")),),
+        )
+    rendered = str(error.value)
+    assert "PPL_INVALID_ENUM" in rendered
+    assert "/statuses" in rendered
+
+
+@pytest.mark.parametrize("schema_version", [None, True, "1", 1.0, 0, 2])
+def test_task3_read_schema_version_is_exact_json_integer_one(db, schema_version):
+    add_member(db, OWNER); auth(db, OWNER)
+    request = {
+        "schema_version": schema_version,
+        "statuses": [], "limit": 50, "after": None,
+    }
+    with pytest.raises(psycopg.errors.RaiseException) as error:
+        db.execute(
+            "select biz.list_ppl_choice_set_cards(%s::jsonb)",
+            (json.dumps(request, separators=(",", ":")),),
+        )
+    assert "PPL_SCHEMA_UNSUPPORTED" in str(error.value)
+```
+
+- [ ] Create `db/tests/test_ppl_offer_evaluation.py` with this complete harness.
+  These checked-in cases are deliberately synthetic and exercise the generic
+  interpreter before any owner ruling. Real owner values and their acceptance
+  cases remain gitignored operations inputs; they never replace code or these
+  infrastructure cases:
+
+```python
+from __future__ import annotations
+
+import concurrent.futures
+import copy
+import dataclasses
+import hashlib
+import json
+import re
+import time
+import uuid
+from pathlib import Path
+
+import psycopg
+import pytest
+
+from test_ppl_decision_policy import OWNER2, formula_body, risk_body
+from test_ppl_offer_api_contract import OWNER, add_member, auth, command, reset
+
+FIXED_CONSTRAINTS = (
+    "inventory_available", "timing_operationally_usable", "regulatory_approved",
+    "target_audience_fit", "price_promotion_compatible",
+    "competing_promotion_clear", "category_exclusivity_clear",
+    "required_deliverables_complete", "make_good_refund_adequate",
+    "outcome_measurable",
+)
+
+
+@dataclasses.dataclass(frozen=True)
+class EngineCase:
+    name: str
+    formula_patch: dict[str, object]
+    risk_patch: dict[str, object]
+    offer_patch: dict[str, object]
+    scenario_values: tuple[str, str, str]
+    expected_item: dict[str, object]
+
+
+GATE_B_CASES: tuple[EngineCase, ...] = (
+    EngineCase(
+        name="synthetic_linear_rate",
+        formula_patch={}, risk_patch={}, offer_patch={},
+        scenario_values=("900", "1200", "1500"),
+        expected_item={
+            "quoted_base_amount":"1000", "all_in_cost":"1000",
+            "downside_contribution":"90", "base_contribution":"120",
+            "upside_contribution":"150", "downside_profit":"-910",
+            "base_profit":"-880", "upside_profit":"-850",
+            "downside_loss":"910",
+            "required_contribution_to_break_even":"1000",
+            "break_even_incremental_settled_sales":"10000",
+            "break_even_incremental_settled_units":None,
+            "scenario_based_quote_ceiling":"90",
+            "manual_policy_action":"TEST", "probability_of_profit":None,
+            "quantile_low":None, "quantile_high":None,
+        },
+    ),
+    EngineCase(
+        name="synthetic_threshold_pre_round",
+        formula_patch={"rules":[{
+            **formula_body()["rules"][0], "threshold_basis":"pre_round",
+        }]},
+        risk_patch={
+            "downside_limit_amount":"99",
+            "action_truth_table":[
+                {"precedence":1,"condition_code":"downside_loss",
+                 "comparison":"gt","threshold_source":"effective_downside_limit",
+                 "action":"SKIP"},
+                {"precedence":2,"condition_code":"calculation_available",
+                 "comparison":"is_true","threshold_source":None,"action":"TEST"},
+            ],
+        },
+        offer_patch={"quoted_base_amount":"100", "source_quoted_amount":"100"},
+        scenario_values=("6", "6", "6"),
+        expected_item={
+            "downside_contribution":"1", "downside_loss":"99",
+            "manual_policy_action":"SKIP",
+        },
+    ),
+    EngineCase(
+        name="synthetic_threshold_post_round",
+        formula_patch={"rules":[{
+            **formula_body()["rules"][0], "threshold_basis":"post_round",
+        }]},
+        risk_patch={
+            "downside_limit_amount":"99",
+            "action_truth_table":[
+                {"precedence":1,"condition_code":"downside_loss",
+                 "comparison":"gt","threshold_source":"effective_downside_limit",
+                 "action":"SKIP"},
+                {"precedence":2,"condition_code":"calculation_available",
+                 "comparison":"is_true","threshold_source":None,"action":"TEST"},
+            ],
+        },
+        offer_patch={"quoted_base_amount":"100", "source_quoted_amount":"100"},
+        scenario_values=("6", "6", "6"),
+        expected_item={
+            "downside_contribution":"1", "downside_loss":"99",
+            "manual_policy_action":"TEST",
+        },
+    ),
+    EngineCase(
+        name="synthetic_zero_ceiling_is_not_curable",
+        formula_patch={},
+        risk_patch={"action_truth_table":[
+            {"precedence":1,"condition_code":"no_quote_curable_path",
+             "comparison":"is_true","threshold_source":None,"action":"SKIP"},
+            {"precedence":2,"condition_code":"calculation_available",
+             "comparison":"is_true","threshold_source":None,"action":"NEGOTIATE"},
+        ]},
+        offer_patch={}, scenario_values=("0", "0", "0"),
+        expected_item={
+            "scenario_based_quote_ceiling":"0", "manual_policy_action":"SKIP",
+        },
+    ),
+    EngineCase(
+        name="synthetic_direct_campaign_unweighted",
+        formula_patch={
+            "package_allocation_mode":"direct_campaign_total",
+            "scenario_mode":"direct_campaign_contribution",
+            "rules":[{
+                "rule_key":"rule_direct","commission_model":None,
+                "formula_kind":"direct_campaign_contribution",
+                "metric_code":"synthetic_metric","unit_code":"krw",
+                "rate":None,"contribution_per_unit":None,"scale":6,
+                "rounding_mode":"half_up","rounding_point":"final_only",
+                "final_money_scale":0,"threshold_basis":"post_round",
+                "break_even_unit_rounding":"not_applicable",
+            }],
+        },
+        risk_patch={}, offer_patch={},
+        scenario_values=("900", "1200", "1500"),
+        expected_item={
+            "downside_contribution":"900", "base_contribution":"1200",
+            "upside_contribution":"1500", "manual_policy_action":"TEST",
+        },
+    ),
+)
+GATE_C_CASES: tuple[EngineCase, ...] = (
+    EngineCase(
+        name="synthetic_pilot_budget",
+        formula_patch={}, risk_patch={},
+        offer_patch={"quoted_base_amount":"600", "source_quoted_amount":"600"},
+        scenario_values=("900", "1200", "1500"),
+        expected_item={"all_in_cost":"600", "manual_policy_action":"TEST"},
+    ),
+)
+
+
+@dataclasses.dataclass(frozen=True)
+class SeededOffer:
+    choice: dict
+    offer: dict
+    formula: dict
+    risk: dict
+    activation: dict
+    seal_command: dict
+
+
+def _deep_update(base: dict, patch: dict) -> dict:
+    value = copy.deepcopy(base)
+    for key, replacement in patch.items():
+        if isinstance(replacement, dict) and isinstance(value.get(key), dict):
+            value[key] = _deep_update(value[key], replacement)
+        else:
+            value[key] = copy.deepcopy(replacement)
+    return value
+
+
+def _rpc(db, name: str, payload: dict) -> dict:
+    return db.execute(
+        f"select biz.{name}(%s::jsonb)",
+        (json.dumps(payload, separators=(",", ":")),),
+    ).fetchone()[0]
+
+
+def _data(envelope: dict, keys: set[str]) -> dict:
+    assert set(envelope) == {
+        "schema_version", "request_id", "replayed", "data", "warnings",
+    }
+    assert envelope["schema_version"] == 1 and envelope["warnings"] == []
+    assert set(envelope["data"]) == keys
+    return envelope["data"]
+
+
+def _ensure_owner(db, owner: str) -> None:
+    if not db.execute(
+        "select exists(select 1 from app.members where user_id=%s)", (owner,)
+    ).fetchone()[0]:
+        add_member(db, owner)
+
+
+def _suffix(name: str) -> str:
+    value = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+    assert value and len(value) <= 30
+    return value
+
+
+def _seed_state(
+        db, *, owner_ids: tuple[str, str], case: EngineCase,
+        suffix: str, policy: tuple[dict, dict, dict] | None = None,
+        target_count: int = 1, objective: str = "direct_sales",
+        target_weights: tuple[str | None, ...] | None = None,
+        record_scenario: bool = True) -> SeededOffer:
+    suffix = _suffix(suffix)
+    assert target_count in (1, 2)
+    if target_weights is not None:
+        assert len(target_weights) == target_count
+    channel_code = "S" + hashlib.sha256(suffix.encode("ascii")).hexdigest()[:10].upper()
+    for owner in owner_ids:
+        _ensure_owner(db, owner)
+    channel = db.execute(
+        "insert into biz.channels(code,name_ko) values(%s,%s) returning id",
+        (channel_code, f"합성 채널 {suffix}"),
+    ).fetchone()[0]
+    product = db.execute(
+        "insert into biz.products(name_ko) values(%s) returning id",
+        (f"합성 상품 {suffix}",),
+    ).fetchone()[0]
+    show = db.execute(
+        "insert into biz.tv_shows(name_ko,broadcaster_ko) values(%s,%s) returning id",
+        (f"합성 프로그램 {suffix}", "합성 송출사"),
+    ).fetchone()[0]
+    slot = db.execute(
+        """insert into biz.broadcast_slots(
+             broadcast_date,start_time,channel_id,product_id,tv_show_id,
+             commission_model,source,source_ref,entered_by)
+           values('2026-12-01','03:00',%s,%s,%s,'정률','form',%s,'합성 소유자')
+           returning id""",
+        (channel, product, show, f"synthetic://slot/{suffix}"),
+    ).fetchone()[0]
+    reset(db); auth(db, owner_ids[0])
+    vendor = _data(_rpc(db, "create_ppl_vendor", command({
+        "vendor_key": f"vendor_{suffix}", "name_ko": f"합성 공급자 {suffix}",
+        "vendor_type": "other", "contact_note": None,
+        "source_ref": f"synthetic://vendor/{suffix}",
+        "confirmation_reason": "합성 공급자 확인",
+    })), {"vendor_id", "vendor_revision_id", "revision_no", "vendor_key", "active"})
+    choice = _data(_rpc(db, "create_ppl_choice_set", command({
+        "choice_set_key": f"choice_{suffix}", "vendor_id": vendor["vendor_id"],
+        "product_id": product, "title": f"합성 선택 {suffix}",
+        "objective": objective, "target_window_start": "2026-12-01T03:00:00Z",
+        "target_window_end": "2026-12-02T03:00:00Z",
+        "decision_deadline": "2026-11-30T03:00:00Z",
+        "choice_set_budget_amount": "3000", "downside_limit_amount": "1000",
+        "experimental_allowed": True, "target_audience_description": "합성 대상",
+        "source_ref": f"synthetic://choice/{suffix}",
+        "confirmation_reason": "합성 선택 확인",
+        "targets": [{
+            "client_ref": (f"target_{suffix}" if target_count == 1
+                           else f"target_{suffix}_{index + 1}"),
+            "slot_id": slot,
+            "window_label": None,
+            "weight": (target_weights[index] if target_weights is not None else
+                       ("1" if target_count == 1 else "0.5")),
+            "primary_target": index == 0,
+            "commission_model_assumption": None,
+            "source_ref": (f"synthetic://target/{suffix}" if target_count == 1
+                           else f"synthetic://target/{suffix}/{index + 1}"),
+            "confirmation_reason": "합성 대상 확인",
+        } for index in range(target_count)],
+    })), {"choice_set_id", "choice_set_revision_id", "revision_no",
+          "lifecycle_status", "target_ids"})
+    offer_body = _deep_update({
+        "mode": "create", "choice_set_id": choice["choice_set_id"],
+        "option_id": None, "offer_revision_id": None,
+        "option_key": f"option_{suffix}", "quote_expiry": "2026-12-31",
+        "source_quoted_amount": "1000", "quoted_base_amount": "1000",
+        "quote_vat_basis": "not_applicable", "quoted_vat_amount": "0",
+        "nonrecoverable_vat_amount": "0", "agency_fee": "0",
+        "production_cost": "0", "other_cost": "0", "currency": "KRW",
+        "state": "confirmed", "source_document_sha256": None,
+        "source_ref": f"synthetic://offer/{suffix}",
+        "revision_reason": "합성 제안 확인",
+        "deliverables": [{
+            "client_ref": f"deliverable_{suffix}", "channel_id": channel,
+            "program": {"mode": "canonical", "program_id": show,
+                        "raw_title": None, "reason": None},
+            "proposed_air_start": "2026-12-01T03:00:00Z",
+            "proposed_air_end": "2026-12-01T04:00:00Z",
+            "placement_mode": "studio", "integration_level": "demonstration",
+            "duration_seconds": 60, "exposure_count": 1,
+            "product_used_by_cast": True, "brand_name_spoken": True,
+            "close_up_guaranteed": True, "category_exclusivity": None,
+            "replay_included": False, "ott_included": False,
+            "online_clip_included": False, "clip_usage_rights": None,
+            "make_good_terms": "합성 보완", "cancellation_terms": "합성 취소",
+            "guarantee_text": "합성 보장", "notes": "합성 제공 항목",
+        }],
+        "constraint_facts": [{
+            "constraint_code": code, "value": "pass", "scope_type": "offer",
+            "target_id": None, "deliverable_client_ref": None,
+            "source_ref": f"synthetic://constraint/{suffix}/{code}",
+            "confirmation_reason": "합성 제약 확인",
+        } for code in FIXED_CONSTRAINTS],
+    }, case.offer_patch)
+    offer = _data(_rpc(db, "record_ppl_offer_revision", command(offer_body)), {
+        "choice_set_id", "option_id", "offer_revision_id", "revision_no", "state",
+        "deliverable_ids", "constraint_fact_ids",
+    })
+    if policy is None:
+        formula = _data(_rpc(db, "create_ppl_formula_version", command(
+            _deep_update(formula_body(), case.formula_patch))), {
+                "formula_version_id", "version_label", "rule_set_sha256",
+                "formula_rule_ids", "scenario_mode", "counterfactual_method",
+                "scenario_input_scale",
+            })
+        risk = _data(_rpc(db, "create_ppl_risk_policy", command(
+            _deep_update(risk_body(), case.risk_patch))), {
+                "risk_policy_id", "version_label", "policy_sha256",
+            })
+        for owner in owner_ids:
+            reset(db); auth(db, owner)
+            _data(_rpc(db, "approve_ppl_formula_version", command({
+                "formula_version_id": formula["formula_version_id"],
+                "rule_set_sha256": formula["rule_set_sha256"],
+                "approval_reason": "합성 승인",
+            }, head=formula["formula_version_id"])), {
+                "formula_version_id", "formula_approval_id", "rule_set_sha256",
+                "distinct_active_owner_approval_count",
+            })
+            _data(_rpc(db, "approve_ppl_risk_policy", command({
+                "risk_policy_id": risk["risk_policy_id"],
+                "policy_sha256": risk["policy_sha256"],
+                "approval_reason": "합성 승인",
+            }, head=risk["risk_policy_id"])), {
+                "risk_policy_id", "risk_policy_approval_id", "policy_sha256",
+                "distinct_active_owner_approval_count",
+            })
+        reset(db); auth(db, owner_ids[0])
+        activation = _data(_rpc(db, "activate_ppl_policy_pair", command({
+            "formula_version_id": formula["formula_version_id"],
+            "risk_policy_id": risk["risk_policy_id"],
+            "formula_rule_set_sha256": formula["rule_set_sha256"],
+            "risk_policy_sha256": risk["policy_sha256"],
+            "activation_reason": "합성 활성화",
+        })), {"policy_activation_id", "supersedes_activation_id", "formula_version_id",
+              "risk_policy_id", "activated_at"})
+    else:
+        formula, risk, activation = policy
+    reset(db); auth(db, owner_ids[0])
+    if formula["scenario_mode"] == "direct_campaign_contribution":
+        baselines = [{
+            "client_ref": f"baseline_{suffix}", "target_id": None,
+            "formula_rule_id": None,
+            "counterfactual_method": formula["counterfactual_method"],
+            "metric_code": "synthetic_metric", "unit_code": "krw",
+            "source_ref": f"synthetic://baseline/{suffix}",
+            "assumption_rationale": "합성 캠페인 기준선",
+        }]
+    else:
+        baselines = [{
+            "client_ref": (f"baseline_{suffix}" if target_count == 1
+                           else f"baseline_{suffix}_{index + 1}"),
+            "target_id": target["target_id"],
+            "formula_rule_id": formula["formula_rule_ids"][0],
+            "counterfactual_method": formula["counterfactual_method"],
+            "metric_code": "synthetic_metric", "unit_code": "krw",
+            "source_ref": (f"synthetic://baseline/{suffix}" if target_count == 1
+                           else f"synthetic://baseline/{suffix}/{index + 1}"),
+            "assumption_rationale": "합성 기준선",
+        } for index, target in enumerate(choice["target_ids"])]
+    if record_scenario:
+        _data(_rpc(db, "record_ppl_manual_scenarios", command({
+            "choice_set_revision_id": choice["choice_set_revision_id"],
+            "offer_revision_id": offer["offer_revision_id"],
+            "formula_version_id": formula["formula_version_id"],
+            "scenario_mode": formula["scenario_mode"],
+            "uncertainty_rationale": "합성 불확실성",
+            "baselines": baselines,
+            "values": [
+                {"baseline_client_ref": baseline["client_ref"],
+                 "scenario": scenario, "value": value}
+                for baseline in baselines
+                for scenario, value in zip(
+                    ("downside", "base", "upside"), case.scenario_values,
+                    strict=True)
+            ],
+            "confirmation_reason": "합성 시나리오 확인",
+        }, head=offer["offer_revision_id"])), {
+            "scenario_set_id", "choice_set_revision_id", "offer_revision_id",
+            "formula_version_id", "scenario_mode", "baseline_ids", "scenario_value_ids",
+        })
+    seal_command = command({
+        "choice_set_id": choice["choice_set_id"],
+        "choice_set_revision_id": choice["choice_set_revision_id"],
+    }, head=choice["choice_set_revision_id"], request_id=str(uuid.uuid4()))
+    return SeededOffer(choice, offer, formula, risk, activation, seal_command)
+
+
+def seed_active_pair_and_offer(db, owner_ids=(OWNER, OWNER2)) -> dict:
+    assert GATE_B_CASES, "Gate B synthetic evaluation rows are not bound"
+    return _seed_state(
+        db, owner_ids=tuple(owner_ids), case=GATE_B_CASES[0], suffix="shared",
+    ).seal_command
+
+
+def _seal(db, seeded: SeededOffer) -> dict:
+    return _rpc(db, "seal_ppl_offer_evaluation", seeded.seal_command)
+
+
+def _item(sealed: dict, offer_revision_id: int) -> dict:
+    return next(
+        item for item in sealed["data"]["items"]
+        if item["offer_revision_id"] == offer_revision_id
+    )
+
+
+def test_generic_engine_case_tables_are_bound_without_owner_values():
+    assert GATE_B_CASES
+    assert GATE_C_CASES
+
+
+@pytest.mark.parametrize("case", GATE_B_CASES + GATE_C_CASES,
+                         ids=lambda case: case.name)
+def test_synthetic_generic_engine_matrix_is_exact(db, case):
+    seeded = _seed_state(
+        db, owner_ids=(OWNER, OWNER2), case=case, suffix=case.name,
+    )
+    item = _item(_seal(db, seeded), seeded.offer["offer_revision_id"])
+    assert {key: item[key] for key in case.expected_item} == case.expected_item
+
+
+def _needs_info_case(name: str) -> EngineCase:
+    return dataclasses.replace(
+        GATE_B_CASES[0], name=name,
+        risk_patch={"action_truth_table":[
+            {"precedence":1,"condition_code":"missing_critical_term",
+             "comparison":"is_true","threshold_source":None,
+             "action":"NEEDS_INFO"},
+            {"precedence":2,"condition_code":"unsupported_objective",
+             "comparison":"is_true","threshold_source":None,
+             "action":"NEEDS_INFO"},
+            {"precedence":3,"condition_code":"calculation_available",
+             "comparison":"is_true","threshold_source":None,"action":"TEST"},
+        ]},
+    )
+
+
+def test_missing_scenario_seals_needs_info_with_nullable_binding(db):
+    seeded = _seed_state(
+        db, owner_ids=(OWNER, OWNER2), case=_needs_info_case("missing_scenario"),
+        suffix="missing_scenario", record_scenario=False,
+    )
+    item = _item(_seal(db, seeded), seeded.offer["offer_revision_id"])
+    assert item["scenario_set_id"] is None
+    assert item["manual_policy_action"] == "NEEDS_INFO"
+    assert "missing_critical_term" in item["reason_codes"]
+    assert [field["code"] for field in item["missing_fields"]] == [
+        "missing_scenario",
+    ]
+
+
+def test_missing_scenario_misconfigured_skip_policy_fails_before_any_write(db):
+    case = dataclasses.replace(
+        GATE_B_CASES[0], name="missing_scenario_bad_action",
+        risk_patch={"action_truth_table":[
+            {"precedence":1,"condition_code":"missing_critical_term",
+             "comparison":"is_true","threshold_source":None,"action":"SKIP"},
+            {"precedence":2,"condition_code":"calculation_available",
+             "comparison":"is_true","threshold_source":None,"action":"TEST"},
+        ]},
+    )
+    seeded = _seed_state(
+        db, owner_ids=(OWNER, OWNER2), case=case,
+        suffix="missing_bad_action", record_scenario=False,
+    )
+    with pytest.raises(psycopg.errors.RaiseException) as error:
+        _seal(db, seeded)
+    assert "PPL_POLICY_INACTIVE" in str(error.value)
+    reset(db)
+    assert db.execute(
+        "select count(*) from decision.evaluation_batches"
+    ).fetchone()[0] == 0
+    assert db.execute(
+        "select count(*) from decision.offer_evaluations"
+    ).fetchone()[0] == 0
+
+
+def test_hybrid_objective_never_becomes_calculation_available_buy_or_test(db):
+    seeded = _seed_state(
+        db, owner_ids=(OWNER, OWNER2), case=_needs_info_case("hybrid_objective"),
+        suffix="hybrid_objective", objective="hybrid",
+    )
+    item = _item(_seal(db, seeded), seeded.offer["offer_revision_id"])
+    assert item["manual_policy_action"] == "NEEDS_INFO"
+    assert "unsupported_objective" in item["reason_codes"]
+    assert "calculation_available" not in item["reason_codes"]
+
+
+def test_target_lines_require_complete_positive_weights_summing_to_one(db):
+    seeded = _seed_state(
+        db, owner_ids=(OWNER, OWNER2), case=_needs_info_case("missing_weights"),
+        suffix="missing_weights", target_count=2,
+        target_weights=(None, None), record_scenario=False,
+    )
+    item = _item(_seal(db, seeded), seeded.offer["offer_revision_id"])
+    assert item["manual_policy_action"] == "NEEDS_INFO"
+    assert "calculation_available" not in item["reason_codes"]
+    assert "missing_target" in {
+        field["code"] for field in item["missing_fields"]
+    }
+
+
+def test_target_lines_reject_all_null_weights_before_any_scenario_write(db):
+    with pytest.raises(psycopg.errors.RaiseException) as error:
+        _seed_state(
+            db, owner_ids=(OWNER, OWNER2), case=GATE_B_CASES[0],
+            suffix="record_null_weights", target_count=2,
+            target_weights=(None, None),
+        )
+    assert "PPL_INVALID_SCENARIO" in str(error.value)
+    reset(db)
+    assert db.execute(
+        "select count(*) from decision.manual_scenario_sets"
+    ).fetchone()[0] == 0
+    assert db.execute(
+        "select count(*) from decision.manual_scenario_baselines"
+    ).fetchone()[0] == 0
+    assert db.execute(
+        "select count(*) from decision.manual_scenario_values"
+    ).fetchone()[0] == 0
+
+
+def test_direct_campaign_allows_multi_target_all_null_weights(db):
+    case = next(c for c in GATE_B_CASES
+                if c.name == "synthetic_direct_campaign_unweighted")
+    seeded = _seed_state(
+        db, owner_ids=(OWNER, OWNER2), case=case,
+        suffix="direct_unweighted", target_count=2,
+        target_weights=(None, None),
+    )
+    item = _item(_seal(db, seeded), seeded.offer["offer_revision_id"])
+    assert item["manual_policy_action"] == "TEST"
+    assert item["base_contribution"] == "1200"
+
+
+def test_direct_campaign_rejects_target_weights_before_scenario_write(db):
+    case = next(c for c in GATE_B_CASES
+                if c.name == "synthetic_direct_campaign_unweighted")
+    with pytest.raises(psycopg.errors.RaiseException) as error:
+        _seed_state(
+            db, owner_ids=(OWNER, OWNER2), case=case,
+            suffix="direct_weighted", target_count=2,
+            target_weights=("0.5", "0.5"),
+        )
+    assert "PPL_INVALID_SCENARIO" in str(error.value)
+    reset(db)
+    assert db.execute(
+        "select count(*) from decision.manual_scenario_sets"
+    ).fetchone()[0] == 0
+
+
+def test_opaque_package_allocation_mode_is_bound_into_formula_digest(db):
+    add_member(db, OWNER); auth(db, OWNER)
+    first = _data(_rpc(db, "create_ppl_formula_version", command(
+        formula_body() | {"version_label":"formula_allocation_a",
+                          "package_allocation_mode":"owner_mode_a"})), {
+        "formula_version_id", "version_label", "rule_set_sha256",
+        "formula_rule_ids", "scenario_mode", "counterfactual_method",
+        "scenario_input_scale",
+    })
+    second = _data(_rpc(db, "create_ppl_formula_version", command(
+        formula_body() | {"version_label":"formula_allocation_b",
+                          "package_allocation_mode":"owner_mode_b"})), {
+        "formula_version_id", "version_label", "rule_set_sha256",
+        "formula_rule_ids", "scenario_mode", "counterfactual_method",
+        "scenario_input_scale",
+    })
+    assert first["rule_set_sha256"] != second["rule_set_sha256"]
+
+
+@pytest.mark.parametrize(
+    ("case_name", "policy_loss", "policy_ceiling", "expected_error"),
+    (("synthetic_threshold_pre_round", "99.4", "0.6", "PPL_BUDGET_EXCEEDED"),
+     ("synthetic_threshold_post_round", "99", "1", None)),
+)
+def test_booking_rechecks_the_persisted_policy_threshold_track(
+        db, case_name, policy_loss, policy_ceiling, expected_error):
+    case = next(c for c in GATE_B_CASES if c.name == case_name)
+    seeded = _seed_state(
+        db, owner_ids=(OWNER, OWNER2), case=case,
+        suffix="booking_pre" if "pre_round" in case_name else "booking_post",
+    )
+    sealed = _seal(db, seeded)["data"]
+    evaluation_id = sealed["items"][0]["offer_evaluation_id"]
+    reset(db)
+    displayed_loss, stored_policy_loss, stored_policy_ceiling, \
+        snapshot_policy_loss, snapshot_policy_ceiling = db.execute(
+        """select decision._ppl_decimal_text(e.downside_loss),
+                  decision._ppl_decimal_text(e.policy_downside_loss),
+                  decision._ppl_decimal_text(
+                    e.policy_scenario_based_quote_ceiling),
+                  decision._ppl_decimal_text((b.input_snapshot#>>
+                    '{results,0,policy_downside_loss}')::numeric),
+                  decision._ppl_decimal_text((b.input_snapshot#>>
+                    '{results,0,policy_scenario_based_quote_ceiling}')::numeric)
+             from decision.offer_evaluations e
+             join decision.evaluation_batches b on b.id=e.evaluation_batch_id
+            where e.id=%s""",
+        (evaluation_id,),
+    ).fetchone()
+    assert displayed_loss == "99"
+    assert stored_policy_loss == snapshot_policy_loss == policy_loss
+    assert stored_policy_ceiling == snapshot_policy_ceiling == policy_ceiling
+    assert "policy_downside_loss" not in sealed["items"][0]
+    assert "policy_scenario_based_quote_ceiling" not in sealed["items"][0]
+    call = (
+        "select * from decision._assert_ppl_booking_budget(%s,%s,%s,%s,'pilot')",
+        (seeded.choice["choice_set_id"], seeded.choice["choice_set_revision_id"],
+         seeded.risk["risk_policy_id"], evaluation_id),
+    )
+    if expected_error:
+        with pytest.raises(psycopg.errors.RaiseException) as error:
+            db.execute(*call)
+        assert expected_error in str(error.value)
+    else:
+        assert db.execute(*call).fetchone()[0] == 100
+
+
+def test_public_seal_rejects_stale_choice_head(db):
+    assert GATE_B_CASES
+    seeded = _seed_state(
+        db, owner_ids=(OWNER, OWNER2), case=GATE_B_CASES[0], suffix="stale",
+    )
+    stale = copy.deepcopy(seeded.seal_command)
+    stale["expected_head_id"] += 1
+    with pytest.raises(psycopg.errors.RaiseException) as error:
+        _rpc(db, "seal_ppl_offer_evaluation", stale)
+    assert "PPL_STALE_HEAD" in str(error.value)
+    reset(db)
+    assert db.execute("select count(*) from decision.evaluation_batches").fetchone()[0] == 0
+
+
+def test_seal_retry_replays_one_batch_and_one_receipt(db):
+    assert GATE_B_CASES
+    seeded = _seed_state(
+        db, owner_ids=(OWNER, OWNER2), case=GATE_B_CASES[0], suffix="replay",
+    )
+    first = _seal(db, seeded)
+    second = _seal(db, seeded)
+    assert first["replayed"] is False
+    assert second == {**first, "replayed": True}
+    reset(db)
+    assert db.execute("select count(*) from decision.evaluation_batches").fetchone()[0] == 1
+    assert db.execute(
+        "select count(*) from app.command_receipts where request_id=%s",
+        (seeded.seal_command["request_id"],),
+    ).fetchone()[0] == 1
+
+
+def test_measurement_uses_privileged_local_snapshot_read_and_member_rpc(db):
+    from scripts.measure_ppl_offer_decision import measure
+
+    assert GATE_B_CASES
+    seeded = _seed_state(
+        db, owner_ids=(OWNER, OWNER2), case=GATE_B_CASES[0], suffix="measurement",
+    )
+    sealed = _seal(db, seeded)["data"]
+    reset(db)
+    output = measure(db, OWNER, sealed["evaluation_batch_id"])
+    assert output["snapshot_sha256"] == sealed["snapshot_sha256"]
+    assert output["persisted_result"]["evaluation_batch_id"] == \
+        sealed["evaluation_batch_id"]
+    db.execute("set role authenticated")
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        db.execute(
+            "select input_snapshot from decision.evaluation_batches where id=%s",
+            (sealed["evaluation_batch_id"],),
+        )
+    reset(db)
+
+
+def test_two_connection_seal_receipt_race(db):
+    assert GATE_B_CASES
+    seeded = _seed_state(
+        db, owner_ids=(OWNER, OWNER2), case=GATE_B_CASES[0], suffix="receipt_race",
+    )
+    dbname = db.info.dbname
+    dsn = f"postgresql://postgres:postgres@127.0.0.1:54322/{dbname}"
+
+    def seal_once(_):
+        with psycopg.connect(dsn, autocommit=True) as connection:
+            auth(connection, OWNER)
+            return _rpc(connection, "seal_ppl_offer_evaluation", seeded.seal_command)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(seal_once, range(2)))
+    assert sorted(result["replayed"] for result in results) == [False, True]
+    assert results[0]["data"] == results[1]["data"]
+    reset(db)
+    assert db.execute("select count(*) from decision.evaluation_batches").fetchone()[0] == 1
+
+
+def test_distinct_choice_booking_budget_race(db):
+    assert GATE_C_CASES
+    case = GATE_C_CASES[0]
+    first = _seed_state(
+        db, owner_ids=(OWNER, OWNER2), case=case, suffix="budget_a",
+    )
+    second = _seed_state(
+        db, owner_ids=(OWNER, OWNER2), case=case, suffix="budget_b",
+        policy=(first.formula, first.risk, first.activation),
+    )
+    assert db.execute(
+        """select count(distinct c.code) from biz.channels c
+             join biz.ppl_offer_deliverables d on d.channel_id=c.id
+            where d.offer_revision_id=any(%s)""",
+        ([first.offer["offer_revision_id"], second.offer["offer_revision_id"]],),
+    ).fetchone()[0] == 2
+    sealed = [_seal(db, state)["data"] for state in (first, second)]
+    dbname = db.info.dbname
+    dsn = f"postgresql://postgres:postgres@127.0.0.1:54322/{dbname}"
+
+    def decide(index: int):
+        batch = sealed[index]
+        item = batch["items"][0]
+        payload = command({
+            "evaluation_batch_id": batch["evaluation_batch_id"],
+            "offer_evaluation_id": item["offer_evaluation_id"],
+            "offer_revision_id": item["offer_revision_id"],
+            "owner_action": "accept_test", "reason": "합성 동시 예산 확인",
+        }, head=batch["evaluation_batch_id"])
+        try:
+            with psycopg.connect(dsn, autocommit=True) as connection:
+                auth(connection, OWNER)
+                return _rpc(connection, "record_ppl_owner_decision", payload), None
+        except psycopg.Error as error:
+            return None, str(error)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+        outcomes = list(executor.map(decide, range(2)))
+    assert sum(result is not None for result, _ in outcomes) == 1
+    assert any(error and "PPL_BUDGET_EXCEEDED" in error
+               for _, error in outcomes)
+    reset(db)
+    count, committed = db.execute(
+        "select count(*),coalesce(sum(committed_amount),0) from biz.ppl_bookings"
+    ).fetchone()
+    assert count == 1 and committed <= 1000
+
+
+def test_budget_waiter_refreshes_cutoff_after_policy_month_lock(db):
+    case = GATE_C_CASES[0]
+    first = _seed_state(
+        db, owner_ids=(OWNER, OWNER2), case=case, suffix="late_spend_a",
+    )
+    second = _seed_state(
+        db, owner_ids=(OWNER, OWNER2), case=case, suffix="late_spend_b",
+        policy=(first.formula, first.risk, first.activation),
+    )
+    sealed = [_seal(db, state)["data"] for state in (first, second)]
+    item = sealed[1]["items"][0]
+    payload = command({
+        "evaluation_batch_id": sealed[1]["evaluation_batch_id"],
+        "offer_evaluation_id": item["offer_evaluation_id"],
+        "offer_revision_id": item["offer_revision_id"],
+        "owner_action": "accept_test", "reason": "잠금 후 지출 재조회",
+    }, head=sealed[1]["evaluation_batch_id"])
+    dbname = db.info.dbname
+    dsn = f"postgresql://postgres:postgres@127.0.0.1:54322/{dbname}"
+    blocker = psycopg.connect(dsn, autocommit=False)
+    blocker.execute(
+        """select pg_advisory_xact_lock(hashtextextended(
+             'ppl-booking:policy:'||%s::text||':month:'||
+             to_char(clock_timestamp() at time zone 'Asia/Seoul','YYYY-MM'),0))""",
+        (first.risk["risk_policy_id"],),
+    )
+
+    def wait_then_decide():
+        try:
+            with psycopg.connect(
+                    dsn, autocommit=True,
+                    application_name="task3_budget_waiter") as connection:
+                auth(connection, OWNER)
+                return _rpc(connection, "record_ppl_owner_decision", payload), None
+        except psycopg.Error as error:
+            return None, error.diag.message_primary
+
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(wait_then_decide)
+            for _ in range(200):
+                waiting = db.execute(
+                    """select exists(select 1 from pg_stat_activity
+                         where application_name='task3_budget_waiter'
+                           and wait_event_type='Lock' and wait_event='advisory')"""
+                ).fetchone()[0]
+                if waiting:
+                    break
+                time.sleep(0.01)
+            assert waiting, "booking worker never reached the policy/month lock"
+            late_stamp = db.execute("select clock_timestamp()").fetchone()[0]
+            first_item = sealed[0]["items"][0]
+            decision_id = db.execute(
+                """insert into biz.ppl_owner_decisions(
+                     evaluation_batch_id,offer_evaluation_id,offer_revision_id,
+                     owner_action,reason,created_by)
+                   values(%s,%s,%s,'accept_test','대기 중 확정된 합성 예약',%s)
+                   returning id""",
+                (sealed[0]["evaluation_batch_id"],
+                 first_item["offer_evaluation_id"],
+                 first_item["offer_revision_id"], OWNER),
+            ).fetchone()[0]
+            db.execute(
+                """insert into biz.ppl_bookings(
+                     choice_set_id,owner_decision_id,offer_revision_id,
+                     formula_version_id,risk_policy_id,booking_mode,
+                     committed_amount,business_month,booked_by,booked_at)
+                   values(%s,%s,%s,%s,%s,'pilot',600,
+                     date_trunc('month',%s at time zone 'Asia/Seoul')::date,%s,%s)""",
+                (first.choice["choice_set_id"], decision_id,
+                 first_item["offer_revision_id"],
+                 first.formula["formula_version_id"],
+                 first.risk["risk_policy_id"], late_stamp, OWNER, late_stamp),
+            )
+            blocker.commit()
+            result, error_code = future.result(timeout=5)
+    finally:
+        blocker.rollback(); blocker.close()
+    assert result is None and error_code == "PPL_BUDGET_EXCEEDED"
+
+
+PUBLIC_TASK3_DEFINERS = (
+    "create_ppl_formula_version", "approve_ppl_formula_version",
+    "create_ppl_risk_policy", "approve_ppl_risk_policy",
+    "activate_ppl_policy_pair", "record_ppl_initial_format_ruling",
+    "record_ppl_manual_scenarios", "seal_ppl_offer_evaluation",
+    "record_ppl_owner_decision", "get_ppl_decision_capabilities",
+    "get_ppl_scenario_requirements", "list_ppl_choice_set_cards",
+    "get_ppl_offer_comparison", "get_ppl_offer_evidence",
+    "get_ppl_revision_history",
+)
+TASK3_NAMED_HANDLER_DEFINERS = {
+    "approve_ppl_formula_version", "approve_ppl_risk_policy",
+    "record_ppl_initial_format_ruling", "record_ppl_owner_decision",
+}
+
+
+def test_booking_spend_selector_follows_booking_table_and_indexes():
+    policy_sql = Path(
+        "supabase/migrations/20260717000500_decision_policy.sql"
+    ).read_text()
+    evaluation_sql = Path(
+        "supabase/migrations/20260717000600_offer_evaluation.sql"
+    ).read_text()
+    assert "create function decision.booking_spend_as_of" not in policy_sql
+    assert "decision.booking_spend_as_of(bigint,text,timestamptz)" not in policy_sql
+    assert evaluation_sql.index("create table biz.ppl_bookings") < \
+        evaluation_sql.index("create index booking_month_active_idx") < \
+        evaluation_sql.index("create function decision.booking_spend_as_of") < \
+        evaluation_sql.index("create function decision._ppl_calculate_offer")
+
+
+def _assert_contract_error(
+        error, code: str, *, message_ko: str, path: str | None = None,
+        forbidden: str | None = None):
+    expected_sqlstate = "42501" if code in {"PPL_NOT_MEMBER", "PPL_NOT_OWNER"} \
+        else "P0001"
+    assert error.sqlstate == expected_sqlstate
+    assert error.diag.message_primary == code
+    assert error.diag.message_hint == "ppl-offer-api-v1"
+    assert json.loads(error.diag.message_detail) == {
+        "code": code, "detail": None, "message_ko": message_ko,
+        "path": path,
+    }
+    if forbidden is not None:
+        diagnostics = " ".join(filter(None, (
+            str(error), error.diag.message_primary, error.diag.message_detail,
+            error.diag.message_hint, error.diag.constraint_name,
+            error.diag.table_name,
+        )))
+        assert forbidden not in diagnostics
+
+
+def test_every_public_task3_definer_has_outer_redaction_and_auth_first(db):
+    rows = dict(db.execute(
+        """select p.proname,pg_get_functiondef(p.oid)
+             from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+            where n.nspname='biz' and p.proname=any(%s)""",
+        (list(PUBLIC_TASK3_DEFINERS),),
+    ).fetchall())
+    assert set(rows) == set(PUBLIC_TASK3_DEFINERS)
+    for name, definition in rows.items():
+        lowered = definition.lower()
+        assert "when sqlstate 'p0004' or others then" in lowered
+        assert "get stacked diagnostics" in lowered
+        for diagnostic in (
+            "returned_sqlstate", "message_text", "pg_exception_detail",
+            "pg_exception_hint", "schema_name", "constraint_name",
+        ):
+            assert diagnostic in lowered
+        assert "perform app.ppl_rethrow_or_redact(" in lowered
+        assert "when sqlstate 'p0001' then" not in lowered
+        assert "when sqlstate '42501' then" not in lowered
+        if name != "get_ppl_decision_capabilities":
+            first = re.search(r"\bbegin\s+([^;]+);", lowered, re.S).group(1)
+            assert first.strip() in {
+                "perform app.require_active_owner()",
+                "perform app.require_active_member()",
+            }
+        else:
+            first = re.search(r"\bbegin\s+([^;]+);", lowered, re.S).group(1)
+            assert first.strip() == "actor:=auth.uid()"
+        if name in TASK3_NAMED_HANDLER_DEFINERS:
+            assert re.search(
+                r"\bend;\s+exception\s+when sqlstate 'p0004' or others then",
+                lowered, re.S,
+            )
+
+
+def test_public_command_redacts_internal_constraint_diagnostics(db):
+    add_member(db, OWNER); reset(db)
+    secret = "task3_secret_constraint_token"
+    db.execute(f"""
+      create function pg_temp.raise_task3_secret() returns trigger
+      language plpgsql as $$ begin
+        raise exception using errcode='23514',message='{secret}',
+          constraint='{secret}',table='formula_versions';
+      end $$
+    """)
+    db.execute("""
+      create trigger task3_internal_probe before insert on decision.formula_versions
+      for each row execute function pg_temp.raise_task3_secret()
+    """)
+    try:
+        auth(db, OWNER)
+        body = formula_body() | {"version_label":"formula_internal_redaction"}
+        with pytest.raises(psycopg.Error) as captured:
+            _rpc(db, "create_ppl_formula_version", command(body))
+        _assert_contract_error(
+            captured.value, "PPL_INTERNAL", message_ko="내부 오류가 발생했습니다.",
+            forbidden=secret)
+    finally:
+        reset(db)
+        db.execute("drop trigger if exists task3_internal_probe on decision.formula_versions")
+
+
+def test_public_read_redacts_private_internal_error(db):
+    add_member(db, OWNER); reset(db)
+    secret = "task3_secret_read_token"
+    with db.transaction(force_rollback=True):
+        db.execute(f"""
+          create or replace function decision._active_ppl_policy()
+          returns setof decision.policy_pair_activation_events
+          language plpgsql stable security definer
+          set search_path=decision,app,pg_catalog,pg_temp as $$
+          begin raise exception using errcode='XX000',message='{secret}'; end $$
+        """)
+        auth(db, OWNER)
+        with pytest.raises(psycopg.Error) as captured:
+            db.execute("select biz.get_ppl_decision_capabilities()")
+        _assert_contract_error(
+            captured.value, "PPL_INTERNAL", message_ko="내부 오류가 발생했습니다.",
+            forbidden=secret)
+    reset(db)
+
+
+def test_public_expected_error_is_not_remapped(db):
+    add_member(db, OWNER); auth(db, OWNER)
+    with pytest.raises(psycopg.errors.RaiseException) as captured:
+        _rpc(db, "get_ppl_offer_evidence", {
+            "schema_version": 1, "evaluation_batch_id": 9223372036854775807,
+            "section": "ledger", "limit": 1, "after": None,
+        })
+    _assert_contract_error(
+        captured.value, "PPL_NOT_FOUND", message_ko="평가 묶음을 찾을 수 없습니다.",
+        path="/evaluation_batch_id")
+
+
+def test_public_authorization_errors_are_not_remapped_before_parsing(db):
+    add_member(db, OWNER)
+    add_member(db, OWNER2, role="viewer")
+    auth(db, OWNER2)
+    with pytest.raises(psycopg.Error) as captured:
+        _rpc(db, "create_ppl_formula_version", None)
+    _assert_contract_error(
+        captured.value, "PPL_NOT_OWNER", message_ko="소유자만 이 작업을 할 수 있습니다.")
+    reset(db)
+    auth(db, "33333333-3333-4333-8333-333333333333")
+    with pytest.raises(psycopg.Error) as captured:
+        _rpc(db, "get_ppl_offer_evidence", None)
+    _assert_contract_error(
+        captured.value, "PPL_NOT_MEMBER", message_ko="활성 사용자만 이용할 수 있습니다.")
+```
+
+- [ ] Create `db/tests/test_ppl_offer_cutoff.py` with this complete as-of suite.
+  It builds `t0`, records `t1`, writes successors at `t2`, and calls only the
+  private ungranted helper with the fixed cutoff. The successor scenario binds
+  the successor offer, respecting the unique offer/formula key:
+
+```python
+from __future__ import annotations
+
+import copy
+import dataclasses
+import hashlib
+import json
+
+import psycopg
+import pytest
+
+from test_ppl_decision_policy import OWNER2, formula_body, risk_body
+from test_ppl_offer_api_contract import OWNER, auth, command, reset
+from test_ppl_offer_evaluation import (
+    GATE_B_CASES, SeededOffer, _data, _rpc, _seed_state,
+)
+
+GOLDEN_SNAPSHOT_TEXT = (
+    '{"offers": [{"fixture": "offer"}], "vendor": {"fixture": "vendor"}, '
+    '"formula": {"fixture": "formula"}, "results": [{"fixture": "result"}], '
+    '"targets": [{"fixture": "target"}], "scenarios": [{"fixture": "scenario"}], '
+    '"activation": {"fixture": "activation"}, '
+    '"choice_set": {"fixture": "choice_set"}, '
+    '"constraints": [{"fixture": "constraint"}], '
+    '"risk_policy": {"fixture": "risk_policy"}, '
+    '"booked_spend": {"fixture": "booked_spend"}, '
+    '"deliverables": [{"fixture": "deliverable"}], '
+    '"contract_version": "ppl-offer-api-v1", '
+    '"decision_cutoff_at": "2026-01-02T03:04:05.000006Z", '
+    '"snapshot_hash_contract": "pg-jsonb-text-v1"}'
+)
+GOLDEN_SNAPSHOT_SHA256 = \
+    "69feec4204fe1044989ce10ee6bad2d69246be8fcfc4be9e97c21dc5e90c93f5"
+
+
+def test_private_snapshot_builder_full_text_and_sha_golden(db):
+    components = (
+        {"fixture":"choice_set"}, {"fixture":"vendor"},
+        [{"fixture":"target"}], [{"fixture":"offer"}],
+        [{"fixture":"constraint"}], [{"fixture":"deliverable"}],
+        {"fixture":"formula"}, {"fixture":"risk_policy"},
+        {"fixture":"activation"}, [{"fixture":"scenario"}],
+        {"fixture":"booked_spend"}, [{"fixture":"result"}],
+    )
+    reset(db)
+    text, digest = db.execute(
+        """select input_snapshot::text,snapshot_sha256
+             from decision._ppl_build_snapshot(
+               %s::timestamptz,
+               %s::jsonb,%s::jsonb,%s::jsonb,%s::jsonb,
+               %s::jsonb,%s::jsonb,%s::jsonb,%s::jsonb,
+               %s::jsonb,%s::jsonb,%s::jsonb,%s::jsonb)""",
+        ("2026-01-02T03:04:05.000006Z", *(
+            json.dumps(value, separators=(",", ":")) for value in components
+        )),
+    ).fetchone()
+    assert text == GOLDEN_SNAPSHOT_TEXT
+    assert digest == GOLDEN_SNAPSHOT_SHA256
+    assert hashlib.sha256(text.encode("utf-8")).hexdigest() == \
+        GOLDEN_SNAPSHOT_SHA256
+
+
+@dataclasses.dataclass(frozen=True)
+class CutoffFixture:
+    seeded: SeededOffer
+    cutoff: object
+    original_snapshot_text: str
+    original_snapshot_sha256: str
+    vendor_id: int
+    vendor_revision_id: int
+    scenario_set_id: int
+    slot_id: int
+    broadcast_result_id: int
+    t0_booking_amount: int
+    successor_vendor_revision_id: int
+    successor_choice_revision_id: int
+    successor_offer_revision_id: int
+    successor_policy_activation_id: int
+    successor_broadcast_result_id: int
+
+
+def _record_successor_offer(db, seeded: SeededOffer) -> dict:
+    old = seeded.offer
+    row = db.execute(
+        """select o.option_key,r.quote_expiry,r.source_quoted_amount,
+                  r.quoted_base_amount,r.quote_vat_basis,r.quoted_vat_amount,
+                  r.nonrecoverable_vat_amount,r.agency_fee,r.production_cost,
+                  r.other_cost,r.currency,r.source_document_sha256,r.source_ref
+             from biz.ppl_offer_options o
+             join biz.ppl_offer_revisions r on r.id=%s and r.option_id=o.id""",
+        (old["offer_revision_id"],),
+    ).fetchone()
+    body = {
+        "mode": "revise", "choice_set_id": seeded.choice["choice_set_id"],
+        "option_id": old["option_id"], "offer_revision_id": old["offer_revision_id"],
+        "option_key": row[0], "quote_expiry": row[1].isoformat(),
+        "source_quoted_amount": str(row[2]), "quoted_base_amount": str(row[3] + 1),
+        "quote_vat_basis": row[4], "quoted_vat_amount": str(row[5]),
+        "nonrecoverable_vat_amount": str(row[6]), "agency_fee": str(row[7]),
+        "production_cost": str(row[8]), "other_cost": str(row[9]),
+        "currency": row[10], "state": "confirmed",
+        "source_document_sha256": row[11], "source_ref": row[12],
+        "revision_reason": "합성 t2 후속 제안",
+        "deliverables": [{
+            "client_ref": "deliverable_cutoff_t2", "channel_id": d[0],
+            "program": {"mode": "canonical", "program_id": d[1],
+                        "raw_title": None, "reason": None},
+            "proposed_air_start": d[2].isoformat().replace("+00:00", "Z"),
+            "proposed_air_end": d[3].isoformat().replace("+00:00", "Z"),
+            "placement_mode": d[4], "integration_level": d[5],
+            "duration_seconds": d[6], "exposure_count": d[7],
+            "product_used_by_cast": d[8], "brand_name_spoken": d[9],
+            "close_up_guaranteed": d[10], "category_exclusivity": d[11],
+            "replay_included": d[12], "ott_included": d[13],
+            "online_clip_included": d[14], "clip_usage_rights": d[15],
+            "make_good_terms": d[16], "cancellation_terms": d[17],
+            "guarantee_text": d[18], "notes": d[19],
+        } for d in db.execute(
+            """select channel_id,program_id,proposed_air_start,proposed_air_end,
+                      placement_mode,integration_level,duration_seconds,exposure_count,
+                      product_used_by_cast,brand_name_spoken,close_up_guaranteed,
+                      category_exclusivity,replay_included,ott_included,
+                      online_clip_included,clip_usage_rights,make_good_terms,
+                      cancellation_terms,guarantee_text,notes
+                 from biz.ppl_offer_deliverables where offer_revision_id=%s order by id""",
+            (old["offer_revision_id"],),
+        ).fetchall()],
+        "constraint_facts": [{
+            "constraint_code": f[0], "value": f[1], "scope_type": f[2],
+            "target_id": f[3], "deliverable_client_ref": f[4],
+            "source_ref": f[5], "confirmation_reason": f[6],
+        } for f in db.execute(
+            """select f.constraint_code,f.value,f.scope_type,f.target_id,
+                      d.client_ref,f.source_ref,f.confirmation_reason
+                 from biz.ppl_offer_constraint_facts f
+                 left join biz.ppl_offer_deliverables d on d.id=f.deliverable_id
+                where f.offer_revision_id=%s order by f.id""",
+            (old["offer_revision_id"],),
+        ).fetchall()],
+    }
+    return _data(_rpc(db, "record_ppl_offer_revision", command(
+        body, head=old["offer_revision_id"])), {
+            "choice_set_id", "option_id", "offer_revision_id", "revision_no", "state",
+            "deliverable_ids", "constraint_fact_ids",
+        })
+
+
+def _record_vendor_successor(db, seeded: SeededOffer) -> tuple[int, int, int]:
+    vendor_id, revision_id, vendor_key = db.execute(
+        """select c.vendor_id,h.id,v.vendor_key from biz.ppl_choice_sets c
+             join biz.vendors v on v.id=c.vendor_id
+             join biz.vendor_heads h on h.vendor_id=c.vendor_id
+            where c.id=%s""",
+        (seeded.choice["choice_set_id"],),
+    ).fetchone()
+    result = _data(_rpc(db, "revise_ppl_vendor", command({
+        "vendor_id": vendor_id, "vendor_revision_id": revision_id,
+        "vendor_key": vendor_key,
+        "name_ko": "합성 공급자 cutoff t2", "vendor_type": "other",
+        "contact_note": None, "active": True,
+        "source_ref": "synthetic://vendor/cutoff-t2",
+        "confirmation_reason": "합성 공급자 t2 확인",
+        "revision_reason": "합성 공급자 t2 개정",
+    }, head=revision_id)), {
+        "vendor_id", "vendor_revision_id", "revision_no", "vendor_key", "active",
+    })
+    return vendor_id, revision_id, result["vendor_revision_id"]
+
+
+def _record_choice_successor(db, seeded: SeededOffer, slot_id: int) -> int:
+    result = _data(_rpc(db, "revise_ppl_choice_set", command({
+        "choice_set_id": seeded.choice["choice_set_id"],
+        "choice_set_revision_id": seeded.choice["choice_set_revision_id"],
+        "title": "합성 선택 cutoff t2", "objective": "direct_sales",
+        "target_window_start": "2026-12-01T03:00:00Z",
+        "target_window_end": "2026-12-02T03:00:00Z",
+        "decision_deadline": "2026-11-30T03:00:00Z",
+        "choice_set_budget_amount": "3000", "downside_limit_amount": "1000",
+        "experimental_allowed": True, "target_audience_description": "합성 대상",
+        "source_ref": "synthetic://choice/cutoff-t2",
+        "confirmation_reason": "합성 선택 t2 확인", "reopen": False,
+        "revision_reason": "합성 선택 t2 개정",
+        "targets": [{
+            "client_ref": "target_cutoff_t2", "slot_id": slot_id,
+            "window_label": None, "weight": "1", "primary_target": True,
+            "commission_model_assumption": None,
+            "source_ref": "synthetic://target/cutoff-t2",
+            "confirmation_reason": "합성 대상 t2 확인",
+        }],
+    }, head=seeded.choice["choice_set_revision_id"])), {
+        "choice_set_id", "choice_set_revision_id", "revision_no",
+        "lifecycle_status", "target_ids",
+    })
+    return result["choice_set_revision_id"]
+
+
+def _activate_policy_successor(db, seeded: SeededOffer) -> int:
+    formula_document = formula_body()
+    formula_document["version_label"] = "formula_synthetic_cutoff_t2"
+    risk_document = risk_body()
+    risk_document["version_label"] = "risk_synthetic_cutoff_t2"
+    formula = _data(_rpc(db, "create_ppl_formula_version", command(formula_document)), {
+        "formula_version_id", "version_label", "rule_set_sha256", "formula_rule_ids",
+        "scenario_mode", "counterfactual_method", "scenario_input_scale",
+    })
+    risk = _data(_rpc(db, "create_ppl_risk_policy", command(risk_document)), {
+        "risk_policy_id", "version_label", "policy_sha256",
+    })
+    for owner in (OWNER, OWNER2):
+        reset(db); auth(db, owner)
+        _data(_rpc(db, "approve_ppl_formula_version", command({
+            "formula_version_id": formula["formula_version_id"],
+            "rule_set_sha256": formula["rule_set_sha256"],
+            "approval_reason": "합성 t2 승인",
+        }, head=formula["formula_version_id"])), {
+            "formula_version_id", "formula_approval_id", "rule_set_sha256",
+            "distinct_active_owner_approval_count",
+        })
+        _data(_rpc(db, "approve_ppl_risk_policy", command({
+            "risk_policy_id": risk["risk_policy_id"],
+            "policy_sha256": risk["policy_sha256"],
+            "approval_reason": "합성 t2 승인",
+        }, head=risk["risk_policy_id"])), {
+            "risk_policy_id", "risk_policy_approval_id", "policy_sha256",
+            "distinct_active_owner_approval_count",
+        })
+    reset(db); auth(db, OWNER)
+    activation = _data(_rpc(db, "activate_ppl_policy_pair", command({
+        "formula_version_id": formula["formula_version_id"],
+        "risk_policy_id": risk["risk_policy_id"],
+        "formula_rule_set_sha256": formula["rule_set_sha256"],
+        "risk_policy_sha256": risk["policy_sha256"],
+        "activation_reason": "합성 t2 활성화",
+    }, head=seeded.activation["policy_activation_id"])), {
+        "policy_activation_id", "supersedes_activation_id", "formula_version_id",
+        "risk_policy_id", "activated_at",
+    })
+    return activation["policy_activation_id"]
+
+
+def _insert_selector_booking(
+        db, *, sealed: dict, seeded: SeededOffer, amount: int,
+        booked_at, reason: str) -> int:
+    item = sealed["items"][0]
+    decision_id = db.execute(
+        """insert into biz.ppl_owner_decisions(
+             evaluation_batch_id,offer_evaluation_id,offer_revision_id,
+             owner_action,reason,created_by)
+           values(%s,%s,%s,'accept_test',%s,%s) returning id""",
+        (sealed["evaluation_batch_id"], item["offer_evaluation_id"],
+         item["offer_revision_id"], reason, OWNER),
+    ).fetchone()[0]
+    return db.execute(
+        """insert into biz.ppl_bookings(
+             choice_set_id,owner_decision_id,offer_revision_id,
+             formula_version_id,risk_policy_id,booking_mode,committed_amount,
+             business_month,booked_by,booked_at)
+           values(%s,%s,%s,%s,%s,'pilot',%s,
+             date_trunc('month',%s at time zone 'Asia/Seoul')::date,%s,%s)
+           returning id""",
+        (seeded.choice["choice_set_id"], decision_id, item["offer_revision_id"],
+         seeded.formula["formula_version_id"], seeded.risk["risk_policy_id"],
+         amount, booked_at, OWNER, booked_at),
+    ).fetchone()[0]
+
+
+def build_cutoff_fixture(db) -> CutoffFixture:
+    assert GATE_B_CASES
+    seeded = _seed_state(
+        db, owner_ids=(OWNER, OWNER2), case=GATE_B_CASES[0], suffix="cutoff",
+    )
+    vendor_id, vendor_revision_id = db.execute(
+        """select c.vendor_id,h.id from biz.ppl_choice_sets c
+             join biz.vendor_heads h on h.vendor_id=c.vendor_id where c.id=%s""",
+        (seeded.choice["choice_set_id"],),
+    ).fetchone()
+    slot_id = db.execute(
+        "select slot_id from biz.ppl_choice_set_targets where choice_set_revision_id=%s",
+        (seeded.choice["choice_set_revision_id"],),
+    ).fetchone()[0]
+    scenario_set_id = db.execute(
+        """select id from decision.manual_scenario_sets
+            where offer_revision_id=%s and formula_version_id=%s""",
+        (seeded.offer["offer_revision_id"], seeded.formula["formula_version_id"]),
+    ).fetchone()[0]
+    reset(db)
+    broadcast_result_id = db.execute(
+        """insert into biz.broadcast_results(
+             slot_id,stage,gross_amount,net_amount,reason,source,source_ref,entered_by)
+           values(%s,'settled',1200,1000,'합성 t0 결과','form',
+                  'synthetic://result/cutoff-t0','합성 소유자') returning id""",
+        (slot_id,),
+    ).fetchone()[0]
+    cutoff = db.execute("select clock_timestamp()").fetchone()[0]
+    first_seal = db.execute(
+        "select decision._seal_ppl_offer_evaluation_at(%s,%s,%s,%s)",
+        (seeded.choice["choice_set_id"], seeded.choice["choice_set_revision_id"],
+         cutoff, OWNER),
+    ).fetchone()[0]
+    _insert_selector_booking(
+        db, sealed=first_seal, seeded=seeded, amount=400,
+        booked_at=db.execute("select %s - interval '1 microsecond'", (cutoff,)).fetchone()[0],
+        reason="합성 t0 예약",
+    )
+    baseline_seal = db.execute(
+        "select decision._seal_ppl_offer_evaluation_at(%s,%s,%s,%s)",
+        (seeded.choice["choice_set_id"], seeded.choice["choice_set_revision_id"],
+         cutoff, OWNER),
+    ).fetchone()[0]
+    snapshot_text, snapshot_hash = db.execute(
+        "select input_snapshot::text,snapshot_sha256 from decision.evaluation_batches where id=%s",
+        (baseline_seal["evaluation_batch_id"],),
+    ).fetchone()
+
+    later_choice = _seed_state(
+        db, owner_ids=(OWNER, OWNER2), case=GATE_B_CASES[0], suffix="cutoff_booking_t2",
+        policy=(seeded.formula, seeded.risk, seeded.activation),
+    )
+    later_seal = _rpc(db, "seal_ppl_offer_evaluation", later_choice.seal_command)["data"]
+    _insert_selector_booking(
+        db, sealed=later_seal, seeded=later_choice, amount=700,
+        booked_at=db.execute("select %s + interval '1 microsecond'", (cutoff,)).fetchone()[0],
+        reason="합성 t2 예약",
+    )
+
+    auth(db, OWNER)
+    successor = _record_successor_offer(db, seeded)
+    baseline = "baseline_cutoff_t2"
+    successor_scenario = _data(_rpc(db, "record_ppl_manual_scenarios", command({
+        "choice_set_revision_id": seeded.choice["choice_set_revision_id"],
+        "offer_revision_id": successor["offer_revision_id"],
+        "formula_version_id": seeded.formula["formula_version_id"],
+        "scenario_mode": seeded.formula["scenario_mode"],
+        "uncertainty_rationale": "합성 t2 불확실성",
+        "baselines": [{
+            "client_ref": baseline,
+            "target_id": seeded.choice["target_ids"][0]["target_id"],
+            "formula_rule_id": seeded.formula["formula_rule_ids"][0],
+            "counterfactual_method": seeded.formula["counterfactual_method"],
+            "metric_code": "synthetic_metric", "unit_code": "krw",
+            "source_ref": "synthetic://baseline/cutoff-t2",
+            "assumption_rationale": "합성 t2 기준선",
+        }],
+        "values": [
+            {"baseline_client_ref": baseline, "scenario": name, "value": value}
+            for name, value in (("downside", "901"), ("base", "1201"),
+                                ("upside", "1501"))
+        ],
+        "confirmation_reason": "합성 t2 시나리오 확인",
+    }, head=successor["offer_revision_id"])), {
+        "scenario_set_id", "choice_set_revision_id", "offer_revision_id",
+        "formula_version_id", "scenario_mode", "baseline_ids", "scenario_value_ids",
+    })
+    successor_choice_revision_id = _record_choice_successor(db, seeded, slot_id)
+    _, original_vendor_revision_id, successor_vendor_revision_id = \
+        _record_vendor_successor(db, seeded)
+    assert original_vendor_revision_id == vendor_revision_id
+    successor_policy_activation_id = _activate_policy_successor(db, seeded)
+    successor_broadcast_result_id = db.execute(
+        """insert into biz.broadcast_results(
+             slot_id,stage,gross_amount,net_amount,supersedes_id,reason,
+             source,source_ref,entered_by)
+           values(%s,'settled',1300,1100,%s,'합성 t2 정정','form',
+                  'synthetic://result/cutoff-t2','합성 소유자') returning id""",
+        (slot_id, broadcast_result_id),
+    ).fetchone()[0]
+    assert successor_scenario["offer_revision_id"] == successor["offer_revision_id"]
+    return CutoffFixture(
+        seeded=seeded, cutoff=cutoff, original_snapshot_text=snapshot_text,
+        original_snapshot_sha256=snapshot_hash, vendor_id=vendor_id,
+        vendor_revision_id=vendor_revision_id, scenario_set_id=scenario_set_id,
+        slot_id=slot_id, broadcast_result_id=broadcast_result_id,
+        t0_booking_amount=400,
+        successor_vendor_revision_id=successor_vendor_revision_id,
+        successor_choice_revision_id=successor_choice_revision_id,
+        successor_offer_revision_id=successor["offer_revision_id"],
+        successor_policy_activation_id=successor_policy_activation_id,
+        successor_broadcast_result_id=successor_broadcast_result_id,
+    )
+
+
+def test_fixed_cutoff_reselects_t0_and_reproduces_snapshot(db):
+    fixture = build_cutoff_fixture(db)
+    reset(db)
+    assert db.execute(
+        "select id from decision.vendor_revision_as_of(%s,%s)",
+        (fixture.vendor_id, fixture.cutoff),
+    ).fetchone()[0] == fixture.vendor_revision_id
+    assert db.execute(
+        "select id from decision.choice_revision_as_of(%s,%s)",
+        (fixture.seeded.choice["choice_set_id"], fixture.cutoff),
+    ).fetchone()[0] == fixture.seeded.choice["choice_set_revision_id"]
+    assert db.execute(
+        "select id from decision.offer_revision_as_of(%s,%s)",
+        (fixture.seeded.offer["option_id"], fixture.cutoff),
+    ).fetchone()[0] == fixture.seeded.offer["offer_revision_id"]
+    assert db.execute(
+        "select id from decision.scenario_set_as_of(%s,%s,%s)",
+        (fixture.seeded.offer["offer_revision_id"],
+         fixture.seeded.formula["formula_version_id"], fixture.cutoff),
+    ).fetchone()[0] == fixture.scenario_set_id
+    assert db.execute(
+        "select id from decision.policy_activation_as_of(%s)", (fixture.cutoff,)
+    ).fetchone()[0] == fixture.seeded.activation["policy_activation_id"]
+    assert db.execute(
+        "select id from decision.broadcast_result_as_of(%s,%s)",
+        (fixture.slot_id, fixture.cutoff),
+    ).fetchone()[0] == fixture.broadcast_result_id
+    assert db.execute(
+        "select * from decision.booking_spend_as_of(%s,'Asia/Seoul',%s)",
+        (fixture.seeded.choice["choice_set_id"], fixture.cutoff),
+    ).fetchone() == (
+        fixture.t0_booking_amount, fixture.t0_booking_amount,
+        fixture.t0_booking_amount,
+    )
+    resealed = db.execute(
+        "select decision._seal_ppl_offer_evaluation_at(%s,%s,%s,%s)",
+        (fixture.seeded.choice["choice_set_id"],
+         fixture.seeded.choice["choice_set_revision_id"], fixture.cutoff, OWNER),
+    ).fetchone()[0]
+    text, digest = db.execute(
+        "select input_snapshot::text,snapshot_sha256 from decision.evaluation_batches where id=%s",
+        (resealed["evaluation_batch_id"],),
+    ).fetchone()
+    assert text == fixture.original_snapshot_text
+    assert digest == fixture.original_snapshot_sha256
+    assert [item["offer_revision_id"] for item in resealed["items"]] == [
+        fixture.seeded.offer["offer_revision_id"],
+    ]
+    assert fixture.successor_offer_revision_id not in {
+        item["offer_revision_id"] for item in resealed["items"]
+    }
+    assert fixture.successor_vendor_revision_id != fixture.vendor_revision_id
+    assert fixture.successor_choice_revision_id != \
+        fixture.seeded.choice["choice_set_revision_id"]
+    assert fixture.successor_policy_activation_id != \
+        fixture.seeded.activation["policy_activation_id"]
+    assert fixture.successor_broadcast_result_id != fixture.broadcast_result_id
+
+
+def test_public_wrapper_rejects_caller_supplied_cutoff(db):
+    assert GATE_B_CASES
+    seeded = _seed_state(
+        db, owner_ids=(OWNER, OWNER2), case=GATE_B_CASES[0], suffix="cutoff_public",
+    )
+    payload = copy.deepcopy(seeded.seal_command)
+    payload["body"]["decision_cutoff_at"] = "2026-01-01T00:00:00Z"
+    with pytest.raises(psycopg.errors.RaiseException) as error:
+        _rpc(db, "seal_ppl_offer_evaluation", payload)
+    assert "PPL_FORBIDDEN_FIELD" in str(error.value)
+
+
+def test_scenario_requirements_cursor_freezes_policy_activation(db):
+    assert GATE_B_CASES
+    case = dataclasses.replace(GATE_B_CASES[0], formula_patch={})
+    seeded = _seed_state(
+        db, owner_ids=(OWNER, OWNER2), case=case,
+        suffix="requirements_pages", target_count=2,
+    )
+    request = {
+        "schema_version": 1,
+        "choice_set_revision_id": seeded.choice["choice_set_revision_id"],
+        "offer_revision_id": seeded.offer["offer_revision_id"],
+        "limit": 1, "after": None,
+    }
+    first = _rpc(db, "get_ppl_scenario_requirements", request)["data"]
+    assert first["feature_status"] == "active"
+    assert first["formula_version_id"] == seeded.formula["formula_version_id"]
+    assert len(first["items"]) == 1 and first["next_cursor"] is not None
+
+    _activate_policy_successor(db, seeded)
+    second = _rpc(db, "get_ppl_scenario_requirements", {
+        **request, "after": first["next_cursor"],
+    })["data"]
+    assert second["snapshot_at"] == first["snapshot_at"]
+    assert second["formula_version_id"] == first["formula_version_id"]
+    assert second["scenario_mode"] == first["scenario_mode"]
+    assert len(second["items"]) == 1 and second["next_cursor"] is None
+    assert {item["target_id"] for item in first["items"] + second["items"]} == {
+        target["target_id"] for target in seeded.choice["target_ids"]
+    }
+
+
+def _encode_test_cursor(
+        db, surface: str, filters: dict, snapshot_at, last_created_at,
+        last_id: int) -> str:
+    reset(db)
+    return db.execute(
+        "select decision._ppl_cursor_encode(%s,%s::jsonb,%s,%s,%s)",
+        (surface, json.dumps(filters, separators=(",", ":")), snapshot_at,
+         last_created_at, last_id),
+    ).fetchone()[0]
+
+
+def test_comparison_and_history_staleness_are_frozen_at_cursor_snapshot(db):
+    assert GATE_B_CASES
+    case = dataclasses.replace(GATE_B_CASES[0], formula_patch={})
+    seeded = _seed_state(
+        db, owner_ids=(OWNER, OWNER2), case=case,
+        suffix="read_stale_pages",
+    )
+    sealed = _rpc(db, "seal_ppl_offer_evaluation", seeded.seal_command)["data"]
+    batch_id = sealed["evaluation_batch_id"]
+    comparison_request = {
+        "schema_version": 1, "evaluation_batch_id": batch_id,
+        "limit": 1, "after": None,
+    }
+    first = _rpc(db, "get_ppl_offer_comparison", comparison_request)["data"]
+    assert first["stale"] is False and len(first["items"]) == 1
+    evaluation_id, evaluation_at = db.execute(
+        "select id,created_at from decision.offer_evaluations "
+        "where evaluation_batch_id=%s", (batch_id,),
+    ).fetchone()
+    comparison_cursor = _encode_test_cursor(
+        db, "get_ppl_offer_comparison", {"evaluation_batch_id": batch_id},
+        first["snapshot_at"], evaluation_at, evaluation_id,
+    )
+    history_cursor = _encode_test_cursor(
+        db, "get_ppl_revision_history",
+        {"entity_type": "evaluation", "entity_id": batch_id},
+        first["snapshot_at"], first["snapshot_at"], 9223372036854775807,
+    )
+    slot_id = db.execute(
+        "select slot_id from biz.ppl_choice_set_targets where id=%s",
+        (seeded.choice["target_ids"][0]["target_id"],),
+    ).fetchone()[0]
+
+    auth(db, OWNER)
+    successor_choice_id = _record_choice_successor(db, seeded, slot_id)
+    successor_offer = _record_successor_offer(db, seeded)
+    successor_activation_id = _activate_policy_successor(db, seeded)
+    assert successor_choice_id != seeded.choice["choice_set_revision_id"]
+    assert successor_offer["offer_revision_id"] != seeded.offer["offer_revision_id"]
+    assert successor_activation_id != seeded.activation["policy_activation_id"]
+    second = _rpc(db, "get_ppl_offer_comparison", {
+        **comparison_request, "after": comparison_cursor,
+    })["data"]
+    assert second["snapshot_at"] == first["snapshot_at"]
+    assert second["stale"] is False and second["items"] == []
+    history = _rpc(db, "get_ppl_revision_history", {
+        "schema_version": 1, "entity_type": "evaluation", "entity_id": batch_id,
+        "limit": 1, "after": history_cursor,
+    })["data"]
+    assert history["snapshot_at"] == first["snapshot_at"]
+    assert len(history["items"]) == 1
+    assert history["items"][0]["state"] == "sealed"
+```
+
+- [ ] Append this complete Task-3 ACL regression to
+  `db/tests/test_rls_grants.py`. It deliberately mirrors Task 2's
+  `pg_proc`/`pg_namespace` inventory and
+  `pg_get_function_identity_arguments` allowlist pattern:
+
+```python
+def test_ppl_offer_task3_function_and_private_relation_acl_is_closed(db):
+    public_signatures = {
+        ("biz", "create_ppl_formula_version", "p_command jsonb"),
+        ("biz", "approve_ppl_formula_version", "p_command jsonb"),
+        ("biz", "create_ppl_risk_policy", "p_command jsonb"),
+        ("biz", "approve_ppl_risk_policy", "p_command jsonb"),
+        ("biz", "activate_ppl_policy_pair", "p_command jsonb"),
+        ("biz", "record_ppl_initial_format_ruling", "p_command jsonb"),
+        ("biz", "record_ppl_manual_scenarios", "p_command jsonb"),
+        ("biz", "seal_ppl_offer_evaluation", "p_command jsonb"),
+        ("biz", "record_ppl_owner_decision", "p_command jsonb"),
+        ("biz", "get_ppl_decision_capabilities", ""),
+        ("biz", "get_ppl_scenario_requirements", "p_request jsonb"),
+        ("biz", "list_ppl_choice_set_cards", "p_request jsonb"),
+        ("biz", "get_ppl_offer_comparison", "p_request jsonb"),
+        ("biz", "get_ppl_offer_evidence", "p_request jsonb"),
+        ("biz", "get_ppl_revision_history", "p_request jsonb"),
+    }
+    private_names = (
+        "ppl_rethrow_or_redact", "_formula_contract_digest", "_risk_policy_digest",
+        "_validate_formula_body", "_validate_risk_body",
+        "_active_ppl_policy", "_record_ppl_manual_scenarios",
+        "vendor_revision_as_of", "choice_revision_as_of",
+        "offer_revision_as_of", "scenario_set_as_of",
+        "policy_activation_as_of", "approved_policy_activation_as_of",
+        "broadcast_result_as_of", "sorted_unique_text_array",
+        "booking_spend_as_of", "enforce_evaluation_batch_scope",
+        "enforce_offer_evaluation_scope", "enforce_owner_decision_scope",
+        "enforce_booking_scope", "_ppl_round", "_ppl_select_action",
+        "_ppl_calculate_offer", "_ppl_decimal_text", "_ppl_offer_item",
+        "_ppl_build_snapshot", "_seal_ppl_offer_evaluation_at",
+        "_owner_action_disposition", "_assert_ppl_booking_budget",
+        "_ppl_cursor_encode", "_ppl_cursor_decode", "_ppl_page_context",
+        "_ppl_utc", "_ppl_decimal",
+    )
+    public_names = {name for _, name, _ in public_signatures}
+    task3_names = public_names | set(private_names)
+    rows = db.execute(
+        """select n.nspname,p.proname,
+                  pg_get_function_identity_arguments(p.oid),
+                  has_function_privilege('authenticated',p.oid,'EXECUTE'),
+                  has_function_privilege('anon',p.oid,'EXECUTE')
+             from pg_proc p
+             join pg_namespace n on n.oid=p.pronamespace
+            where p.proname=any(%s)
+            order by 1,2,3""",
+        (sorted(task3_names),),
+    ).fetchall()
+    assert {name for _, name, _, _, _ in rows} == task3_names
+    helper = db.execute(
+        """select pg_get_function_identity_arguments(p.oid),
+                  has_function_privilege('authenticated',p.oid,'EXECUTE'),
+                  has_function_privilege('anon',p.oid,'EXECUTE')
+             from pg_proc p
+            where p.oid=to_regprocedure(
+              'app.ppl_rethrow_or_redact(text,text,text,text,text,text)')"""
+    ).fetchone()
+    assert helper == (
+        "p_sqlstate text, p_message text, p_detail_text text, p_hint text, "
+        "p_schema_name text, p_constraint_name text",
+        False, False,
+    )
+    assert {
+        (schema, name, arguments)
+        for schema, name, arguments, _, _ in rows
+        if name in public_names
+    } == public_signatures
+    authenticated_allowed = {
+        (schema, name, arguments)
+        for schema, name, arguments, authenticated, _ in rows
+        if authenticated
+    }
+    assert authenticated_allowed == public_signatures
+    assert not any(anon for _, _, _, _, anon in rows)
+    assert not any(
+        authenticated
+        for _, name, _, authenticated, _ in rows
+        if name in private_names
+    )
+
+    private_tables = (
+        "formula_versions", "formula_commission_rules", "formula_approvals",
+        "risk_policies", "risk_action_rules", "risk_policy_approvals",
+        "policy_pair_activation_events", "initial_format_rulings",
+        "manual_scenario_sets", "manual_scenario_baselines",
+        "manual_scenario_values", "evaluation_batches",
+        "offer_evaluations", "evaluation_evidence_items",
+    )
+    member_read_tables = ("ppl_owner_decisions", "ppl_bookings")
+    relations = {
+        *(("decision", name) for name in private_tables),
+        *(("biz", name) for name in member_read_tables),
+    }
+    relation_rows = db.execute(
+        """select n.nspname,c.relname,c.relrowsecurity,
+                  array[
+                    has_table_privilege('authenticated',c.oid,'SELECT'),
+                    has_table_privilege('authenticated',c.oid,'INSERT'),
+                    has_table_privilege('authenticated',c.oid,'UPDATE'),
+                    has_table_privilege('authenticated',c.oid,'DELETE'),
+                    has_table_privilege('authenticated',c.oid,'TRUNCATE'),
+                    has_table_privilege('authenticated',c.oid,'REFERENCES'),
+                    has_table_privilege('authenticated',c.oid,'TRIGGER')
+                  ],
+                  array[
+                    has_table_privilege('anon',c.oid,'SELECT'),
+                    has_table_privilege('anon',c.oid,'INSERT'),
+                    has_table_privilege('anon',c.oid,'UPDATE'),
+                    has_table_privilege('anon',c.oid,'DELETE'),
+                    has_table_privilege('anon',c.oid,'TRUNCATE'),
+                    has_table_privilege('anon',c.oid,'REFERENCES'),
+                    has_table_privilege('anon',c.oid,'TRIGGER')
+                  ]
+             from pg_class c
+             join pg_namespace n on n.oid=c.relnamespace
+            where c.relkind='r' and (
+              (n.nspname='decision' and c.relname=any(%s)) or
+              (n.nspname='biz' and c.relname=any(%s)))
+            order by 1,2""",
+        (list(private_tables), list(member_read_tables)),
+    ).fetchall()
+    assert {(schema, name) for schema, name, _, _, _ in relation_rows} == relations
+    no_privileges = [False, False, False, False, False, False, False]
+    member_read_privileges = [True, False, False, False, False, False, False]
+    for schema, _, rls_enabled, authenticated, anon in relation_rows:
+        assert rls_enabled is True
+        assert authenticated == (
+            no_privileges if schema == "decision" else member_read_privileges
+        )
+        assert anon == no_privileges
+
+    policy_rows = db.execute(
+        """select schemaname,tablename,policyname,permissive,
+                  roles::text,cmd,qual,with_check
+             from pg_policies
+            where (schemaname='decision' and tablename=any(%s)) or
+                  (schemaname='biz' and tablename=any(%s))
+            order by 1,2,3""",
+        (list(private_tables), list(member_read_tables)),
+    ).fetchall()
+    assert policy_rows == [
+        ("biz", "ppl_bookings", "read_active_member", "PERMISSIVE",
+         "{authenticated}", "SELECT", "app.is_active_member()", None),
+        ("biz", "ppl_owner_decisions", "read_active_member", "PERMISSIVE",
+         "{authenticated}", "SELECT", "app.is_active_member()", None),
+    ]
+
+    decision_sequences = tuple(name + "_id_seq" for name in private_tables)
+    biz_sequences = ("ppl_owner_decisions_id_seq", "ppl_bookings_id_seq")
+    sequence_rows = db.execute(
+        """select n.nspname,c.relname,
+                  has_sequence_privilege('authenticated',c.oid,'USAGE') or
+                  has_sequence_privilege('authenticated',c.oid,'SELECT') or
+                  has_sequence_privilege('authenticated',c.oid,'UPDATE'),
+                  has_sequence_privilege('anon',c.oid,'USAGE') or
+                  has_sequence_privilege('anon',c.oid,'SELECT') or
+                  has_sequence_privilege('anon',c.oid,'UPDATE')
+             from pg_class c
+             join pg_namespace n on n.oid=c.relnamespace
+            where c.relkind='S' and (
+              (n.nspname='decision' and c.relname=any(%s)) or
+              (n.nspname='biz' and c.relname=any(%s)))
+            order by 1,2""",
+        (list(decision_sequences), list(biz_sequences)),
+    ).fetchall()
+    assert {(schema, name) for schema, name, _, _ in sequence_rows} == {
+        *(("decision", name) for name in decision_sequences),
+        *(("biz", name) for name in biz_sequences),
+    }
+    assert not any(authenticated or anon
+                   for _, _, authenticated, anon in sequence_rows)
+```
+
+- [ ] Run the red set:
+
+```bash
+/Users/hyungkoookkim/evidence-ledger/.venv/bin/python -m pytest \
+  db/tests/test_ppl_decision_policy.py \
+  db/tests/test_ppl_offer_evaluation.py \
+  db/tests/test_ppl_offer_cutoff.py \
+  db/tests/test_rls_grants.py -q
+```
+
+Expected before migrations: missing `decision` schema and missing policy RPCs.
+Do not proceed on a test syntax/fixture failure.
+
+## Task 3A — Step 2: Create exact private policy/scenario schema
+
+- [ ] Migration 005 starts exactly:
+
+```sql
+do $$
+declare helper regprocedure:=to_regprocedure(
+  'app.ppl_rethrow_or_redact(text,text,text,text,text,text)');
+begin
+  if helper is null or
+     has_function_privilege('authenticated',helper::oid,'EXECUTE') or
+     has_function_privilege('anon',helper::oid,'EXECUTE') then
+    raise exception 'Task-2 private PPL error boundary is absent or exposed';
+  end if;
+end $$;
+
+create schema decision;
+revoke all on schema decision from public,anon,authenticated;
+
+create table decision.formula_versions (
+  id bigint generated always as identity primary key,
+  version_label text not null unique,
+  formula_doc_sha256 text not null,
+  rule_set_sha256 text not null,
+  target_metric_code text not null,
+  scenario_input_net_of_returns boolean not null,
+  package_allocation_mode text not null,
+  timing_basis text not null,
+  scenario_mode text not null,
+  counterfactual_method text not null,
+  scenario_input_scale smallint not null,
+  owner_ruling_ref text not null,
+  created_by uuid not null,
+  created_at timestamptz not null default transaction_timestamp(),
+  constraint formula_label_check check(version_label~'^[a-z][a-z0-9_-]{0,63}$'),
+  constraint formula_doc_hash_check check(formula_doc_sha256~'^[0-9a-f]{64}$'),
+  constraint formula_rule_set_hash_check check(rule_set_sha256~'^[0-9a-f]{64}$'),
+  constraint formula_metadata_text_check check(
+    target_metric_code~'^[a-z][a-z0-9_-]{0,63}$' and
+    package_allocation_mode~'^[a-z][a-z0-9_-]{0,63}$' and
+    timing_basis~'^[a-z][a-z0-9_-]{0,63}$' and
+    owner_ruling_ref=btrim(owner_ruling_ref) and
+    char_length(owner_ruling_ref) between 1 and 500),
+  constraint formula_scenario_mode_check check(
+    scenario_mode in ('target_lines','direct_campaign_contribution')),
+  constraint formula_counterfactual_method_check check(
+    counterfactual_method in ('owner_manual_without_ppl','matched_internal',
+      'pre_post_window','other_owner_approved')),
+  constraint formula_scenario_input_scale_check check(
+    scenario_input_scale between 0 and 12)
+);
+
+create table decision.formula_commission_rules (
+  id bigint generated always as identity primary key,
+  formula_version_id bigint not null references decision.formula_versions(id) on delete restrict,
+  rule_key text not null,
+  commission_model text,
+  formula_kind text not null,
+  metric_code text not null,
+  unit_code text not null,
+  rate numeric(30,12),
+  contribution_per_unit numeric(30,12),
+  scale smallint not null,
+  rounding_mode text not null,
+  rounding_point text not null,
+  final_money_scale smallint not null,
+  threshold_basis text not null,
+  break_even_unit_rounding text not null,
+  created_at timestamptz not null default transaction_timestamp(),
+  constraint formula_rule_key_check check(rule_key~'^[a-z][a-z0-9_-]{0,63}$'),
+  constraint formula_rule_unique unique(formula_version_id,rule_key),
+  constraint formula_rule_model_unique unique(formula_version_id,commission_model),
+  constraint formula_rule_text_check check(
+    (commission_model is null or commission_model in
+      ('정률','반특','완특','직매입','반반특','정액')) and
+    metric_code~'^[a-z][a-z0-9_-]{0,63}$' and
+    unit_code~'^[a-z][a-z0-9_-]{0,31}$'),
+  constraint formula_kind_check check(formula_kind in
+    ('linear_rate','per_settled_unit','direct_campaign_contribution')),
+  constraint formula_parameter_check check(
+    (formula_kind='linear_rate' and rate is not null and contribution_per_unit is null) or
+    (formula_kind='per_settled_unit' and rate is null and contribution_per_unit is not null) or
+    (formula_kind='direct_campaign_contribution' and rate is null and contribution_per_unit is null)),
+  constraint formula_scale_check check(scale between 0 and 12),
+  constraint formula_rounding_mode_check check(rounding_mode in ('half_up','half_even','truncate')),
+  constraint formula_rounding_point_check check(rounding_point in ('per_line','final_only')),
+  constraint formula_money_scale_check check(final_money_scale=0),
+  constraint formula_threshold_check check(threshold_basis in ('pre_round','post_round')),
+  constraint formula_unit_rounding_check check(break_even_unit_rounding in
+    ('ceil','half_up','half_even','truncate','not_applicable'))
+);
+create unique index formula_rule_model_mapping_unique_idx
+  on decision.formula_commission_rules(
+    formula_version_id,coalesce(commission_model,'__NULL__'));
+
+create table decision.formula_approvals (
+  id bigint generated always as identity primary key,
+  formula_version_id bigint not null references decision.formula_versions(id) on delete restrict,
+  rule_set_sha256 text not null,
+  approved_by uuid not null,
+  approval_reason text not null,
+  approved_at timestamptz not null default transaction_timestamp(),
+  constraint formula_approval_unique unique(formula_version_id,approved_by),
+  constraint formula_approval_hash_check check(rule_set_sha256~'^[0-9a-f]{64}$')
+);
+
+create table decision.risk_policies (
+  id bigint generated always as identity primary key,
+  version_label text not null unique,
+  choice_set_budget_amount numeric(18,0),
+  monthly_budget_amount numeric(18,0),
+  downside_limit_amount numeric(18,0),
+  experimental_budget_amount numeric(18,0),
+  risk_reserve_amount numeric(18,0),
+  manual_buy_allowed boolean not null,
+  pilot_booking_allowed boolean not null,
+  business_timezone text not null,
+  monthly_budget_basis text not null,
+  action_truth_table jsonb not null,
+  policy_sha256 text not null,
+  owner_ruling_ref text not null,
+  created_by uuid not null,
+  created_at timestamptz not null default transaction_timestamp(),
+  constraint risk_label_check check(version_label~'^[a-z][a-z0-9_-]{0,63}$'),
+  constraint risk_metadata_check check(
+    business_timezone=btrim(business_timezone) and
+    char_length(business_timezone) between 1 and 64 and
+    owner_ruling_ref=btrim(owner_ruling_ref) and
+    char_length(owner_ruling_ref) between 1 and 500 and
+    jsonb_typeof(action_truth_table)='array' and
+    jsonb_array_length(action_truth_table) between 1 and 50),
+  constraint risk_nonnegative_check check(
+    (choice_set_budget_amount is null or choice_set_budget_amount>=0) and
+    (monthly_budget_amount is null or monthly_budget_amount>=0) and
+    (downside_limit_amount is null or downside_limit_amount>=0) and
+    (experimental_budget_amount is null or experimental_budget_amount>=0) and
+    (risk_reserve_amount is null or risk_reserve_amount>=0)),
+  constraint risk_month_basis_check check(monthly_budget_basis='booked_at_calendar_month'),
+  constraint risk_policy_hash_check check(policy_sha256~'^[0-9a-f]{64}$')
+);
+
+create table decision.risk_action_rules (
+  id bigint generated always as identity primary key,
+  risk_policy_id bigint not null
+    references decision.risk_policies(id) on delete restrict,
+  precedence smallint not null,
+  condition_code text not null,
+  comparison text not null,
+  threshold_source text,
+  action text not null,
+  created_at timestamptz not null default transaction_timestamp(),
+  constraint risk_action_precedence_check check(precedence between 1 and 50),
+  constraint risk_action_condition_check
+    check(condition_code~'^[a-z][a-z0-9_-]{0,63}$'),
+  constraint risk_action_comparison_check check(comparison in
+    ('lt','lte','eq','gte','gt','is_true','is_false','is_null','is_not_null')),
+  constraint risk_action_threshold_check check(
+    threshold_source is null or threshold_source~'^[a-z][a-z0-9_-]{0,63}$'),
+  constraint risk_action_value_check check(action in
+    ('BUY','NEGOTIATE','TEST','SKIP','NEEDS_INFO')),
+  constraint risk_action_precedence_unique unique(risk_policy_id,precedence)
+);
+create index risk_action_policy_condition_idx
+  on decision.risk_action_rules(risk_policy_id,condition_code,id);
+
+create table decision.risk_policy_approvals (
+  id bigint generated always as identity primary key,
+  risk_policy_id bigint not null references decision.risk_policies(id) on delete restrict,
+  policy_sha256 text not null,
+  approved_by uuid not null,
+  approval_reason text not null,
+  approved_at timestamptz not null default transaction_timestamp(),
+  constraint risk_approval_unique unique(risk_policy_id,approved_by),
+  constraint risk_approval_hash_check check(policy_sha256~'^[0-9a-f]{64}$')
+);
+
+create table decision.policy_pair_activation_events (
+  id bigint generated always as identity primary key,
+  supersedes_id bigint unique references decision.policy_pair_activation_events(id) on delete restrict,
+  formula_version_id bigint not null references decision.formula_versions(id) on delete restrict,
+  risk_policy_id bigint not null references decision.risk_policies(id) on delete restrict,
+  formula_rule_set_sha256 text not null,
+  risk_policy_sha256 text not null,
+  activation_reason text not null,
+  activated_by uuid not null,
+  activated_at timestamptz not null default transaction_timestamp(),
+  constraint policy_activation_formula_hash_check
+    check(formula_rule_set_sha256~'^[0-9a-f]{64}$'),
+  constraint policy_activation_risk_hash_check
+    check(risk_policy_sha256~'^[0-9a-f]{64}$'),
+  constraint policy_activation_reason_check check(
+    activation_reason=btrim(activation_reason) and
+    char_length(activation_reason) between 1 and 500)
+);
+create unique index policy_pair_one_root_idx on decision.policy_pair_activation_events((true))
+where supersedes_id is null;
+create unique index policy_pair_one_successor_idx
+  on decision.policy_pair_activation_events(supersedes_id)
+  where supersedes_id is not null;
+
+create table decision.initial_format_rulings (
+  id bigint generated always as identity primary key,
+  format_status text not null,
+  ruling_sha256 text not null,
+  ruling_ref text not null,
+  approved_by uuid not null,
+  approved_at timestamptz not null default transaction_timestamp(),
+  constraint initial_format_status_check
+    check(format_status in ('manual_only','manual_csv_xlsx')),
+  constraint initial_format_hash_check
+    check(ruling_sha256~'^[0-9a-f]{64}$'),
+  constraint initial_format_ref_check check(
+    ruling_ref=btrim(ruling_ref) and char_length(ruling_ref) between 1 and 500),
+  constraint initial_format_one_vote_per_owner unique(approved_by)
+);
+
+create table decision.manual_scenario_sets (
+  id bigint generated always as identity primary key,
+  choice_set_revision_id bigint not null references biz.ppl_choice_set_revisions(id) on delete restrict,
+  offer_revision_id bigint not null references biz.ppl_offer_revisions(id) on delete restrict,
+  formula_version_id bigint not null references decision.formula_versions(id) on delete restrict,
+  scenario_mode text not null,
+  uncertainty_rationale text not null,
+  confirmation_reason text not null,
+  created_by uuid not null,
+  created_at timestamptz not null default transaction_timestamp(),
+  constraint scenario_mode_check check(scenario_mode in
+    ('target_lines','direct_campaign_contribution')),
+  constraint scenario_offer_formula_unique
+    unique(offer_revision_id,formula_version_id),
+  constraint scenario_text_check check(
+    uncertainty_rationale=btrim(uncertainty_rationale) and
+    char_length(uncertainty_rationale) between 1 and 1000 and
+    confirmation_reason=btrim(confirmation_reason) and
+    char_length(confirmation_reason) between 1 and 500)
+);
+
+create table decision.manual_scenario_baselines (
+  id bigint generated always as identity primary key,
+  scenario_set_id bigint not null references decision.manual_scenario_sets(id) on delete restrict,
+  client_ref text not null,
+  target_id bigint references biz.ppl_choice_set_targets(id) on delete restrict,
+  formula_rule_id bigint references decision.formula_commission_rules(id) on delete restrict,
+  counterfactual_method text not null,
+  metric_code text not null,
+  unit_code text not null,
+  source_ref text not null,
+  assumption_rationale text not null,
+  created_at timestamptz not null default transaction_timestamp(),
+  constraint scenario_baseline_unique unique(scenario_set_id,client_ref),
+  constraint scenario_baseline_ref_check
+    check(client_ref~'^[a-z][a-z0-9_-]{0,63}$'),
+  constraint scenario_baseline_text_check check(
+    counterfactual_method~'^[a-z][a-z0-9_-]{0,63}$' and
+    metric_code~'^[a-z][a-z0-9_-]{0,63}$' and
+    unit_code~'^[a-z][a-z0-9_-]{0,31}$' and
+    source_ref=btrim(source_ref) and char_length(source_ref) between 1 and 500 and
+    assumption_rationale=btrim(assumption_rationale) and
+    char_length(assumption_rationale) between 1 and 500),
+  constraint scenario_baseline_grain_check check(
+    (target_id is null and formula_rule_id is null) or
+    (target_id is not null and formula_rule_id is not null))
+);
+create unique index scenario_baseline_target_rule_unique_idx
+  on decision.manual_scenario_baselines(
+    scenario_set_id,target_id,formula_rule_id)
+  where target_id is not null and formula_rule_id is not null;
+create unique index scenario_baseline_direct_unique_idx
+  on decision.manual_scenario_baselines(scenario_set_id)
+  where target_id is null and formula_rule_id is null;
+
+create table decision.manual_scenario_values (
+  id bigint generated always as identity primary key,
+  baseline_id bigint not null references decision.manual_scenario_baselines(id) on delete restrict,
+  scenario text not null,
+  value numeric(30,12) not null,
+  created_at timestamptz not null default transaction_timestamp(),
+  constraint scenario_value_kind_check check(scenario in ('downside','base','upside')),
+  constraint scenario_value_unique unique(baseline_id,scenario)
+);
+```
+
+- [ ] Append this exact private-table closure to migration 005. Every private
+  table has RLS enabled with zero policies, and no table/sequence privilege is
+  available to a client:
+
+```sql
+do $$
+declare t text;
+begin
+  foreach t in array array[
+    'formula_versions','formula_commission_rules','formula_approvals',
+    'risk_policies','risk_action_rules','risk_policy_approvals',
+    'policy_pair_activation_events','initial_format_rulings',
+    'manual_scenario_sets',
+    'manual_scenario_baselines','manual_scenario_values'
+  ] loop
+    execute format('alter table decision.%I enable row level security',t);
+    execute format(
+      'revoke all on table decision.%I from public,anon,authenticated',t);
+    execute format(
+      'revoke all on sequence decision.%I_id_seq from public,anon,authenticated',t);
+    execute format(
+      'create trigger %I before update or delete on decision.%I for each row execute function biz.ppl_block_mutation()',
+      t||'_immutable',t);
+    execute format(
+      'create trigger %I before truncate on decision.%I for each statement execute function biz.ppl_block_mutation()',
+      t||'_no_truncate',t);
+  end loop;
+end $$;
+
+revoke all on schema decision from public,anon,authenticated;
+```
+
+Task 2 already enumerates every Task-3 operation in
+`app.command_receipts.operation`; migration 005 asserts rather than conditionally
+modifying that contract:
+
+```sql
+do $$
+declare missing text; definition text;
+begin
+  select pg_get_constraintdef(c.oid,true) into definition
+  from pg_constraint c
+  where c.conrelid='app.command_receipts'::regclass
+    and c.conname='receipt_operation_check';
+  if definition is null then
+    raise exception 'Task-2 command receipt operation constraint is absent';
+  end if;
+  select op into missing
+  from unnest(array[
+    'record_ppl_manual_scenarios','create_ppl_formula_version',
+    'approve_ppl_formula_version','create_ppl_risk_policy',
+    'approve_ppl_risk_policy','activate_ppl_policy_pair',
+    'record_ppl_initial_format_ruling',
+    'seal_ppl_offer_evaluation','record_ppl_owner_decision'
+  ]) op
+  where definition not like '%'||op||'%'
+  limit 1;
+  if missing is not null then
+    raise exception 'Task-2 command receipt contract missing operation %',missing;
+  end if;
+end $$;
+```
+
+### Literal policy create/approve/activate infrastructure
+
+These bodies are independent of the owner-selected values. Append them to
+migration 005 exactly; Gate B/C supplies rows through these closed functions,
+not edits to their validation or privilege behavior:
+
+```sql
+create function decision._formula_contract_digest(p_body jsonb) returns text
+language sql immutable strict
+set search_path=pg_catalog,pg_temp as $$
+  select encode(public.digest(convert_to(
+    jsonb_build_object(
+      'scenario_mode',p_body->'scenario_mode',
+      'package_allocation_mode',p_body->'package_allocation_mode',
+      'counterfactual_method',p_body->'counterfactual_method',
+      'scenario_input_scale',p_body->'scenario_input_scale',
+      'rules',coalesce((select jsonb_agg(rule order by rule->>'rule_key')
+                          from jsonb_array_elements(p_body->'rules') rule),
+                       '[]'::jsonb)
+    )::text,'UTF8'),'sha256'),'hex')
+$$;
+
+create function decision._risk_policy_digest(p_body jsonb) returns text
+language sql immutable strict
+set search_path=pg_catalog,pg_temp as $$
+  select encode(public.digest(convert_to(
+    jsonb_set(p_body,'{action_truth_table}',coalesce((
+      select jsonb_agg(rule order by (rule->>'precedence')::integer)
+      from jsonb_array_elements(p_body->'action_truth_table') rule
+    ),'[]'::jsonb),false)::text,'UTF8'),'sha256'),'hex')
+$$;
+
+create function decision._validate_formula_body(b jsonb) returns void
+language plpgsql security definer
+set search_path=decision,app,pg_catalog,pg_temp as $$
+declare r jsonb; n integer; seen_keys text[]:='{}'; seen_models text[]:='{}';
+begin
+  perform app.ppl_assert_keys(b,array[
+    'version_label','formula_doc_sha256','target_metric_code',
+    'scenario_input_net_of_returns','package_allocation_mode','timing_basis',
+    'scenario_mode','counterfactual_method','scenario_input_scale',
+    'rules','owner_ruling_ref'],'/body');
+  perform app.ppl_required_text(b,'version_label','/body','^[a-z][a-z0-9_-]{0,63}$',64);
+  perform app.ppl_required_text(b,'formula_doc_sha256','/body','^[0-9a-f]{64}$',64);
+  perform app.ppl_required_text(b,'target_metric_code','/body','^[a-z][a-z0-9_-]{0,63}$',64);
+  perform app.ppl_boolean(b,'scenario_input_net_of_returns','/body',false);
+  perform app.ppl_required_text(b,'package_allocation_mode','/body','^[a-z][a-z0-9_-]{0,63}$',64);
+  perform app.ppl_required_text(b,'timing_basis','/body','^[a-z][a-z0-9_-]{0,63}$',64);
+  if jsonb_typeof(b->'scenario_mode')<>'string' then
+    perform app.raise_ppl_error(
+      'PPL_INVALID_TYPE','시나리오 모드는 문자열이어야 합니다.',
+      '/body/scenario_mode');
+  end if;
+  if b->>'scenario_mode' not in
+     ('target_lines','direct_campaign_contribution') then
+    perform app.raise_ppl_error(
+      'PPL_INVALID_ENUM','시나리오 모드가 올바르지 않습니다.',
+      '/body/scenario_mode');
+  end if;
+  if jsonb_typeof(b->'counterfactual_method')<>'string' then
+    perform app.raise_ppl_error(
+      'PPL_INVALID_TYPE','기준선 방법은 문자열이어야 합니다.',
+      '/body/counterfactual_method');
+  end if;
+  if b->>'counterfactual_method' not in
+     ('owner_manual_without_ppl','matched_internal','pre_post_window',
+      'other_owner_approved') then
+    perform app.raise_ppl_error(
+      'PPL_INVALID_ENUM','기준선 방법이 올바르지 않습니다.',
+      '/body/counterfactual_method');
+  end if;
+  perform app.ppl_integer(
+    b,'scenario_input_scale','/body',false,0,12);
+  perform app.ppl_required_text(b,'owner_ruling_ref','/body',null,500);
+  if jsonb_typeof(b->'rules')<>'array' or jsonb_array_length(b->'rules') not between 1 and 20 then
+    perform app.raise_ppl_error('PPL_PAYLOAD_LIMIT','수식 규칙은 1~20개여야 합니다.','/body/rules');
+  end if;
+  for r in select value from jsonb_array_elements(b->'rules') loop
+    perform app.ppl_assert_keys(r,array[
+      'rule_key','commission_model','formula_kind','metric_code','unit_code',
+      'rate','contribution_per_unit','scale','rounding_mode','rounding_point',
+      'final_money_scale','threshold_basis','break_even_unit_rounding'],
+      '/body/rules');
+    perform app.ppl_required_text(r,'rule_key','/body/rules','^[a-z][a-z0-9_-]{0,63}$',64);
+    if r->>'rule_key'=any(seen_keys) then
+      perform app.raise_ppl_error('PPL_DUPLICATE_KEY','수식 규칙 키가 중복됩니다.','/body/rules');
+    end if;
+    seen_keys:=array_append(seen_keys,r->>'rule_key');
+    if r->'commission_model'<>'null'::jsonb then
+      if jsonb_typeof(r->'commission_model')<>'string' then
+        perform app.raise_ppl_error(
+          'PPL_INVALID_TYPE','수수료 모델은 문자열 또는 null이어야 합니다.',
+          '/body/rules/commission_model');
+      end if;
+      if r->>'commission_model' not in ('정률','반특','완특','직매입','반반특','정액') then
+        perform app.raise_ppl_error('PPL_INVALID_ENUM','수수료 모델이 올바르지 않습니다.','/body/rules/commission_model');
+      end if;
+      if r->>'commission_model'=any(seen_models) then
+        perform app.raise_ppl_error('PPL_DUPLICATE_KEY','수수료 모델 매핑이 중복됩니다.','/body/rules');
+      end if;
+      seen_models:=array_append(seen_models,r->>'commission_model');
+    elsif '__NULL__'=any(seen_models) then
+      perform app.raise_ppl_error('PPL_DUPLICATE_KEY','미확정 수수료 규칙이 중복됩니다.','/body/rules');
+    else seen_models:=array_append(seen_models,'__NULL__'); end if;
+    if jsonb_typeof(r->'formula_kind')<>'string' or
+       jsonb_typeof(r->'rounding_mode')<>'string' or
+       jsonb_typeof(r->'rounding_point')<>'string' or
+       jsonb_typeof(r->'threshold_basis')<>'string' or
+       jsonb_typeof(r->'break_even_unit_rounding')<>'string' then
+      perform app.raise_ppl_error(
+        'PPL_INVALID_TYPE','수식 열거 필드는 문자열이어야 합니다.','/body/rules');
+    end if;
+    if r->>'formula_kind' not in
+       ('linear_rate','per_settled_unit','direct_campaign_contribution') or
+       r->>'rounding_mode' not in ('half_up','half_even','truncate') or
+       r->>'rounding_point' not in ('per_line','final_only') or
+       r->>'threshold_basis' not in ('pre_round','post_round') or
+       r->>'break_even_unit_rounding' not in
+         ('ceil','half_up','half_even','truncate','not_applicable') then
+      perform app.raise_ppl_error('PPL_INVALID_ENUM','수식 열거값이 올바르지 않습니다.','/body/rules');
+    end if;
+    if (r->>'formula_kind'='direct_campaign_contribution') <>
+       (r->'commission_model'='null'::jsonb) then
+      perform app.raise_ppl_error(
+        'PPL_INVALID_TYPE','직접 캠페인 규칙만 수수료 모델이 null이어야 합니다.',
+        '/body/rules/commission_model');
+    end if;
+    perform app.ppl_required_text(r,'metric_code','/body/rules','^[a-z][a-z0-9_-]{0,63}$',64);
+    perform app.ppl_required_text(r,'unit_code','/body/rules','^[a-z][a-z0-9_-]{0,31}$',32);
+    perform app.ppl_integer(r,'scale','/body/rules',false,0,12);
+    if app.ppl_integer(r,'final_money_scale','/body/rules',false,0,0)<>0 then
+      perform app.raise_ppl_error('PPL_INVALID_TYPE','최종 원화 스케일은 0입니다.','/body/rules/final_money_scale');
+    end if;
+    if r->>'formula_kind'='linear_rate' then
+      perform app.ppl_decimal(r,'rate','/body/rules',false,12);
+      if r->'contribution_per_unit'<>'null'::jsonb then
+        perform app.raise_ppl_error('PPL_INVALID_TYPE','단위 기여값은 null이어야 합니다.','/body/rules/contribution_per_unit');
+      end if;
+    elsif r->>'formula_kind'='per_settled_unit' then
+      perform app.ppl_decimal(r,'contribution_per_unit','/body/rules',false,12);
+      if r->'rate'<>'null'::jsonb then
+        perform app.raise_ppl_error('PPL_INVALID_TYPE','비율은 null이어야 합니다.','/body/rules/rate');
+      end if;
+    elsif r->'rate'<>'null'::jsonb or r->'contribution_per_unit'<>'null'::jsonb then
+      perform app.raise_ppl_error('PPL_INVALID_TYPE','직접 기여 규칙에는 숫자 매개변수가 없습니다.','/body/rules');
+    end if;
+  end loop;
+  if b->>'scenario_mode'='direct_campaign_contribution' and
+     (jsonb_array_length(b->'rules')<>1 or
+      b->'rules'->0->>'formula_kind'<>'direct_campaign_contribution' or
+      b->'rules'->0->'commission_model'<>'null'::jsonb) then
+    perform app.raise_ppl_error(
+      'PPL_INVALID_SCENARIO',
+      '직접 캠페인 모드는 하나의 직접 기여 규칙만 허용합니다.',
+      '/body/rules');
+  elsif b->>'scenario_mode'='target_lines' and exists(
+    select 1 from jsonb_array_elements(b->'rules') item
+     where item->>'formula_kind'='direct_campaign_contribution' or
+           item->'commission_model'='null'::jsonb) then
+    perform app.raise_ppl_error(
+      'PPL_INVALID_SCENARIO',
+      '대상 행 모드는 수수료 모델별 규칙만 허용합니다.',
+      '/body/rules');
+  end if;
+end $$;
+
+create function biz.create_ppl_formula_version(p_command jsonb) returns jsonb
+language plpgsql security definer
+set search_path=biz,app,decision,pg_catalog,pg_temp as $$
+declare c app.ppl_command_context; b jsonb; v_id bigint; r jsonb;
+        rule_id bigint; ids bigint[]:='{}'; digest_value text; result jsonb;
+begin
+  perform app.require_active_owner();
+  c:=app.ppl_begin_command(p_command,'create_ppl_formula_version');
+  if c.replay_response is not null then return c.replay_response; end if;
+  if c.expected_head_id is not null then
+    perform app.raise_ppl_error('PPL_STALE_HEAD','최신 ID는 null이어야 합니다.','/expected_head_id');
+  end if;
+  b:=p_command->'body'; perform decision._validate_formula_body(b);
+  digest_value:=decision._formula_contract_digest(b);
+  insert into decision.formula_versions(
+    version_label,formula_doc_sha256,rule_set_sha256,target_metric_code,
+    scenario_input_net_of_returns,package_allocation_mode,timing_basis,
+    scenario_mode,counterfactual_method,scenario_input_scale,
+    owner_ruling_ref,created_by)
+  values(b->>'version_label',b->>'formula_doc_sha256',digest_value,
+    b->>'target_metric_code',(b->>'scenario_input_net_of_returns')::boolean,
+    b->>'package_allocation_mode',b->>'timing_basis',b->>'scenario_mode',
+    b->>'counterfactual_method',(b->>'scenario_input_scale')::smallint,
+    b->>'owner_ruling_ref',c.actor)
+  returning id into v_id;
+  for r in select value from jsonb_array_elements(b->'rules') order by value->>'rule_key' loop
+    insert into decision.formula_commission_rules(
+      formula_version_id,rule_key,commission_model,formula_kind,metric_code,
+      unit_code,rate,contribution_per_unit,scale,rounding_mode,rounding_point,
+      final_money_scale,threshold_basis,break_even_unit_rounding)
+    values(v_id,r->>'rule_key',r->>'commission_model',r->>'formula_kind',
+      r->>'metric_code',r->>'unit_code',case when r->'rate'='null'::jsonb then null else (r->>'rate')::numeric end,
+      case when r->'contribution_per_unit'='null'::jsonb then null else (r->>'contribution_per_unit')::numeric end,
+      (r->>'scale')::smallint,r->>'rounding_mode',r->>'rounding_point',
+      (r->>'final_money_scale')::smallint,r->>'threshold_basis',r->>'break_even_unit_rounding')
+    returning id into rule_id;
+    ids:=array_append(ids,rule_id);
+  end loop;
+  result:=jsonb_build_object('formula_version_id',v_id,'version_label',b->>'version_label',
+    'scenario_mode',b->>'scenario_mode',
+    'counterfactual_method',b->>'counterfactual_method',
+    'scenario_input_scale',(b->>'scenario_input_scale')::integer,
+    'rule_set_sha256',digest_value,'formula_rule_ids',to_jsonb(ids));
+  return app.ppl_finish_command(c,result,'[]'::jsonb);
+exception
+  when sqlstate 'P0004' or others then
+    declare
+      v_error_sqlstate text; v_error_message text;
+      v_error_detail text; v_error_hint text;
+      v_error_schema text; v_error_constraint text;
+    begin
+      get stacked diagnostics
+        v_error_sqlstate=RETURNED_SQLSTATE,v_error_message=MESSAGE_TEXT,
+        v_error_detail=PG_EXCEPTION_DETAIL,v_error_hint=PG_EXCEPTION_HINT,
+        v_error_schema=SCHEMA_NAME,v_error_constraint=CONSTRAINT_NAME;
+      perform app.ppl_rethrow_or_redact(
+        v_error_sqlstate,v_error_message,v_error_detail,v_error_hint,
+        v_error_schema,v_error_constraint);
+      perform app.raise_ppl_error(
+        'PPL_INTERNAL','내부 오류가 발생했습니다.',null);
+    end;
+end $$;
+
+create function biz.approve_ppl_formula_version(p_command jsonb) returns jsonb
+language plpgsql security definer
+set search_path=biz,app,decision,pg_catalog,pg_temp as $$
+declare c app.ppl_command_context; b jsonb; v_id bigint; digest_value text;
+        approval_id bigint; approval_count integer; result jsonb;
+        failed_constraint text;
+begin
+  perform app.require_active_owner();
+  begin
+  c:=app.ppl_begin_command(p_command,'approve_ppl_formula_version');
+  if c.replay_response is not null then return c.replay_response; end if;
+  b:=p_command->'body';
+  perform app.ppl_assert_keys(b,array['formula_version_id','rule_set_sha256','approval_reason'],'/body');
+  v_id:=app.ppl_int64(b,'formula_version_id','/body',false);
+  if c.expected_head_id is distinct from v_id then
+    perform app.raise_ppl_error('PPL_STALE_HEAD','수식 버전 ID가 일치하지 않습니다.','/expected_head_id');
+  end if;
+  digest_value:=app.ppl_required_text(b,'rule_set_sha256','/body','^[0-9a-f]{64}$',64);
+  perform app.ppl_required_text(b,'approval_reason','/body',null,500);
+  if not exists(select 1 from decision.formula_versions where id=v_id and rule_set_sha256=digest_value) then
+    perform app.raise_ppl_error('PPL_DIGEST_MISMATCH','수식 다이제스트가 일치하지 않습니다.','/body/rule_set_sha256');
+  end if;
+  insert into decision.formula_approvals(formula_version_id,rule_set_sha256,approved_by,approval_reason)
+  values(v_id,digest_value,c.actor,b->>'approval_reason') returning id into approval_id;
+  select count(*) into approval_count from decision.formula_approvals a
+  join app.members m on m.user_id=a.approved_by and m.active and m.role='owner'
+  where a.formula_version_id=v_id and a.rule_set_sha256=digest_value;
+  result:=jsonb_build_object('formula_version_id',v_id,'formula_approval_id',approval_id,
+    'rule_set_sha256',digest_value,'distinct_active_owner_approval_count',approval_count);
+  return app.ppl_finish_command(c,result,'[]'::jsonb);
+  exception when unique_violation then
+  get stacked diagnostics failed_constraint=CONSTRAINT_NAME;
+  if failed_constraint='formula_approval_unique' then
+    perform app.raise_ppl_error(
+      'PPL_DUPLICATE_KEY','같은 소유자의 수식 승인은 한 번만 기록할 수 있습니다.',
+      '/body/formula_version_id');
+  else
+    perform app.raise_ppl_error('PPL_INTERNAL','내부 오류가 발생했습니다.',null);
+  end if;
+  end;
+exception
+  when sqlstate 'P0004' or others then
+    declare
+      v_error_sqlstate text; v_error_message text;
+      v_error_detail text; v_error_hint text;
+      v_error_schema text; v_error_constraint text;
+    begin
+      get stacked diagnostics
+        v_error_sqlstate=RETURNED_SQLSTATE,v_error_message=MESSAGE_TEXT,
+        v_error_detail=PG_EXCEPTION_DETAIL,v_error_hint=PG_EXCEPTION_HINT,
+        v_error_schema=SCHEMA_NAME,v_error_constraint=CONSTRAINT_NAME;
+      perform app.ppl_rethrow_or_redact(
+        v_error_sqlstate,v_error_message,v_error_detail,v_error_hint,
+        v_error_schema,v_error_constraint);
+      perform app.raise_ppl_error(
+        'PPL_INTERNAL','내부 오류가 발생했습니다.',null);
+    end;
+end $$;
+
+create function decision._validate_risk_body(b jsonb) returns void
+language plpgsql security definer
+set search_path=decision,app,pg_catalog,pg_temp as $$
+declare r jsonb; expected integer:=1; v numeric;
+begin
+  perform app.ppl_assert_keys(b,array[
+    'version_label','choice_set_budget_amount','monthly_budget_amount',
+    'downside_limit_amount','experimental_budget_amount','risk_reserve_amount',
+    'manual_buy_allowed','pilot_booking_allowed','business_timezone',
+    'monthly_budget_basis','action_truth_table','owner_ruling_ref'],'/body');
+  perform app.ppl_required_text(b,'version_label','/body','^[a-z][a-z0-9_-]{0,63}$',64);
+  foreach r in array array[b->'choice_set_budget_amount',b->'monthly_budget_amount',
+      b->'downside_limit_amount',b->'experimental_budget_amount',b->'risk_reserve_amount'] loop
+    if r<>'null'::jsonb and (jsonb_typeof(r)<>'string' or
+       (r #>> '{}')!~'^(0|[1-9][0-9]*)$' or char_length(r #>> '{}')>18) then
+      perform app.raise_ppl_error('PPL_INVALID_TYPE','예산은 음이 아닌 원화 문자열이어야 합니다.','/body');
+    end if;
+  end loop;
+  perform app.ppl_boolean(b,'manual_buy_allowed','/body',false);
+  perform app.ppl_boolean(b,'pilot_booking_allowed','/body',false);
+  perform app.ppl_required_text(b,'business_timezone','/body','^[A-Za-z_]+(/[A-Za-z0-9_+\-]+)*$',64);
+  if not exists(select 1 from pg_timezone_names where name=b->>'business_timezone') then
+    perform app.raise_ppl_error('PPL_INVALID_ENUM','IANA 시간대가 올바르지 않습니다.','/body/business_timezone');
+  end if;
+  if jsonb_typeof(b->'monthly_budget_basis')<>'string' then
+    perform app.raise_ppl_error(
+      'PPL_INVALID_TYPE','월 예산 기준은 문자열이어야 합니다.',
+      '/body/monthly_budget_basis');
+  end if;
+  if b->>'monthly_budget_basis'<>'booked_at_calendar_month' then
+    perform app.raise_ppl_error('PPL_INVALID_ENUM','월 예산 기준이 올바르지 않습니다.','/body/monthly_budget_basis');
+  end if;
+  perform app.ppl_required_text(b,'owner_ruling_ref','/body',null,500);
+  if jsonb_typeof(b->'action_truth_table')<>'array' or
+     jsonb_array_length(b->'action_truth_table') not between 1 and 50 then
+    perform app.raise_ppl_error('PPL_PAYLOAD_LIMIT','행동 규칙은 1~50개여야 합니다.','/body/action_truth_table');
+  end if;
+  for r in select value from jsonb_array_elements(b->'action_truth_table') loop
+    perform app.ppl_assert_keys(r,array['precedence','condition_code','comparison',
+      'threshold_source','action'],'/body/action_truth_table');
+    if app.ppl_integer(r,'precedence','/body/action_truth_table',false,1,50)<>expected then
+      perform app.raise_ppl_error('PPL_INVALID_TYPE','행동 우선순위는 1부터 연속이어야 합니다.','/body/action_truth_table/precedence');
+    end if;
+    expected:=expected+1;
+    perform app.ppl_required_text(r,'condition_code','/body/action_truth_table','^[a-z][a-z0-9_-]{0,63}$',64);
+    perform app.ppl_nullable_text(r,'threshold_source','/body/action_truth_table','^[a-z][a-z0-9_-]{0,63}$',64);
+    if r->>'condition_code' not in (
+      'calculation_available','hard_constraint_failed','hard_constraint_unknown',
+      'missing_critical_term','offer_expired','offer_withdrawn',
+      'unsupported_objective','invalid_vat','invalid_scenario',
+      'mixed_denominators','denominator_unavailable','choice_budget_exceeded',
+      'monthly_budget_exceeded','experimental_budget_unavailable',
+      'experimental_budget_exceeded','downside_cap_exceeded',
+      'quote_above_ceiling','manual_buy_disabled','no_quote_curable_path',
+      'all_in_cost','downside_loss','effective_downside_limit',
+      'candidate_commitment','choice_spend','choice_budget','monthly_spend',
+      'monthly_budget','experimental_spend','experimental_budget',
+      'quoted_base_amount','scenario_based_quote_ceiling') then
+      perform app.raise_ppl_error(
+        'PPL_INVALID_ENUM','닫힌 위험 조건 키가 아닙니다.',
+        '/body/action_truth_table/condition_code');
+    end if;
+    if r->'threshold_source'<>'null'::jsonb and r->>'threshold_source' not in (
+      'all_in_cost','downside_loss','effective_downside_limit',
+      'candidate_commitment','choice_spend','choice_budget','monthly_spend',
+      'monthly_budget','experimental_spend','experimental_budget',
+      'quoted_base_amount','scenario_based_quote_ceiling') then
+      perform app.raise_ppl_error(
+        'PPL_INVALID_ENUM','닫힌 위험 임계값 키가 아닙니다.',
+        '/body/action_truth_table/threshold_source');
+    end if;
+    if jsonb_typeof(r->'comparison')<>'string' or
+       jsonb_typeof(r->'action')<>'string' then
+      perform app.raise_ppl_error(
+        'PPL_INVALID_TYPE','행동 규칙 열거 필드는 문자열이어야 합니다.',
+        '/body/action_truth_table');
+    end if;
+    if r->>'comparison' not in ('lt','lte','eq','gte','gt','is_true','is_false','is_null','is_not_null') or
+       r->>'action' not in ('BUY','NEGOTIATE','TEST','SKIP','NEEDS_INFO') then
+      perform app.raise_ppl_error('PPL_INVALID_ENUM','행동 규칙 열거값이 올바르지 않습니다.','/body/action_truth_table');
+    end if;
+    if (r->>'comparison' in ('lt','lte','eq','gte','gt')) <>
+       (r->'threshold_source'<>'null'::jsonb) then
+      perform app.raise_ppl_error(
+        'PPL_INVALID_TYPE','숫자 비교에만 임계값 키가 필요합니다.',
+        '/body/action_truth_table/threshold_source');
+    end if;
+  end loop;
+end $$;
+
+create function biz.create_ppl_risk_policy(p_command jsonb) returns jsonb
+language plpgsql security definer
+set search_path=biz,app,decision,pg_catalog,pg_temp as $$
+declare c app.ppl_command_context; b jsonb; policy_id bigint; digest_value text;
+        rule jsonb; result jsonb;
+begin
+  perform app.require_active_owner();
+  c:=app.ppl_begin_command(p_command,'create_ppl_risk_policy');
+  if c.replay_response is not null then return c.replay_response; end if;
+  if c.expected_head_id is not null then perform app.raise_ppl_error(
+    'PPL_STALE_HEAD','최신 ID는 null이어야 합니다.','/expected_head_id'); end if;
+  b:=p_command->'body'; perform decision._validate_risk_body(b);
+  digest_value:=decision._risk_policy_digest(b);
+  insert into decision.risk_policies(version_label,choice_set_budget_amount,
+    monthly_budget_amount,downside_limit_amount,experimental_budget_amount,
+    risk_reserve_amount,manual_buy_allowed,pilot_booking_allowed,business_timezone,
+    monthly_budget_basis,action_truth_table,policy_sha256,owner_ruling_ref,created_by)
+  values(b->>'version_label',(b->>'choice_set_budget_amount')::numeric,
+    (b->>'monthly_budget_amount')::numeric,(b->>'downside_limit_amount')::numeric,
+    (b->>'experimental_budget_amount')::numeric,(b->>'risk_reserve_amount')::numeric,
+    (b->>'manual_buy_allowed')::boolean,(b->>'pilot_booking_allowed')::boolean,
+    b->>'business_timezone',b->>'monthly_budget_basis',
+    (select jsonb_agg(value order by (value->>'precedence')::integer)
+       from jsonb_array_elements(b->'action_truth_table')),digest_value,
+    b->>'owner_ruling_ref',c.actor) returning id into policy_id;
+  for rule in select value from jsonb_array_elements(b->'action_truth_table')
+              order by (value->>'precedence')::integer loop
+    insert into decision.risk_action_rules(risk_policy_id,precedence,condition_code,
+      comparison,threshold_source,action)
+    values(policy_id,(rule->>'precedence')::smallint,rule->>'condition_code',
+      rule->>'comparison',rule->>'threshold_source',rule->>'action');
+  end loop;
+  result:=jsonb_build_object('risk_policy_id',policy_id,'version_label',b->>'version_label',
+    'policy_sha256',digest_value);
+  return app.ppl_finish_command(c,result,'[]'::jsonb);
+exception
+  when sqlstate 'P0004' or others then
+    declare
+      v_error_sqlstate text; v_error_message text;
+      v_error_detail text; v_error_hint text;
+      v_error_schema text; v_error_constraint text;
+    begin
+      get stacked diagnostics
+        v_error_sqlstate=RETURNED_SQLSTATE,v_error_message=MESSAGE_TEXT,
+        v_error_detail=PG_EXCEPTION_DETAIL,v_error_hint=PG_EXCEPTION_HINT,
+        v_error_schema=SCHEMA_NAME,v_error_constraint=CONSTRAINT_NAME;
+      perform app.ppl_rethrow_or_redact(
+        v_error_sqlstate,v_error_message,v_error_detail,v_error_hint,
+        v_error_schema,v_error_constraint);
+      perform app.raise_ppl_error(
+        'PPL_INTERNAL','내부 오류가 발생했습니다.',null);
+    end;
+end $$;
+
+create function biz.approve_ppl_risk_policy(p_command jsonb) returns jsonb
+language plpgsql security definer
+set search_path=biz,app,decision,pg_catalog,pg_temp as $$
+declare c app.ppl_command_context; b jsonb; policy_id bigint; digest_value text;
+        approval_id bigint; approval_count integer; result jsonb;
+        failed_constraint text;
+begin
+  perform app.require_active_owner();
+  begin
+  c:=app.ppl_begin_command(p_command,'approve_ppl_risk_policy');
+  if c.replay_response is not null then return c.replay_response; end if;
+  b:=p_command->'body'; perform app.ppl_assert_keys(b,
+    array['risk_policy_id','policy_sha256','approval_reason'],'/body');
+  policy_id:=app.ppl_int64(b,'risk_policy_id','/body',false);
+  if c.expected_head_id is distinct from policy_id then perform app.raise_ppl_error(
+    'PPL_STALE_HEAD','위험 정책 ID가 일치하지 않습니다.','/expected_head_id'); end if;
+  digest_value:=app.ppl_required_text(b,'policy_sha256','/body','^[0-9a-f]{64}$',64);
+  perform app.ppl_required_text(b,'approval_reason','/body',null,500);
+  if not exists(select 1 from decision.risk_policies where id=policy_id and policy_sha256=digest_value) then
+    perform app.raise_ppl_error('PPL_DIGEST_MISMATCH','정책 다이제스트가 일치하지 않습니다.','/body/policy_sha256');
+  end if;
+  insert into decision.risk_policy_approvals(risk_policy_id,policy_sha256,approved_by,approval_reason)
+  values(policy_id,digest_value,c.actor,b->>'approval_reason') returning id into approval_id;
+  select count(*) into approval_count from decision.risk_policy_approvals a
+  join app.members m on m.user_id=a.approved_by and m.active and m.role='owner'
+  where a.risk_policy_id=policy_id and a.policy_sha256=digest_value;
+  result:=jsonb_build_object('risk_policy_id',policy_id,'risk_policy_approval_id',approval_id,
+    'policy_sha256',digest_value,'distinct_active_owner_approval_count',approval_count);
+  return app.ppl_finish_command(c,result,'[]'::jsonb);
+  exception when unique_violation then
+  get stacked diagnostics failed_constraint=CONSTRAINT_NAME;
+  if failed_constraint='risk_approval_unique' then
+    perform app.raise_ppl_error(
+      'PPL_DUPLICATE_KEY','같은 소유자의 위험 정책 승인은 한 번만 기록할 수 있습니다.',
+      '/body/risk_policy_id');
+  else
+    perform app.raise_ppl_error('PPL_INTERNAL','내부 오류가 발생했습니다.',null);
+  end if;
+  end;
+exception
+  when sqlstate 'P0004' or others then
+    declare
+      v_error_sqlstate text; v_error_message text;
+      v_error_detail text; v_error_hint text;
+      v_error_schema text; v_error_constraint text;
+    begin
+      get stacked diagnostics
+        v_error_sqlstate=RETURNED_SQLSTATE,v_error_message=MESSAGE_TEXT,
+        v_error_detail=PG_EXCEPTION_DETAIL,v_error_hint=PG_EXCEPTION_HINT,
+        v_error_schema=SCHEMA_NAME,v_error_constraint=CONSTRAINT_NAME;
+      perform app.ppl_rethrow_or_redact(
+        v_error_sqlstate,v_error_message,v_error_detail,v_error_hint,
+        v_error_schema,v_error_constraint);
+      perform app.raise_ppl_error(
+        'PPL_INTERNAL','내부 오류가 발생했습니다.',null);
+    end;
+end $$;
+
+create function biz.activate_ppl_policy_pair(p_command jsonb) returns jsonb
+language plpgsql security definer
+set search_path=biz,app,decision,pg_catalog,pg_temp as $$
+declare c app.ppl_command_context; b jsonb; formula_id bigint; policy_id bigint;
+        formula_hash text; policy_hash text; current_id bigint; event_id bigint;
+        stamp timestamptz; result jsonb;
+begin
+  perform app.require_active_owner();
+  c:=app.ppl_begin_command(p_command,'activate_ppl_policy_pair');
+  if c.replay_response is not null then return c.replay_response; end if;
+  b:=p_command->'body'; perform app.ppl_assert_keys(b,array[
+    'formula_version_id','risk_policy_id','formula_rule_set_sha256',
+    'risk_policy_sha256','activation_reason'],'/body');
+  formula_id:=app.ppl_int64(b,'formula_version_id','/body',false);
+  policy_id:=app.ppl_int64(b,'risk_policy_id','/body',false);
+  formula_hash:=app.ppl_required_text(b,'formula_rule_set_sha256','/body','^[0-9a-f]{64}$',64);
+  policy_hash:=app.ppl_required_text(b,'risk_policy_sha256','/body','^[0-9a-f]{64}$',64);
+  perform app.ppl_required_text(b,'activation_reason','/body',null,500);
+  perform pg_advisory_xact_lock(hashtextextended('decision.policy_pair_activation',0));
+  select a.id into current_id from decision.policy_pair_activation_events a
+   where not exists(select 1 from decision.policy_pair_activation_events s where s.supersedes_id=a.id)
+   order by a.activated_at desc,a.id desc limit 1 for update;
+  if c.expected_head_id is distinct from current_id then
+    perform app.raise_ppl_error('PPL_STALE_HEAD','정책 활성화 최신 ID가 일치하지 않습니다.','/expected_head_id');
+  end if;
+  if (select count(distinct a.approved_by) from decision.formula_approvals a
+      join app.members m on m.user_id=a.approved_by and m.active and m.role='owner'
+      where a.formula_version_id=formula_id and a.rule_set_sha256=formula_hash)<>2 or
+     (select count(distinct a.approved_by) from decision.risk_policy_approvals a
+      join app.members m on m.user_id=a.approved_by and m.active and m.role='owner'
+      where a.risk_policy_id=policy_id and a.policy_sha256=policy_hash)<>2 or
+     not exists(select 1 from decision.formula_versions where id=formula_id and rule_set_sha256=formula_hash) or
+     not exists(select 1 from decision.risk_policies where id=policy_id and policy_sha256=policy_hash) then
+    perform app.raise_ppl_error('PPL_POLICY_INACTIVE','두 명의 현재 소유자 승인이 필요합니다.','/body');
+  end if;
+  insert into decision.policy_pair_activation_events(supersedes_id,formula_version_id,
+    risk_policy_id,formula_rule_set_sha256,risk_policy_sha256,activation_reason,activated_by)
+  values(current_id,formula_id,policy_id,formula_hash,policy_hash,b->>'activation_reason',c.actor)
+  returning id,activated_at into event_id,stamp;
+  result:=jsonb_build_object('policy_activation_id',event_id,
+    'supersedes_activation_id',current_id,'formula_version_id',formula_id,
+    'risk_policy_id',policy_id,'activated_at',to_char(stamp at time zone 'UTC',
+      'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'));
+  return app.ppl_finish_command(c,result,'[]'::jsonb);
+exception
+  when sqlstate 'P0004' or others then
+    declare
+      v_error_sqlstate text; v_error_message text;
+      v_error_detail text; v_error_hint text;
+      v_error_schema text; v_error_constraint text;
+    begin
+      get stacked diagnostics
+        v_error_sqlstate=RETURNED_SQLSTATE,v_error_message=MESSAGE_TEXT,
+        v_error_detail=PG_EXCEPTION_DETAIL,v_error_hint=PG_EXCEPTION_HINT,
+        v_error_schema=SCHEMA_NAME,v_error_constraint=CONSTRAINT_NAME;
+      perform app.ppl_rethrow_or_redact(
+        v_error_sqlstate,v_error_message,v_error_detail,v_error_hint,
+        v_error_schema,v_error_constraint);
+      perform app.raise_ppl_error(
+        'PPL_INTERNAL','내부 오류가 발생했습니다.',null);
+    end;
+end $$;
+
+create function biz.record_ppl_initial_format_ruling(p_command jsonb)
+returns jsonb language plpgsql security definer
+set search_path=biz,app,decision,pg_catalog,pg_temp as $$
+declare c app.ppl_command_context; b jsonb; ruling_id bigint;
+        approval_count integer; result jsonb; failed_constraint text;
+begin
+  perform app.require_active_owner();
+  begin
+  c:=app.ppl_begin_command(p_command,'record_ppl_initial_format_ruling');
+  if c.replay_response is not null then return c.replay_response; end if;
+  if c.expected_head_id is not null then
+    perform app.raise_ppl_error(
+      'PPL_STALE_HEAD','초기 형식 결정에는 최신 ID가 없어야 합니다.',
+      '/expected_head_id');
+  end if;
+  b:=p_command->'body';
+  perform app.ppl_assert_keys(
+    b,array['format_status','ruling_sha256','ruling_ref'],'/body');
+  if jsonb_typeof(b->'format_status')<>'string' then
+    perform app.raise_ppl_error(
+      'PPL_INVALID_TYPE','초기 형식 상태는 문자열이어야 합니다.',
+      '/body/format_status');
+  end if;
+  if b->>'format_status' not in ('manual_only','manual_csv_xlsx') then
+    perform app.raise_ppl_error(
+      'PPL_INVALID_ENUM','초기 형식 상태가 올바르지 않습니다.',
+      '/body/format_status');
+  end if;
+  perform app.ppl_required_text(
+    b,'ruling_sha256','/body','^[0-9a-f]{64}$',64);
+  perform app.ppl_required_text(b,'ruling_ref','/body',null,500);
+  perform pg_advisory_xact_lock(
+    hashtextextended('decision.initial_format_ruling',0));
+  insert into decision.initial_format_rulings(
+    format_status,ruling_sha256,ruling_ref,approved_by)
+  values(b->>'format_status',b->>'ruling_sha256',b->>'ruling_ref',c.actor)
+  returning id into ruling_id;
+  select count(distinct r.approved_by) into approval_count
+    from decision.initial_format_rulings r
+    join app.members m on m.user_id=r.approved_by
+   where r.format_status=b->>'format_status'
+     and r.ruling_sha256=b->>'ruling_sha256'
+     and r.ruling_ref=b->>'ruling_ref'
+     and m.active and m.role='owner';
+  result:=jsonb_build_object(
+    'initial_format_ruling_id',ruling_id,
+    'format_status',b->>'format_status',
+    'ruling_sha256',b->>'ruling_sha256',
+    'distinct_active_owner_approval_count',approval_count);
+  return app.ppl_finish_command(c,result,'[]'::jsonb);
+  exception when unique_violation then
+  get stacked diagnostics failed_constraint=CONSTRAINT_NAME;
+  if failed_constraint='initial_format_one_vote_per_owner' then
+    perform app.raise_ppl_error(
+      'PPL_DUPLICATE_KEY','각 소유자는 초기 형식 결정을 한 번만 기록할 수 있습니다.',
+      '/body/format_status');
+  else
+    perform app.raise_ppl_error('PPL_INTERNAL','내부 오류가 발생했습니다.',null);
+  end if;
+  end;
+exception
+  when sqlstate 'P0004' or others then
+    declare
+      v_error_sqlstate text; v_error_message text;
+      v_error_detail text; v_error_hint text;
+      v_error_schema text; v_error_constraint text;
+    begin
+      get stacked diagnostics
+        v_error_sqlstate=RETURNED_SQLSTATE,v_error_message=MESSAGE_TEXT,
+        v_error_detail=PG_EXCEPTION_DETAIL,v_error_hint=PG_EXCEPTION_HINT,
+        v_error_schema=SCHEMA_NAME,v_error_constraint=CONSTRAINT_NAME;
+      perform app.ppl_rethrow_or_redact(
+        v_error_sqlstate,v_error_message,v_error_detail,v_error_hint,
+        v_error_schema,v_error_constraint);
+      perform app.raise_ppl_error(
+        'PPL_INTERNAL','내부 오류가 발생했습니다.',null);
+    end;
+end $$;
+
+revoke all on function
+  decision._formula_contract_digest(jsonb),decision._risk_policy_digest(jsonb),
+  decision._validate_formula_body(jsonb),decision._validate_risk_body(jsonb)
+from public,anon,authenticated;
+revoke all on function biz.create_ppl_formula_version(jsonb),
+  biz.approve_ppl_formula_version(jsonb),biz.create_ppl_risk_policy(jsonb),
+  biz.approve_ppl_risk_policy(jsonb),biz.activate_ppl_policy_pair(jsonb),
+  biz.record_ppl_initial_format_ruling(jsonb)
+from public,anon,authenticated;
+grant execute on function biz.create_ppl_formula_version(jsonb),
+  biz.approve_ppl_formula_version(jsonb),biz.create_ppl_risk_policy(jsonb),
+  biz.approve_ppl_risk_policy(jsonb),biz.activate_ppl_policy_pair(jsonb),
+  biz.record_ppl_initial_format_ruling(jsonb)
+to authenticated;
+```
+
+The current-active helper lands in migration 005 before scenario recording, so
+the write path and later read RPCs share the same approval/revocation rule:
+
+```sql
+create function decision._active_ppl_policy()
+returns setof decision.policy_pair_activation_events
+language sql stable security definer
+set search_path=decision,app,pg_catalog,pg_temp as $$
+  select a.* from decision.policy_pair_activation_events a
+  where not exists(select 1 from decision.policy_pair_activation_events s
+                   where s.supersedes_id=a.id)
+    and (select count(distinct x.approved_by)
+           from decision.formula_approvals x join app.members m
+             on m.user_id=x.approved_by and m.active and m.role='owner'
+          where x.formula_version_id=a.formula_version_id
+            and x.rule_set_sha256=a.formula_rule_set_sha256)=2
+    and (select count(distinct x.approved_by)
+           from decision.risk_policy_approvals x join app.members m
+             on m.user_id=x.approved_by and m.active and m.role='owner'
+          where x.risk_policy_id=a.risk_policy_id
+            and x.policy_sha256=a.risk_policy_sha256)=2
+  order by a.activated_at desc,a.id desc limit 1
+$$;
+revoke all on function decision._active_ppl_policy()
+  from public,anon,authenticated;
+```
+
+### Literal scenario infrastructure bound to the active formula version
+
+The permitted scenario mode, counterfactual method, and input scale are required
+owner-supplied fields on every immutable formula version. The body below reads
+all three from the active version and validates the command against those stored
+values. It contains no policy-code seam and no server default.
+
+```sql
+create function decision._record_ppl_manual_scenarios(
+  b jsonb,p_expected_offer_head_id bigint,p_actor uuid
+) returns jsonb language plpgsql security definer
+set search_path=decision,biz,app,pg_catalog,pg_temp as $$
+declare choice_revision_id bigint; offer_revision_id bigint; formula_id bigint;
+        mode text; offer_choice_id bigint; choice_id bigint; current_offer bigint;
+        current_choice bigint; active_formula bigint; active_activation bigint;
+        scenario_id bigint;
+        active_scenario_mode text; active_counterfactual_method text;
+        active_scenario_input_scale integer;
+        baseline jsonb; value_row jsonb; baseline_id bigint; value_id bigint;
+        baseline_map jsonb:='{}'::jsonb; baseline_ids jsonb:='[]'::jsonb;
+        value_ids jsonb:='[]'::jsonb; matrix jsonb:='{}'::jsonb;
+        target_id bigint; rule_id bigint; scale_value integer;
+        target_model text; target_count integer; baseline_count integer;
+begin
+  perform app.ppl_assert_keys(b,array[
+    'choice_set_revision_id','offer_revision_id','formula_version_id',
+    'scenario_mode','uncertainty_rationale','baselines','values',
+    'confirmation_reason'],'/body');
+  choice_revision_id:=app.ppl_int64(b,'choice_set_revision_id','/body',false);
+  offer_revision_id:=app.ppl_int64(b,'offer_revision_id','/body',false);
+  formula_id:=app.ppl_int64(b,'formula_version_id','/body',false);
+  if jsonb_typeof(b->'scenario_mode')<>'string' then
+    perform app.raise_ppl_error(
+      'PPL_INVALID_TYPE','시나리오 모드는 문자열이어야 합니다.',
+      '/body/scenario_mode');
+  end if;
+  mode:=b->>'scenario_mode';
+  if mode not in ('target_lines','direct_campaign_contribution') then
+    perform app.raise_ppl_error('PPL_INVALID_ENUM','시나리오 모드가 올바르지 않습니다.','/body/scenario_mode');
+  end if;
+  perform app.ppl_required_text(b,'uncertainty_rationale','/body',null,1000);
+  perform app.ppl_required_text(b,'confirmation_reason','/body',null,500);
+  if jsonb_typeof(b->'baselines')<>'array' or
+     jsonb_array_length(b->'baselines') not between 1 and 20 or
+     jsonb_typeof(b->'values')<>'array' or
+     jsonb_array_length(b->'values') not between 3 and 60 then
+    perform app.raise_ppl_error('PPL_PAYLOAD_LIMIT','시나리오 배열 크기가 올바르지 않습니다.','/body');
+  end if;
+
+  select o.choice_set_id into offer_choice_id
+    from biz.ppl_offer_revisions r join biz.ppl_offer_options o on o.id=r.option_id
+   where r.id=offer_revision_id;
+  select r.choice_set_id into choice_id from biz.ppl_choice_set_revisions r
+   where r.id=choice_revision_id;
+  select h.id into current_offer from biz.ppl_offer_heads h
+   where h.id=offer_revision_id;
+  select h.id into current_choice from biz.ppl_choice_set_heads h
+   where h.id=choice_revision_id;
+  if offer_choice_id is null or offer_choice_id is distinct from choice_id or
+     current_offer is distinct from offer_revision_id or
+     current_choice is distinct from choice_revision_id or
+     p_expected_offer_head_id is distinct from offer_revision_id then
+    perform app.raise_ppl_error('PPL_STALE_HEAD','현재 선택/제안 개정과 일치하지 않습니다.','/body/offer_revision_id');
+  end if;
+  perform 1 from biz.ppl_choice_sets where id=choice_id for update;
+  perform 1 from biz.ppl_offer_options o
+    join biz.ppl_offer_revisions r on r.option_id=o.id
+   where r.id=offer_revision_id for update of o;
+  select a.id,a.formula_version_id,f.scenario_mode,f.counterfactual_method,
+         f.scenario_input_scale
+    into active_activation,active_formula,active_scenario_mode,
+         active_counterfactual_method,
+         active_scenario_input_scale
+    from decision._active_ppl_policy() a
+   join decision.formula_versions f on f.id=a.formula_version_id
+   limit 1;
+  perform 1 from decision.policy_pair_activation_events
+   where id=active_activation for update;
+  perform 1 from decision.formula_approvals a
+    join decision.policy_pair_activation_events x
+      on x.formula_version_id=a.formula_version_id and x.id=active_activation
+    join app.members m on m.user_id=a.approved_by
+   where a.formula_version_id=active_formula
+     and a.rule_set_sha256=x.formula_rule_set_sha256
+     and m.active and m.role='owner'
+   for share of a,m;
+  perform 1 from decision.risk_policy_approvals a
+    join decision.policy_pair_activation_events x
+      on x.risk_policy_id=a.risk_policy_id and x.id=active_activation
+    join app.members m on m.user_id=a.approved_by
+   where a.policy_sha256=x.risk_policy_sha256
+     and m.active and m.role='owner' for share of a,m;
+  if (select count(distinct a.approved_by)
+        from decision.formula_approvals a
+        join decision.policy_pair_activation_events x
+          on x.formula_version_id=a.formula_version_id and x.id=active_activation
+        join app.members m on m.user_id=a.approved_by
+       where a.formula_version_id=active_formula
+         and a.rule_set_sha256=x.formula_rule_set_sha256
+         and m.active and m.role='owner')<>2 or
+     (select count(distinct a.approved_by)
+        from decision.risk_policy_approvals a
+        join decision.policy_pair_activation_events x
+          on x.risk_policy_id=a.risk_policy_id and x.id=active_activation
+        join app.members m on m.user_id=a.approved_by
+       where a.policy_sha256=x.risk_policy_sha256
+         and m.active and m.role='owner')<>2 then
+    perform app.raise_ppl_error(
+      'PPL_POLICY_INACTIVE','현재 소유자 두 명의 승인이 유지되지 않습니다.',
+      '/body/formula_version_id');
+  end if;
+  if active_formula is null or active_formula<>formula_id then
+    perform app.raise_ppl_error('PPL_POLICY_INACTIVE','활성 수식 버전이 아닙니다.','/body/formula_version_id');
+  end if;
+  if mode<>active_scenario_mode then
+    perform app.raise_ppl_error(
+      'PPL_INVALID_SCENARIO','활성 수식의 시나리오 모드와 일치하지 않습니다.',
+      '/body/scenario_mode');
+  end if;
+  if mode='target_lines' and (
+       not exists(select 1 from biz.ppl_choice_set_targets t
+                   where t.choice_set_revision_id=choice_revision_id) or
+       exists(select 1 from biz.ppl_choice_set_targets t
+               where t.choice_set_revision_id=choice_revision_id
+                 and (t.weight is null or t.weight<=0)) or
+       (select sum(t.weight) from biz.ppl_choice_set_targets t
+         where t.choice_set_revision_id=choice_revision_id)<>1
+     ) then
+    perform app.raise_ppl_error(
+      'PPL_INVALID_SCENARIO',
+      '대상별 시나리오에는 합계가 1인 양수 가중치가 모두 필요합니다.',
+      '/body/choice_set_revision_id');
+  elsif mode='direct_campaign_contribution' and exists(
+    select 1 from biz.ppl_choice_set_targets t
+     where t.choice_set_revision_id=choice_revision_id and t.weight is not null
+  ) then
+    perform app.raise_ppl_error(
+      'PPL_INVALID_SCENARIO',
+      '직접 캠페인 시나리오에는 대상 가중치를 둘 수 없습니다.',
+      '/body/choice_set_revision_id');
+  end if;
+
+  insert into decision.manual_scenario_sets(choice_set_revision_id,
+    offer_revision_id,formula_version_id,scenario_mode,uncertainty_rationale,
+    confirmation_reason,created_by)
+  values(choice_revision_id,offer_revision_id,formula_id,mode,
+    b->>'uncertainty_rationale',b->>'confirmation_reason',p_actor)
+  returning id into scenario_id;
+
+  for baseline in select value from jsonb_array_elements(b->'baselines')
+                  order by value->>'client_ref' loop
+    perform app.ppl_assert_keys(baseline,array[
+      'client_ref','target_id','formula_rule_id','counterfactual_method',
+      'metric_code','unit_code','source_ref','assumption_rationale'],
+      '/body/baselines');
+    perform app.ppl_required_text(baseline,'client_ref','/body/baselines','^[a-z][a-z0-9_-]{0,63}$',64);
+    if baseline_map ? (baseline->>'client_ref') then
+      perform app.raise_ppl_error('PPL_DUPLICATE_KEY','기준선 키가 중복됩니다.','/body/baselines/client_ref');
+    end if;
+    if jsonb_typeof(baseline->'counterfactual_method')<>'string' then
+      perform app.raise_ppl_error(
+        'PPL_INVALID_TYPE','기준선 방법은 문자열이어야 합니다.',
+        '/body/baselines/counterfactual_method');
+    end if;
+    if baseline->>'counterfactual_method'<>active_counterfactual_method then
+      perform app.raise_ppl_error('PPL_INVALID_ENUM','승인된 기준선 방법이 아닙니다.','/body/baselines/counterfactual_method');
+    end if;
+    perform app.ppl_required_text(baseline,'metric_code','/body/baselines','^[a-z][a-z0-9_-]{0,63}$',64);
+    perform app.ppl_required_text(baseline,'unit_code','/body/baselines','^[a-z][a-z0-9_-]{0,31}$',32);
+    perform app.ppl_required_text(baseline,'source_ref','/body/baselines',null,500);
+    perform app.ppl_required_text(baseline,'assumption_rationale','/body/baselines',null,500);
+    target_id:=app.ppl_int64(baseline,'target_id','/body/baselines',true);
+    rule_id:=app.ppl_int64(baseline,'formula_rule_id','/body/baselines',true);
+    if (mode='target_lines' and (target_id is null or rule_id is null)) or
+       (mode='direct_campaign_contribution' and (target_id is not null or rule_id is not null)) then
+      perform app.raise_ppl_error('PPL_INVALID_TYPE','시나리오 기준선 단위가 올바르지 않습니다.','/body/baselines');
+    end if;
+    if target_id is not null and not exists(
+      select 1 from biz.ppl_choice_set_targets t
+       where t.id=target_id and t.choice_set_revision_id=choice_revision_id) then
+      perform app.raise_ppl_error('PPL_SCOPE_MISMATCH','대상이 선택 개정에 속하지 않습니다.','/body/baselines/target_id');
+    end if;
+    if target_id is not null then
+      select coalesce(t.commission_model_assumption,s.commission_model)
+        into target_model
+        from biz.ppl_choice_set_targets t
+        left join biz.broadcast_slots s on s.id=t.slot_id
+       where t.id=target_id and t.choice_set_revision_id=choice_revision_id;
+      if target_model is null then
+        perform app.raise_ppl_error(
+          'PPL_MISSING_INFO','대상의 수수료 모델이 확인되지 않았습니다.',
+          '/body/baselines/target_id');
+      end if;
+      if not exists(
+        select 1 from decision.formula_commission_rules r
+         where r.id=rule_id and r.formula_version_id=formula_id
+           and r.commission_model=target_model
+           and r.metric_code=baseline->>'metric_code'
+           and r.unit_code=baseline->>'unit_code') then
+        perform app.raise_ppl_error(
+          'PPL_SCOPE_MISMATCH','대상 수수료 모델과 수식 규칙이 일치하지 않습니다.',
+          '/body/baselines/formula_rule_id');
+      end if;
+    elsif not exists(
+      select 1 from decision.formula_commission_rules r
+       where r.formula_version_id=formula_id and r.commission_model is null
+         and r.formula_kind='direct_campaign_contribution'
+         and r.metric_code=baseline->>'metric_code'
+         and r.unit_code=baseline->>'unit_code') then
+      perform app.raise_ppl_error(
+        'PPL_SCOPE_MISMATCH','직접 캠페인 기준선 단위가 수식 규칙과 일치하지 않습니다.',
+        '/body/baselines');
+    end if;
+    insert into decision.manual_scenario_baselines(scenario_set_id,client_ref,
+      target_id,formula_rule_id,counterfactual_method,metric_code,unit_code,
+      source_ref,assumption_rationale)
+    values(scenario_id,baseline->>'client_ref',target_id,rule_id,
+      baseline->>'counterfactual_method',baseline->>'metric_code',
+      baseline->>'unit_code',baseline->>'source_ref',baseline->>'assumption_rationale')
+    returning id into baseline_id;
+    baseline_map:=baseline_map||jsonb_build_object(baseline->>'client_ref',baseline_id);
+    baseline_ids:=baseline_ids||jsonb_build_array(jsonb_build_object(
+      'client_ref',baseline->>'client_ref','baseline_id',baseline_id));
+  end loop;
+
+  select count(*) into baseline_count
+    from decision.manual_scenario_baselines
+   where scenario_set_id=scenario_id;
+  if mode='target_lines' then
+    select count(*) into target_count from biz.ppl_choice_set_targets
+     where choice_set_revision_id=choice_revision_id;
+    if baseline_count<>target_count or exists(
+      select 1 from biz.ppl_choice_set_targets t
+       where t.choice_set_revision_id=choice_revision_id
+         and not exists(
+           select 1 from decision.manual_scenario_baselines x
+            where x.scenario_set_id=scenario_id and x.target_id=t.id)) then
+      perform app.raise_ppl_error(
+        'PPL_INVALID_SCENARIO','모든 대상에는 정확히 하나의 기준선이 필요합니다.',
+        '/body/baselines');
+    end if;
+  elsif baseline_count<>1 then
+    perform app.raise_ppl_error(
+      'PPL_INVALID_SCENARIO','직접 캠페인 모드에는 기준선이 정확히 하나여야 합니다.',
+      '/body/baselines');
+  end if;
+
+  for value_row in select value from jsonb_array_elements(b->'values')
+    order by case value->>'scenario' when 'downside' then 1 when 'base' then 2 else 3 end,
+             value->>'baseline_client_ref' loop
+    perform app.ppl_assert_keys(value_row,array['baseline_client_ref','scenario','value'],'/body/values');
+    perform app.ppl_required_text(
+      value_row,'baseline_client_ref','/body/values',
+      '^[a-z][a-z0-9_-]{0,63}$',64);
+    if jsonb_typeof(value_row->'scenario')<>'string' then
+      perform app.raise_ppl_error(
+        'PPL_INVALID_TYPE','시나리오 값 종류는 문자열이어야 합니다.',
+        '/body/values/scenario');
+    end if;
+    if not (baseline_map ? (value_row->>'baseline_client_ref')) then
+      perform app.raise_ppl_error(
+        'PPL_SCOPE_MISMATCH','시나리오 값의 기준선이 현재 명령에 없습니다.',
+        '/body/values/baseline_client_ref');
+    end if;
+    if value_row->>'scenario' not in ('downside','base','upside') then
+      perform app.raise_ppl_error('PPL_INVALID_ENUM','시나리오 값 종류가 올바르지 않습니다.','/body/values/scenario');
+    end if;
+    if matrix ? ((value_row->>'baseline_client_ref')||':'||(value_row->>'scenario')) then
+      perform app.raise_ppl_error('PPL_DUPLICATE_KEY','시나리오 값이 중복됩니다.','/body/values');
+    end if;
+    perform app.ppl_decimal(value_row,'value','/body/values',false,
+      active_scenario_input_scale);
+    baseline_id:=(baseline_map->>(value_row->>'baseline_client_ref'))::bigint;
+    insert into decision.manual_scenario_values(baseline_id,scenario,value)
+    values(baseline_id,value_row->>'scenario',(value_row->>'value')::numeric)
+    returning id into value_id;
+    value_ids:=value_ids||jsonb_build_array(value_id);
+    matrix:=matrix||jsonb_build_object(
+      (value_row->>'baseline_client_ref')||':'||(value_row->>'scenario'),
+      value_row->>'value');
+  end loop;
+  if exists(select 1 from jsonb_object_keys(baseline_map) ref where
+      not (matrix ? (ref||':downside') and matrix ? (ref||':base') and matrix ? (ref||':upside')) or
+      (matrix->>(ref||':downside'))::numeric>(matrix->>(ref||':base'))::numeric or
+      (matrix->>(ref||':base'))::numeric>(matrix->>(ref||':upside'))::numeric) then
+    perform app.raise_ppl_error('PPL_INVALID_SCENARIO','각 기준선은 하방 ≤ 기준 ≤ 상방이어야 합니다.','/body/values');
+  end if;
+  return jsonb_build_object('scenario_set_id',scenario_id,
+    'choice_set_revision_id',choice_revision_id,'offer_revision_id',offer_revision_id,
+    'formula_version_id',formula_id,'scenario_mode',mode,
+    'baseline_ids',baseline_ids,'scenario_value_ids',value_ids);
+end $$;
+
+create function biz.record_ppl_manual_scenarios(p_command jsonb) returns jsonb
+language plpgsql security definer
+set search_path=biz,app,decision,pg_catalog,pg_temp as $$
+declare c app.ppl_command_context; b jsonb; offer_id bigint; result jsonb;
+begin
+  perform app.require_active_owner();
+  c:=app.ppl_begin_command(p_command,'record_ppl_manual_scenarios');
+  if c.replay_response is not null then return c.replay_response; end if;
+  b:=p_command->'body';
+  perform app.ppl_assert_keys(b,array[
+    'choice_set_revision_id','offer_revision_id','formula_version_id',
+    'scenario_mode','uncertainty_rationale','baselines','values',
+    'confirmation_reason'],'/body');
+  offer_id:=app.ppl_int64(b,'offer_revision_id','/body',false);
+  if c.expected_head_id is distinct from offer_id then
+    perform app.raise_ppl_error('PPL_STALE_HEAD','제안 개정 ID가 일치하지 않습니다.','/expected_head_id');
+  end if;
+  result:=decision._record_ppl_manual_scenarios(b,c.expected_head_id,c.actor);
+  return app.ppl_finish_command(c,result,'[]'::jsonb);
+exception
+  when sqlstate 'P0004' or others then
+    declare
+      v_error_sqlstate text; v_error_message text;
+      v_error_detail text; v_error_hint text;
+      v_error_schema text; v_error_constraint text;
+    begin
+      get stacked diagnostics
+        v_error_sqlstate=RETURNED_SQLSTATE,v_error_message=MESSAGE_TEXT,
+        v_error_detail=PG_EXCEPTION_DETAIL,v_error_hint=PG_EXCEPTION_HINT,
+        v_error_schema=SCHEMA_NAME,v_error_constraint=CONSTRAINT_NAME;
+      perform app.ppl_rethrow_or_redact(
+        v_error_sqlstate,v_error_message,v_error_detail,v_error_hint,
+        v_error_schema,v_error_constraint);
+      perform app.raise_ppl_error(
+        'PPL_INTERNAL','내부 오류가 발생했습니다.',null);
+    end;
+end $$;
+
+revoke all on function decision._record_ppl_manual_scenarios(jsonb,bigint,uuid)
+  from public,anon,authenticated;
+revoke all on function biz.record_ppl_manual_scenarios(jsonb)
+  from public,anon,authenticated;
+grant execute on function biz.record_ppl_manual_scenarios(jsonb) to authenticated;
+```
+
+## Task 3A — Step 3: Freeze table-specific as-of selectors
+
+- [ ] Append the exact indexes and selectors below. The stable identity argument
+  is explicit for every revision table; no current-head view participates.
+  `booking_spend_as_of` is deliberately absent from migration 005 because its
+  source table is created in migration 006; its literal body appears immediately
+  after the booking indexes in Step 4.
+
+```sql
+create index vendor_revision_as_of_idx
+  on biz.vendor_revisions(vendor_id,created_at desc,id desc);
+create index choice_revision_as_of_idx
+  on biz.ppl_choice_set_revisions(choice_set_id,created_at desc,id desc);
+create index offer_revision_as_of_idx
+  on biz.ppl_offer_revisions(option_id,created_at desc,id desc);
+create index scenario_set_as_of_idx
+  on decision.manual_scenario_sets(
+    offer_revision_id,formula_version_id,created_at desc,id desc);
+create index policy_activation_as_of_idx
+  on decision.policy_pair_activation_events(activated_at desc,id desc);
+create index broadcast_result_as_of_idx
+  on biz.broadcast_results(slot_id,entered_at desc,id desc);
+
+create function decision.vendor_revision_as_of(
+  p_vendor_id bigint,p_cutoff timestamptz
+) returns setof biz.vendor_revisions
+language sql stable security definer
+set search_path=decision,biz,pg_catalog,pg_temp as $$
+  select r.*
+  from biz.vendor_revisions r
+  where r.vendor_id=p_vendor_id
+    and r.created_at<=p_cutoff
+    and not exists (
+      select 1 from biz.vendor_revisions s
+      where s.supersedes_id=r.id and s.created_at<=p_cutoff)
+  order by r.created_at desc,r.id desc
+  limit 1
+$$;
+
+create function decision.choice_revision_as_of(
+  p_choice_set_id bigint,p_cutoff timestamptz
+) returns setof biz.ppl_choice_set_revisions
+language sql stable security definer
+set search_path=decision,biz,pg_catalog,pg_temp as $$
+  select r.*
+  from biz.ppl_choice_set_revisions r
+  where r.choice_set_id=p_choice_set_id
+    and r.created_at<=p_cutoff
+    and not exists (
+      select 1 from biz.ppl_choice_set_revisions s
+      where s.supersedes_id=r.id and s.created_at<=p_cutoff)
+  order by r.created_at desc,r.id desc
+  limit 1
+$$;
+
+create function decision.offer_revision_as_of(
+  p_option_id bigint,p_cutoff timestamptz
+) returns setof biz.ppl_offer_revisions
+language sql stable security definer
+set search_path=decision,biz,pg_catalog,pg_temp as $$
+  select r.*
+  from biz.ppl_offer_revisions r
+  where r.option_id=p_option_id
+    and r.created_at<=p_cutoff
+    and not exists (
+      select 1 from biz.ppl_offer_revisions s
+      where s.supersedes_id=r.id and s.created_at<=p_cutoff)
+  order by r.created_at desc,r.id desc
+  limit 1
+$$;
+
+create function decision.scenario_set_as_of(
+  p_offer_revision_id bigint,p_formula_version_id bigint,
+  p_cutoff timestamptz
+) returns setof decision.manual_scenario_sets
+language sql stable security definer
+set search_path=decision,biz,pg_catalog,pg_temp as $$
+  select s.*
+  from decision.manual_scenario_sets s
+  where s.offer_revision_id=p_offer_revision_id
+    and s.formula_version_id=p_formula_version_id
+    and s.created_at<=p_cutoff
+  order by s.created_at desc,s.id desc
+  limit 1
+$$;
+
+create function decision.policy_activation_as_of(p_cutoff timestamptz)
+returns setof decision.policy_pair_activation_events
+language sql stable security definer
+set search_path=decision,biz,pg_catalog,pg_temp as $$
+  select a.*
+  from decision.policy_pair_activation_events a
+  where a.activated_at<=p_cutoff
+    and not exists (
+      select 1 from decision.policy_pair_activation_events s
+      where s.supersedes_id=a.id and s.activated_at<=p_cutoff)
+  order by a.activated_at desc,a.id desc
+  limit 1
+$$;
+
+create function decision.approved_policy_activation_as_of(p_cutoff timestamptz)
+returns setof decision.policy_pair_activation_events
+language sql stable security definer
+set search_path=decision,app,pg_catalog,pg_temp as $$
+  select a.*
+  from decision.policy_activation_as_of(p_cutoff) a
+  where (select count(distinct x.approved_by)
+           from decision.formula_approvals x
+           join app.members m
+             on m.user_id=x.approved_by and m.active and m.role='owner'
+          where x.formula_version_id=a.formula_version_id
+            and x.rule_set_sha256=a.formula_rule_set_sha256)=2
+    and (select count(distinct x.approved_by)
+           from decision.risk_policy_approvals x
+           join app.members m
+             on m.user_id=x.approved_by and m.active and m.role='owner'
+          where x.risk_policy_id=a.risk_policy_id
+            and x.policy_sha256=a.risk_policy_sha256)=2
+  order by a.activated_at desc,a.id desc
+  limit 1
+$$;
+
+create function decision.broadcast_result_as_of(
+  p_slot_id bigint,p_cutoff timestamptz
+) returns setof biz.broadcast_results
+language sql stable security definer
+set search_path=decision,biz,pg_catalog,pg_temp as $$
+  select r.*
+  from biz.broadcast_results r
+  where r.slot_id=p_slot_id
+    and r.entered_at<=p_cutoff
+    and not exists (
+      select 1 from biz.broadcast_results s
+      where s.supersedes_id=r.id and s.entered_at<=p_cutoff)
+  order by r.entered_at desc,r.id desc
+  limit 1
+$$;
+
+revoke all on function
+  decision.vendor_revision_as_of(bigint,timestamptz),
+  decision.choice_revision_as_of(bigint,timestamptz),
+  decision.offer_revision_as_of(bigint,timestamptz),
+  decision.scenario_set_as_of(bigint,bigint,timestamptz),
+  decision.policy_activation_as_of(timestamptz),
+  decision.approved_policy_activation_as_of(timestamptz),
+  decision.broadcast_result_as_of(bigint,timestamptz)
+from public,anon,authenticated;
+```
+
+## Task 3A — Step 4: Create the exact sealed snapshot contract
+
+Migration 006 starts with this literal DDL. These columns are independent of the
+owner-selected formula/risk values and therefore MUST land byte-for-byte before
+the fixed closed-row interpreter and sealed writer:
+
+```sql
+create function decision.sorted_unique_text_array(p_values text[]) returns text[]
+language sql immutable strict
+set search_path=pg_catalog,pg_temp as $$
+  select coalesce(array_agg(v order by v),'{}'::text[])
+  from (select distinct unnest(p_values) v) q
+$$;
+revoke all on function decision.sorted_unique_text_array(text[])
+  from public,anon,authenticated;
+
+alter table trust.evidence drop constraint evidence_kind_check;
+alter table trust.evidence add constraint evidence_kind_check check (kind in (
+  'import_root','merge_checklist','import_report','reconciliation_report',
+  'ppl_offer_evaluation'
+));
+
+create table decision.evaluation_batches (
+  id bigint generated always as identity primary key,
+  choice_set_id bigint not null,
+  choice_set_revision_id bigint not null,
+  formula_version_id bigint not null,
+  risk_policy_id bigint not null,
+  policy_activation_id bigint not null,
+  decision_cutoff_at timestamptz not null,
+  evidence_mode text not null default 'manual_scenarios',
+  contract_version text not null default 'ppl-offer-api-v1',
+  snapshot_hash_contract text not null default 'pg-jsonb-text-v1',
+  input_snapshot jsonb not null,
+  snapshot_sha256 text not null,
+  created_by uuid not null,
+  created_at timestamptz not null default transaction_timestamp(),
+  constraint evaluation_batch_choice_fk foreign key(choice_set_id)
+    references biz.ppl_choice_sets(id) on delete restrict,
+  constraint evaluation_batch_choice_revision_fk
+    foreign key(choice_set_revision_id)
+    references biz.ppl_choice_set_revisions(id) on delete restrict,
+  constraint evaluation_batch_formula_fk foreign key(formula_version_id)
+    references decision.formula_versions(id) on delete restrict,
+  constraint evaluation_batch_risk_fk foreign key(risk_policy_id)
+    references decision.risk_policies(id) on delete restrict,
+  constraint evaluation_batch_activation_fk foreign key(policy_activation_id)
+    references decision.policy_pair_activation_events(id) on delete restrict,
+  constraint evaluation_batch_evidence_mode_check
+    check(evidence_mode='manual_scenarios'),
+  constraint evaluation_batch_contract_check
+    check(contract_version='ppl-offer-api-v1'),
+  constraint evaluation_batch_hash_contract_check
+    check(snapshot_hash_contract='pg-jsonb-text-v1'),
+  constraint evaluation_batch_snapshot_object_check
+    check(jsonb_typeof(input_snapshot)='object'),
+  constraint evaluation_batch_snapshot_hash_check
+    check(snapshot_sha256~'^[0-9a-f]{64}$')
+);
+create index evaluation_batch_choice_created_idx
+  on decision.evaluation_batches(choice_set_id,created_at desc,id desc);
+create index evaluation_batch_revision_idx
+  on decision.evaluation_batches(choice_set_revision_id,id);
+
+create table decision.offer_evaluations (
+  id bigint generated always as identity primary key,
+  evaluation_batch_id bigint not null,
+  option_id bigint not null,
+  offer_revision_id bigint not null,
+  scenario_set_id bigint,
+  quoted_base_amount numeric(30,12),
+  nonrecoverable_vat_amount numeric(30,12),
+  agency_fee numeric(30,12),
+  production_cost numeric(30,12),
+  other_cost numeric(30,12),
+  all_in_cost numeric(30,12),
+  downside_contribution numeric(30,12),
+  base_contribution numeric(30,12),
+  upside_contribution numeric(30,12),
+  downside_profit numeric(30,12),
+  base_profit numeric(30,12),
+  upside_profit numeric(30,12),
+  downside_loss numeric(30,12),
+  policy_downside_loss numeric(30,12),
+  required_contribution_to_break_even numeric(30,12),
+  break_even_incremental_settled_sales numeric(30,12),
+  break_even_incremental_settled_units numeric(30,12),
+  scenario_based_quote_ceiling numeric(30,12),
+  policy_scenario_based_quote_ceiling numeric(30,12),
+  manual_policy_action text not null,
+  reason_codes text[] not null default '{}'::text[],
+  missing_fields jsonb not null default '[]'::jsonb,
+  probability_of_profit numeric(30,12),
+  quantile_low numeric(30,12),
+  quantile_high numeric(30,12),
+  created_at timestamptz not null default transaction_timestamp(),
+  constraint offer_evaluation_batch_fk foreign key(evaluation_batch_id)
+    references decision.evaluation_batches(id) on delete restrict,
+  constraint offer_evaluation_option_fk foreign key(option_id)
+    references biz.ppl_offer_options(id) on delete restrict,
+  constraint offer_evaluation_offer_revision_fk foreign key(offer_revision_id)
+    references biz.ppl_offer_revisions(id) on delete restrict,
+  constraint offer_evaluation_scenario_fk foreign key(scenario_set_id)
+    references decision.manual_scenario_sets(id) on delete restrict,
+  constraint offer_evaluation_batch_option_unique
+    unique(evaluation_batch_id,option_id),
+  constraint offer_evaluation_cost_nonnegative_check check(
+    all_in_cost is null or all_in_cost>=0),
+  constraint offer_evaluation_policy_loss_nonnegative_check check(
+    policy_downside_loss is null or policy_downside_loss>=0),
+  constraint offer_evaluation_action_check check(manual_policy_action in
+    ('BUY','NEGOTIATE','TEST','SKIP','NEEDS_INFO')),
+  constraint offer_evaluation_reason_sorted_check check(
+    reason_codes=decision.sorted_unique_text_array(reason_codes)),
+  constraint offer_evaluation_missing_array_check
+    check(jsonb_typeof(missing_fields)='array'),
+  constraint offer_evaluation_missing_scenario_check check(
+    (scenario_set_id is null)=(missing_fields @>
+      '[{"code":"missing_scenario"}]'::jsonb) and
+    (scenario_set_id is not null or
+      (manual_policy_action='NEEDS_INFO' and
+       reason_codes @> array['missing_critical_term']::text[]))),
+  constraint offer_evaluation_manual_probability_check check(
+    probability_of_profit is null and quantile_low is null and quantile_high is null)
+);
+create index offer_evaluation_batch_created_idx
+  on decision.offer_evaluations(evaluation_batch_id,created_at desc,id desc);
+create index offer_evaluation_offer_revision_idx
+  on decision.offer_evaluations(offer_revision_id,id);
+
+create table decision.evaluation_evidence_items (
+  id bigint generated always as identity primary key,
+  evaluation_batch_id bigint not null references decision.evaluation_batches(id) on delete restrict,
+  section text not null,
+  kind text not null,
+  revision_id bigint,
+  scope_id bigint,
+  code text,
+  value_text text,
+  source_ref text,
+  confirmed_by_member boolean not null,
+  confirmed_at timestamptz,
+  content_sha256 text,
+  chain_hash text,
+  created_at timestamptz not null,
+  constraint evaluation_evidence_section_check check(section in
+    ('input_bindings','constraints','scenarios','ledger')),
+  constraint evaluation_evidence_kind_check check(
+    (section='input_bindings' and kind in
+      ('vendor_revision','choice_set_revision','offer_revision','target','deliverable')) or
+    (section='constraints' and kind='constraint') or
+    (section='scenarios' and kind in
+      ('formula_rule','risk_policy','scenario_baseline','scenario_value')) or
+    (section='ledger' and kind in ('booking_spend','trust_evidence'))),
+  constraint evaluation_evidence_revision_check check(
+    (kind in ('vendor_revision','choice_set_revision','offer_revision') and revision_id is not null) or
+    (kind not in ('vendor_revision','choice_set_revision','offer_revision') and revision_id is null)),
+  constraint evaluation_evidence_confirmation_check check(
+    confirmed_by_member=(confirmed_at is not null)),
+  constraint evaluation_evidence_hash_check check(
+    ((kind in ('booking_spend','trust_evidence')) and
+      content_sha256~'^[0-9a-f]{64}$' and chain_hash~'^[0-9a-f]{64}$') or
+    ((kind not in ('booking_spend','trust_evidence')) and
+      content_sha256 is null and chain_hash is null))
+);
+create index evaluation_evidence_page_idx
+  on decision.evaluation_evidence_items(
+    evaluation_batch_id,section,created_at desc,id desc);
+
+create table biz.ppl_owner_decisions (
+  id bigint generated always as identity primary key,
+  evaluation_batch_id bigint not null,
+  offer_evaluation_id bigint not null,
+  offer_revision_id bigint not null,
+  owner_action text not null,
+  reason text not null,
+  created_by uuid not null,
+  created_at timestamptz not null default transaction_timestamp(),
+  constraint owner_decision_batch_fk foreign key(evaluation_batch_id)
+    references decision.evaluation_batches(id) on delete restrict,
+  constraint owner_decision_evaluation_fk foreign key(offer_evaluation_id)
+    references decision.offer_evaluations(id) on delete restrict,
+  constraint owner_decision_offer_revision_fk foreign key(offer_revision_id)
+    references biz.ppl_offer_revisions(id) on delete restrict,
+  constraint owner_decision_action_check check(owner_action in
+    ('accept_buy','accept_test','negotiate','decline','request_info','override')),
+  constraint owner_decision_reason_check check(
+    reason=btrim(reason) and char_length(reason) between 1 and 1000),
+  constraint owner_decision_one_per_evaluation unique(offer_evaluation_id)
+);
+create index owner_decision_batch_created_idx
+  on biz.ppl_owner_decisions(evaluation_batch_id,created_at desc,id desc);
+
+create table biz.ppl_bookings (
+  id bigint generated always as identity primary key,
+  choice_set_id bigint not null,
+  owner_decision_id bigint not null,
+  offer_revision_id bigint not null,
+  formula_version_id bigint not null,
+  risk_policy_id bigint not null,
+  booking_mode text not null,
+  committed_amount numeric(18,0) not null,
+  business_month date not null,
+  active boolean not null default true,
+  booked_by uuid not null,
+  booked_at timestamptz not null default transaction_timestamp(),
+  constraint booking_choice_fk foreign key(choice_set_id)
+    references biz.ppl_choice_sets(id) on delete restrict,
+  constraint booking_owner_decision_fk foreign key(owner_decision_id)
+    references biz.ppl_owner_decisions(id) on delete restrict,
+  constraint booking_offer_revision_fk foreign key(offer_revision_id)
+    references biz.ppl_offer_revisions(id) on delete restrict,
+  constraint booking_formula_fk foreign key(formula_version_id)
+    references decision.formula_versions(id) on delete restrict,
+  constraint booking_risk_fk foreign key(risk_policy_id)
+    references decision.risk_policies(id) on delete restrict,
+  constraint booking_mode_check check(booking_mode in ('full','pilot')),
+  constraint booking_amount_check check(committed_amount>=0),
+  constraint booking_month_check check(extract(day from business_month)=1),
+  constraint booking_owner_decision_unique unique(owner_decision_id)
+);
+create unique index booking_one_active_choice_idx
+  on biz.ppl_bookings(choice_set_id) where active;
+create index booking_month_active_idx
+  on biz.ppl_bookings(business_month,booked_at,id) where active;
+
+-- Migration 006 defines this selector only after ppl_bookings and its indexes
+-- exist. Migration 005 contains neither this body nor its REVOKE statement.
+create function decision.booking_spend_as_of(
+  p_choice_set_id bigint,p_business_timezone text,p_cutoff timestamptz
+) returns table(
+  choice_set_spend numeric,
+  monthly_spend numeric,
+  experimental_spend numeric
+)
+language sql stable security definer
+set search_path=decision,biz,pg_catalog,pg_temp as $$
+  with bounded as (
+    select b.choice_set_id,b.booking_mode,b.committed_amount,b.booked_at
+    from biz.ppl_bookings b
+    where b.active and b.booked_at<=p_cutoff
+  ), month_key as (
+    select date_trunc('month',p_cutoff at time zone p_business_timezone)::date m
+  )
+  select
+    coalesce(sum(b.committed_amount)
+      filter(where b.choice_set_id=p_choice_set_id),0),
+    coalesce(sum(b.committed_amount)
+      filter(where date_trunc(
+        'month',b.booked_at at time zone p_business_timezone)::date=month_key.m),0),
+    coalesce(sum(b.committed_amount)
+      filter(where b.booking_mode='pilot' and date_trunc(
+        'month',b.booked_at at time zone p_business_timezone)::date=month_key.m),0)
+  from bounded b cross join month_key
+$$;
+revoke all on function decision.booking_spend_as_of(bigint,text,timestamptz)
+  from public,anon,authenticated;
+
+create function decision.enforce_evaluation_batch_scope() returns trigger
+language plpgsql set search_path=decision,biz,app,pg_catalog,pg_temp as $$
+begin
+  if not exists(
+    select 1 from biz.ppl_choice_set_revisions r
+     where r.id=new.choice_set_revision_id
+       and r.choice_set_id=new.choice_set_id) or not exists(
+    select 1 from decision.policy_pair_activation_events a
+     where a.id=new.policy_activation_id
+       and a.formula_version_id=new.formula_version_id
+       and a.risk_policy_id=new.risk_policy_id) then
+    perform app.raise_ppl_error(
+      'PPL_SCOPE_MISMATCH','평가 배치의 선택 또는 정책 범위가 일치하지 않습니다.',
+      null);
+  end if;
+  return new;
+end $$;
+create trigger evaluation_batch_scope
+before insert on decision.evaluation_batches
+for each row execute function decision.enforce_evaluation_batch_scope();
+
+create function decision.enforce_offer_evaluation_scope() returns trigger
+language plpgsql set search_path=decision,biz,app,pg_catalog,pg_temp as $$
+begin
+  if not exists(
+    select 1 from decision.evaluation_batches b
+    join biz.ppl_offer_options o
+      on o.id=new.option_id and o.choice_set_id=b.choice_set_id
+    join biz.ppl_offer_revisions r
+      on r.id=new.offer_revision_id and r.option_id=o.id
+     where b.id=new.evaluation_batch_id and (
+       (new.scenario_set_id is not null and exists(
+         select 1 from decision.manual_scenario_sets s
+          where s.id=new.scenario_set_id and s.offer_revision_id=r.id
+            and s.formula_version_id=b.formula_version_id)) or
+       (new.scenario_set_id is null and
+        new.manual_policy_action='NEEDS_INFO' and
+        new.reason_codes @> array['missing_critical_term']::text[] and
+        new.missing_fields @> '[{"code":"missing_scenario"}]'::jsonb)
+     )) then
+    perform app.raise_ppl_error(
+      'PPL_SCOPE_MISMATCH','제안 평가의 배치, 제안, 시나리오 범위가 일치하지 않습니다.',
+      null);
+  end if;
+  return new;
+end $$;
+create trigger offer_evaluation_scope
+before insert on decision.offer_evaluations
+for each row execute function decision.enforce_offer_evaluation_scope();
+
+create function biz.enforce_owner_decision_scope() returns trigger
+language plpgsql set search_path=biz,decision,app,pg_catalog,pg_temp as $$
+begin
+  if not exists(
+    select 1 from decision.offer_evaluations e
+     where e.id=new.offer_evaluation_id
+       and e.evaluation_batch_id=new.evaluation_batch_id
+       and e.offer_revision_id=new.offer_revision_id) then
+    perform app.raise_ppl_error(
+      'PPL_SCOPE_MISMATCH','소유자 결정의 평가 범위가 일치하지 않습니다.',null);
+  end if;
+  return new;
+end $$;
+create trigger owner_decision_scope
+before insert on biz.ppl_owner_decisions
+for each row execute function biz.enforce_owner_decision_scope();
+
+create function biz.enforce_booking_scope() returns trigger
+language plpgsql set search_path=biz,decision,app,pg_catalog,pg_temp as $$
+begin
+  if not exists(
+    select 1 from biz.ppl_owner_decisions d
+    join decision.offer_evaluations e on e.id=d.offer_evaluation_id
+    join decision.evaluation_batches b on b.id=d.evaluation_batch_id
+    join biz.ppl_offer_options o on o.id=e.option_id
+     where d.id=new.owner_decision_id
+       and d.offer_revision_id=new.offer_revision_id
+       and o.choice_set_id=new.choice_set_id
+       and b.formula_version_id=new.formula_version_id
+       and b.risk_policy_id=new.risk_policy_id) then
+    perform app.raise_ppl_error(
+      'PPL_SCOPE_MISMATCH','예약의 결정, 제안, 선택, 정책 범위가 일치하지 않습니다.',
+      null);
+  end if;
+  return new;
+end $$;
+create trigger booking_scope before insert on biz.ppl_bookings
+for each row execute function biz.enforce_booking_scope();
+
+revoke all on function decision.enforce_evaluation_batch_scope(),
+  decision.enforce_offer_evaluation_scope(),biz.enforce_owner_decision_scope(),
+  biz.enforce_booking_scope() from public,anon,authenticated;
+
+do $$
+declare t text;
+begin
+  foreach t in array array[
+    'evaluation_batches','offer_evaluations','evaluation_evidence_items'] loop
+    execute format('alter table decision.%I enable row level security',t);
+    execute format(
+      'revoke all on table decision.%I from public,anon,authenticated',t);
+    execute format(
+      'revoke all on sequence decision.%I_id_seq from public,anon,authenticated',t);
+    execute format(
+      'create trigger %I before update or delete on decision.%I for each row execute function biz.ppl_block_mutation()',
+      t||'_immutable',t);
+    execute format(
+      'create trigger %I before truncate on decision.%I for each statement execute function biz.ppl_block_mutation()',
+      t||'_no_truncate',t);
+  end loop;
+  foreach t in array array['ppl_owner_decisions','ppl_bookings'] loop
+    execute format('alter table biz.%I enable row level security',t);
+    execute format(
+      'create policy read_active_member on biz.%I for select to authenticated using (app.is_active_member())',t);
+    execute format('grant select on table biz.%I to authenticated',t);
+    execute format(
+      'revoke insert,update,delete,truncate on table biz.%I from public,anon,authenticated',t);
+    execute format(
+      'revoke all on sequence biz.%I_id_seq from public,anon,authenticated',t);
+    execute format(
+      'create trigger %I before update or delete on biz.%I for each row execute function biz.ppl_block_mutation()',
+      t||'_immutable',t);
+    execute format(
+      'create trigger %I before truncate on biz.%I for each statement execute function biz.ppl_block_mutation()',
+      t||'_no_truncate',t);
+  end loop;
+end $$;
+```
+
+`input_snapshot` has exactly these top-level keys:
+
+```text
+contract_version, snapshot_hash_contract, decision_cutoff_at,
+choice_set, vendor, targets, offers, constraints, deliverables,
+formula, risk_policy, activation, scenarios, booked_spend, results
+```
+
+Deterministic order is binding: targets by ID; offers by option key then offer
+revision ID; constraints by offer revision/code/scope/scope ID; deliverables by
+offer revision/client ref/ID; the formula object includes its stored
+`scenario_mode`, `counterfactual_method`, and `scenario_input_scale`; formula
+rules sort by rule key/ID; approvals sort by approver UUID/ID inside the private
+snapshot; scenario baselines by target nulls last/
+rule/client ref/ID; values by baseline then downside/base/upside; bookings by
+booked_at/ID; results by stable option key then bound offer revision ID;
+reason/missing/warning codes lexicographically. Generated evaluation batch,
+offer-evaluation, evidence-item, receipt, and ledger IDs plus insertion
+timestamps are excluded from the hashed snapshot. Objects are JSONB. Snapshot text is exactly
+`input_snapshot::jsonb::text`; digest is SHA-256 of its UTF-8 bytes. Golden tests
+pin the complete text and digest and never call it RFC 8785.
+Each result also binds the private `policy_downside_loss` and
+`policy_scenario_based_quote_ceiling` computed with each rule's
+`threshold_basis`; presentation serializers omit those private fields and keep
+showing the final-money-rounded values. Booking rechecks the persisted private
+loss, never a reconstructed or displayed value.
+
+## Task 3A — Step 5: Implement the fixed closed-row interpreter and sealed writer
+
+Task 3A lands only after Tasks 1–2 each receive reviewed GO. It is not blocked
+by owner values. The functions below interpret only the immutable enum-bounded
+formula and action rows stored by Step 2. They never generate SQL and have no
+default rate, VAT treatment, action, cap, timezone, or probability. With no
+currently approved active pair, the writer fails before inserting a batch.
+
+```sql
+create function decision._ppl_round(
+  p_value numeric,p_scale integer,p_mode text
+) returns numeric language plpgsql stable strict security definer
+set search_path=app,pg_catalog,pg_temp as $$
+declare factor numeric:=power(10::numeric,p_scale); scaled numeric;
+        lower_value numeric; rounded_value numeric;
+begin
+  if p_scale not between 0 and 12 or
+     p_mode not in ('half_up','half_even','truncate') then
+    perform app.raise_ppl_error(
+      'PPL_POLICY_INACTIVE','수식 반올림 규칙이 올바르지 않습니다.',null);
+  end if;
+  if p_mode='truncate' then return trunc(p_value,p_scale); end if;
+  scaled:=abs(p_value)*factor;
+  lower_value:=floor(scaled);
+  if scaled-lower_value<0.5 then rounded_value:=lower_value;
+  elsif scaled-lower_value>0.5 or p_mode='half_up' then
+    rounded_value:=lower_value+1;
+  else
+    rounded_value:=lower_value+case when mod(lower_value,2)=0 then 0 else 1 end;
+  end if;
+  return (case when p_value<0 then -1 else 1 end)*rounded_value/factor;
+end $$;
+
+create function decision._ppl_select_action(
+  p_risk_policy_id bigint,p_facts jsonb
+) returns text language plpgsql stable security definer
+set search_path=decision,app,pg_catalog,pg_temp as $$
+declare r decision.risk_action_rules%rowtype; lhs jsonb; rhs jsonb;
+        matched boolean;
+begin
+  for r in select * from decision.risk_action_rules
+            where risk_policy_id=p_risk_policy_id
+            order by precedence,id loop
+    if not (p_facts ? r.condition_code) then
+      perform app.raise_ppl_error(
+        'PPL_POLICY_INACTIVE','알 수 없는 위험 조건 키가 있습니다.',null);
+    end if;
+    lhs:=p_facts->r.condition_code;
+    if r.comparison in ('lt','lte','eq','gte','gt') then
+      if r.threshold_source is null or not (p_facts ? r.threshold_source) then
+        perform app.raise_ppl_error(
+          'PPL_POLICY_INACTIVE','위험 조건의 임계값 키가 없습니다.',null);
+      end if;
+      rhs:=p_facts->r.threshold_source;
+      if jsonb_typeof(lhs)<>'number' or jsonb_typeof(rhs)<>'number' then
+        perform app.raise_ppl_error(
+          'PPL_POLICY_INACTIVE','숫자 위험 조건의 형식이 잘못되었습니다.',null);
+      end if;
+      matched:=case r.comparison
+        when 'lt' then (lhs#>>'{}')::numeric<(rhs#>>'{}')::numeric
+        when 'lte' then (lhs#>>'{}')::numeric<=(rhs#>>'{}')::numeric
+        when 'eq' then (lhs#>>'{}')::numeric=(rhs#>>'{}')::numeric
+        when 'gte' then (lhs#>>'{}')::numeric>=(rhs#>>'{}')::numeric
+        when 'gt' then (lhs#>>'{}')::numeric>(rhs#>>'{}')::numeric end;
+    elsif r.comparison='is_true' then
+      matched:=jsonb_typeof(lhs)='boolean' and (lhs#>>'{}')::boolean;
+    elsif r.comparison='is_false' then
+      matched:=jsonb_typeof(lhs)='boolean' and not (lhs#>>'{}')::boolean;
+    elsif r.comparison='is_null' then matched:=lhs='null'::jsonb;
+    elsif r.comparison='is_not_null' then matched:=lhs<>'null'::jsonb;
+    else
+      perform app.raise_ppl_error(
+        'PPL_POLICY_INACTIVE','알 수 없는 위험 비교 연산이 있습니다.',null);
+    end if;
+    if matched then return r.action; end if;
+  end loop;
+  perform app.raise_ppl_error(
+    'PPL_POLICY_INACTIVE','완전한 위험 행동 규칙이 없습니다.',null);
+  return null;
+end $$;
+
+create function decision._ppl_calculate_offer(
+  p_choice_set_revision_id bigint,p_option_id bigint,
+  p_offer_revision_id bigint,p_formula_version_id bigint,
+  p_risk_policy_id bigint,p_scenario_set_id bigint,p_cutoff timestamptz
+) returns jsonb language plpgsql stable security definer
+set search_path=decision,biz,app,pg_catalog,pg_temp as $$
+declare c biz.ppl_choice_set_revisions%rowtype;
+        o biz.ppl_offer_revisions%rowtype;
+        f decision.formula_versions%rowtype;
+        p decision.risk_policies%rowtype;
+        s decision.manual_scenario_sets%rowtype;
+        scenario_name text; missing_code text; contribution numeric;
+        threshold_contribution numeric;
+        downside_contribution numeric; base_contribution numeric;
+        upside_contribution numeric; threshold_downside_contribution numeric;
+        threshold_base_contribution numeric; threshold_upside_contribution numeric;
+        all_in numeric; non_quote numeric;
+        downside_profit numeric; base_profit numeric; upside_profit numeric;
+        downside_loss numeric; threshold_downside_loss numeric;
+        required_contribution numeric; break_even_sales numeric;
+        break_even_units numeric; quote_ceiling numeric;
+        threshold_quote_ceiling numeric;
+        choice_spend numeric; month_spend numeric; experimental_spend numeric;
+        effective_choice_cap numeric; effective_downside_cap numeric;
+        denominator_count integer; denominator_kind text;
+        denominator_rate numeric; denominator_units numeric;
+        baseline_count integer; target_count integer; value_count integer;
+        hard_failed boolean; hard_unknown boolean; calculation_available boolean;
+        choice_exceeded boolean; month_exceeded boolean;
+        experimental_exceeded boolean; downside_exceeded boolean;
+        facts jsonb; action_value text; reason_codes text[]:='{}';
+        missing_fields jsonb:='[]'::jsonb;
+begin
+  select * into c from biz.ppl_choice_set_revisions
+   where id=p_choice_set_revision_id;
+  select * into o from biz.ppl_offer_revisions
+   where id=p_offer_revision_id and option_id=p_option_id;
+  select * into f from decision.formula_versions where id=p_formula_version_id;
+  select * into p from decision.risk_policies where id=p_risk_policy_id;
+  select * into s from decision.manual_scenario_sets
+   where id=p_scenario_set_id
+     and choice_set_revision_id=p_choice_set_revision_id
+     and offer_revision_id=p_offer_revision_id
+     and formula_version_id=p_formula_version_id;
+  if c.id is null or o.id is null or f.id is null or p.id is null or
+     (p_scenario_set_id is not null and s.id is null) then
+    perform app.raise_ppl_error(
+      'PPL_SCOPE_MISMATCH','평가 입력의 불변 범위가 일치하지 않습니다.',null);
+  end if;
+
+  if o.state='withdrawn' then reason_codes:=array_append(reason_codes,'offer_withdrawn');
+  elsif o.state<>'confirmed' then
+    reason_codes:=array_append(reason_codes,'missing_critical_term');
+  end if;
+  if o.quote_expiry is not null and
+     o.quote_expiry<=(p_cutoff at time zone 'UTC')::date then
+    reason_codes:=array_append(reason_codes,'offer_expired');
+  end if;
+  if c.objective<>'direct_sales' then
+    reason_codes:=array_append(reason_codes,'unsupported_objective');
+  end if;
+
+  if o.quoted_base_amount is null then
+    missing_fields:=missing_fields||jsonb_build_array(jsonb_build_object(
+      'code','missing_offer_amount','path','/offers/quoted_base_amount',
+      'scope_id',o.id));
+  end if;
+  if o.quote_vat_basis='unknown' or o.nonrecoverable_vat_amount is null then
+    reason_codes:=array_append(reason_codes,'invalid_vat');
+    missing_fields:=missing_fields||jsonb_build_array(jsonb_build_object(
+      'code','missing_vat_basis','path','/offers/quote_vat_basis',
+      'scope_id',o.id));
+  end if;
+  if o.agency_fee is null or o.production_cost is null or o.other_cost is null then
+    missing_fields:=missing_fields||jsonb_build_array(jsonb_build_object(
+      'code','missing_non_quote_cost','path','/offers/non_quote_costs',
+      'scope_id',o.id));
+  end if;
+
+  select count(*) into target_count from biz.ppl_choice_set_targets
+   where choice_set_revision_id=c.id;
+  if target_count=0 then
+    missing_fields:=missing_fields||jsonb_build_array(jsonb_build_object(
+      'code','missing_target','path','/choice_set/targets','scope_id',c.id));
+  end if;
+  if f.scenario_mode='target_lines' and (
+       exists(select 1 from biz.ppl_choice_set_targets t
+               where t.choice_set_revision_id=c.id
+                 and (t.weight is null or t.weight<=0)) or
+       (select coalesce(sum(t.weight),0) from biz.ppl_choice_set_targets t
+         where t.choice_set_revision_id=c.id)<>1) then
+    missing_fields:=missing_fields||jsonb_build_array(jsonb_build_object(
+      'code','missing_target','path','/choice_set/targets/weight','scope_id',c.id));
+  elsif f.scenario_mode='direct_campaign_contribution' and exists(
+    select 1 from biz.ppl_choice_set_targets t
+     where t.choice_set_revision_id=c.id and t.weight is not null) then
+    missing_fields:=missing_fields||jsonb_build_array(jsonb_build_object(
+      'code','missing_target','path','/choice_set/targets/weight','scope_id',c.id));
+  end if;
+  if not exists(select 1 from biz.ppl_offer_deliverables
+                where offer_revision_id=o.id) then
+    missing_fields:=missing_fields||jsonb_build_array(jsonb_build_object(
+      'code','missing_deliverable','path','/offers/deliverables','scope_id',o.id));
+  end if;
+  for missing_code in select x from unnest(array[
+      'inventory_available','timing_operationally_usable','regulatory_approved',
+      'target_audience_fit','price_promotion_compatible',
+      'competing_promotion_clear','category_exclusivity_clear',
+      'required_deliverables_complete','make_good_refund_adequate',
+      'outcome_measurable']) x
+    where not exists(select 1 from biz.ppl_offer_constraint_facts q
+                     where q.offer_revision_id=o.id and q.constraint_code=x)
+    order by x loop
+    missing_fields:=missing_fields||jsonb_build_array(jsonb_build_object(
+      'code','missing_constraint','path','/constraints/'||missing_code,
+      'scope_id',o.id));
+  end loop;
+  select exists(select 1 from biz.ppl_offer_constraint_facts
+                where offer_revision_id=o.id and value='fail'),
+         exists(select 1 from biz.ppl_offer_constraint_facts
+                where offer_revision_id=o.id and value='unknown')
+    into hard_failed,hard_unknown;
+  if hard_failed then reason_codes:=array_append(reason_codes,'hard_constraint_failed'); end if;
+  if hard_unknown then reason_codes:=array_append(reason_codes,'hard_constraint_unknown'); end if;
+  if jsonb_array_length(missing_fields)>0 then
+    reason_codes:=array_append(reason_codes,'missing_critical_term');
+  end if;
+
+  if s.id is null then
+    missing_fields:=missing_fields||jsonb_build_array(jsonb_build_object(
+      'code','missing_scenario','path','/scenarios','scope_id',o.id));
+    reason_codes:=array_append(reason_codes,'missing_critical_term');
+  end if;
+
+  select count(*) into baseline_count from decision.manual_scenario_baselines
+   where scenario_set_id=s.id;
+  select count(*) into value_count from decision.manual_scenario_values v
+   join decision.manual_scenario_baselines b on b.id=v.baseline_id
+   where b.scenario_set_id=s.id;
+  if s.scenario_mode<>f.scenario_mode or
+     (s.scenario_mode='target_lines' and baseline_count<>target_count) or
+     (s.scenario_mode='direct_campaign_contribution' and baseline_count<>1) or
+     value_count<>baseline_count*3 or exists(
+       select 1 from decision.manual_scenario_baselines b
+       left join decision.formula_commission_rules r
+         on r.id=b.formula_rule_id and r.formula_version_id=f.id
+       where b.scenario_set_id=s.id and
+        ((s.scenario_mode='target_lines' and
+          (b.target_id is null or r.id is null or not exists(
+            select 1 from biz.ppl_choice_set_targets t
+             where t.id=b.target_id and t.choice_set_revision_id=c.id))) or
+         (s.scenario_mode='direct_campaign_contribution' and
+          (b.target_id is not null or b.formula_rule_id is not null)))) or exists(
+       select 1 from decision.manual_scenario_baselines b
+       join decision.manual_scenario_values d
+         on d.baseline_id=b.id and d.scenario='downside'
+       join decision.manual_scenario_values m
+         on m.baseline_id=b.id and m.scenario='base'
+       join decision.manual_scenario_values u
+         on u.baseline_id=b.id and u.scenario='upside'
+       where b.scenario_set_id=s.id and (d.value>m.value or m.value>u.value)) then
+    reason_codes:=array_append(reason_codes,'invalid_scenario');
+    missing_fields:=missing_fields||jsonb_build_array(jsonb_build_object(
+      'code','missing_scenario','path','/scenarios','scope_id',s.id));
+  end if;
+
+  foreach scenario_name in array array['downside','base','upside'] loop
+    contribution:=null;
+    threshold_contribution:=null;
+    if s.id is not null and not ('invalid_scenario'=any(reason_codes)) then
+      select sum(decision._ppl_round(
+                   g.amount,g.final_money_scale,g.rounding_mode)),
+             sum(case g.threshold_basis when 'pre_round' then g.amount
+                 else decision._ppl_round(
+                   g.amount,g.final_money_scale,g.rounding_mode) end)
+        into contribution,threshold_contribution
+        from (
+          select r.id,r.final_money_scale,r.rounding_mode,r.threshold_basis,
+            case r.rounding_point
+              when 'per_line' then sum(decision._ppl_round(
+                case r.formula_kind
+                  when 'linear_rate' then v.value*r.rate
+                  when 'per_settled_unit' then
+                    v.value*r.contribution_per_unit
+                  when 'direct_campaign_contribution' then v.value end,
+                r.scale,r.rounding_mode))
+              when 'final_only' then decision._ppl_round(sum(
+                case r.formula_kind
+                  when 'linear_rate' then v.value*r.rate
+                  when 'per_settled_unit' then
+                    v.value*r.contribution_per_unit
+                  when 'direct_campaign_contribution' then v.value end),
+                r.scale,r.rounding_mode) end amount
+          from decision.manual_scenario_baselines b
+          join decision.manual_scenario_values v
+            on v.baseline_id=b.id and v.scenario=scenario_name
+          join decision.formula_commission_rules r on
+            (r.id=b.formula_rule_id or
+             (b.formula_rule_id is null and r.formula_version_id=f.id and
+              r.formula_kind='direct_campaign_contribution'))
+           and r.formula_version_id=f.id
+          where b.scenario_set_id=s.id
+          group by r.id,r.final_money_scale,r.rounding_mode,r.rounding_point,
+                   r.scale,r.threshold_basis
+        ) g;
+    end if;
+    if scenario_name='downside' then
+      downside_contribution:=contribution;
+      threshold_downside_contribution:=threshold_contribution;
+    elsif scenario_name='base' then
+      base_contribution:=contribution;
+      threshold_base_contribution:=threshold_contribution;
+    else
+      upside_contribution:=contribution;
+      threshold_upside_contribution:=threshold_contribution;
+    end if;
+  end loop;
+
+  if o.quoted_base_amount is not null and o.nonrecoverable_vat_amount is not null
+     and o.agency_fee is not null and o.production_cost is not null and
+     o.other_cost is not null then
+    non_quote:=o.nonrecoverable_vat_amount+o.agency_fee+
+               o.production_cost+o.other_cost;
+    all_in:=o.quoted_base_amount+non_quote;
+  end if;
+  if all_in is not null and downside_contribution is not null and
+     base_contribution is not null and upside_contribution is not null and
+     threshold_downside_contribution is not null and
+     threshold_base_contribution is not null and
+     threshold_upside_contribution is not null then
+    downside_profit:=downside_contribution-all_in;
+    base_profit:=base_contribution-all_in;
+    upside_profit:=upside_contribution-all_in;
+    downside_loss:=greatest(0,-downside_profit);
+    required_contribution:=all_in;
+    quote_ceiling:=greatest(0,downside_contribution-non_quote-
+                              coalesce(p.risk_reserve_amount,0));
+    threshold_downside_loss:=greatest(
+      0,all_in-threshold_downside_contribution);
+    threshold_quote_ceiling:=greatest(
+      0,threshold_downside_contribution-non_quote-
+        coalesce(p.risk_reserve_amount,0));
+  end if;
+
+  if s.id is not null then
+    select count(distinct (r.formula_kind,r.rate,r.contribution_per_unit)),
+           min(r.formula_kind),min(r.rate),min(r.contribution_per_unit)
+      into denominator_count,denominator_kind,denominator_rate,denominator_units
+      from decision.manual_scenario_baselines b
+      join decision.formula_commission_rules r on
+        (r.id=b.formula_rule_id or
+         (b.formula_rule_id is null and r.formula_version_id=f.id and
+          r.formula_kind='direct_campaign_contribution'))
+       and r.formula_version_id=f.id
+     where b.scenario_set_id=s.id;
+    if all_in is not null and denominator_count=1 and
+       denominator_kind='linear_rate' and denominator_rate>0 then
+      break_even_sales:=all_in/denominator_rate;
+    elsif all_in is not null and denominator_count=1 and
+          denominator_kind='per_settled_unit' and denominator_units>0 then
+      break_even_units:=case
+        when (select min(break_even_unit_rounding)
+                from decision.formula_commission_rules
+               where formula_version_id=f.id)='ceil'
+          then ceil(all_in/denominator_units)
+        else decision._ppl_round(all_in/denominator_units,0,
+          (select min(break_even_unit_rounding)
+             from decision.formula_commission_rules
+            where formula_version_id=f.id)) end;
+    elsif denominator_count>1 then
+      reason_codes:=array_append(reason_codes,'mixed_denominators');
+      missing_fields:=missing_fields||jsonb_build_array(jsonb_build_object(
+        'code','missing_denominator','path','/formula/rules','scope_id',f.id));
+    else
+      reason_codes:=array_append(reason_codes,'denominator_unavailable');
+    end if;
+  end if;
+
+  select min(v) into effective_choice_cap from unnest(array[
+    c.choice_set_budget_amount,p.choice_set_budget_amount]) v where v is not null;
+  select min(v) into effective_downside_cap from unnest(array[
+    c.downside_limit_amount,p.downside_limit_amount]) v where v is not null;
+  select * into choice_spend,month_spend,experimental_spend
+    from decision.booking_spend_as_of(c.choice_set_id,p.business_timezone,p_cutoff);
+  choice_exceeded:=all_in is not null and effective_choice_cap is not null and
+                   choice_spend+all_in>effective_choice_cap;
+  month_exceeded:=all_in is not null and p.monthly_budget_amount is not null and
+                  month_spend+all_in>p.monthly_budget_amount;
+  experimental_exceeded:=all_in is not null and
+    p.experimental_budget_amount is not null and
+    experimental_spend+all_in>p.experimental_budget_amount;
+  downside_exceeded:=threshold_downside_loss is not null and
+    effective_downside_cap is not null and
+    threshold_downside_loss>effective_downside_cap;
+  if choice_exceeded then reason_codes:=array_append(reason_codes,'choice_budget_exceeded'); end if;
+  if month_exceeded then reason_codes:=array_append(reason_codes,'monthly_budget_exceeded'); end if;
+  if p.experimental_budget_amount is null then
+    reason_codes:=array_append(reason_codes,'experimental_budget_unavailable');
+  elsif experimental_exceeded then
+    reason_codes:=array_append(reason_codes,'experimental_budget_exceeded');
+  end if;
+  if downside_exceeded then reason_codes:=array_append(reason_codes,'downside_cap_exceeded'); end if;
+  if threshold_quote_ceiling is not null and
+     o.quoted_base_amount>threshold_quote_ceiling then
+    reason_codes:=array_append(reason_codes,'quote_above_ceiling');
+  end if;
+  if not p.manual_buy_allowed then reason_codes:=array_append(reason_codes,'manual_buy_disabled'); end if;
+
+  calculation_available:=all_in is not null and downside_contribution is not null
+    and base_contribution is not null and upside_contribution is not null
+    and threshold_downside_contribution is not null
+    and threshold_base_contribution is not null
+    and threshold_upside_contribution is not null
+    and not hard_failed and not hard_unknown
+    and not ('missing_critical_term'=any(reason_codes))
+    and not ('unsupported_objective'=any(reason_codes))
+    and not ('offer_expired'=any(reason_codes))
+    and not ('offer_withdrawn'=any(reason_codes));
+  if calculation_available then reason_codes:=array_append(reason_codes,'calculation_available'); end if;
+  facts:=jsonb_build_object(
+    'calculation_available',calculation_available,
+    'hard_constraint_failed',hard_failed,'hard_constraint_unknown',hard_unknown,
+    'missing_critical_term','missing_critical_term'=any(reason_codes),
+    'offer_expired','offer_expired'=any(reason_codes),
+    'offer_withdrawn','offer_withdrawn'=any(reason_codes),
+    'unsupported_objective','unsupported_objective'=any(reason_codes),
+    'invalid_vat','invalid_vat'=any(reason_codes),
+    'invalid_scenario','invalid_scenario'=any(reason_codes),
+    'mixed_denominators','mixed_denominators'=any(reason_codes),
+    'denominator_unavailable','denominator_unavailable'=any(reason_codes),
+    'choice_budget_exceeded',choice_exceeded,
+    'monthly_budget_exceeded',month_exceeded,
+    'experimental_budget_unavailable',p.experimental_budget_amount is null,
+    'experimental_budget_exceeded',experimental_exceeded,
+    'downside_cap_exceeded',downside_exceeded,
+    'quote_above_ceiling',threshold_quote_ceiling is not null and
+      o.quoted_base_amount>threshold_quote_ceiling,
+    'manual_buy_disabled',not p.manual_buy_allowed,
+    'no_quote_curable_path',threshold_quote_ceiling is null or
+      threshold_quote_ceiling<=0,
+    'all_in_cost',to_jsonb(all_in),
+    'downside_loss',to_jsonb(threshold_downside_loss),
+    'effective_downside_limit',to_jsonb(effective_downside_cap),
+    'candidate_commitment',to_jsonb(all_in),
+    'choice_spend',to_jsonb(choice_spend),'choice_budget',to_jsonb(effective_choice_cap),
+    'monthly_spend',to_jsonb(month_spend),'monthly_budget',to_jsonb(p.monthly_budget_amount),
+    'experimental_spend',to_jsonb(experimental_spend),
+    'experimental_budget',to_jsonb(p.experimental_budget_amount),
+    'quoted_base_amount',to_jsonb(o.quoted_base_amount),
+    'scenario_based_quote_ceiling',to_jsonb(threshold_quote_ceiling));
+  action_value:=decision._ppl_select_action(p.id,facts);
+  if action_value='BUY' and (not p.manual_buy_allowed or not calculation_available or
+      'unsupported_objective'=any(reason_codes) or choice_exceeded or
+      month_exceeded or downside_exceeded) then
+    perform app.raise_ppl_error(
+      'PPL_POLICY_INACTIVE','BUY 규칙이 고정 안전 조건과 충돌합니다.',null);
+  end if;
+  if action_value='TEST' and (not p.pilot_booking_allowed or
+      not c.experimental_allowed or p.experimental_budget_amount is null or
+      not calculation_available or 'unsupported_objective'=any(reason_codes) or
+      choice_exceeded or month_exceeded or
+      experimental_exceeded or downside_exceeded) then
+    perform app.raise_ppl_error(
+      'PPL_POLICY_INACTIVE','TEST 규칙이 고정 안전 조건과 충돌합니다.',null);
+  end if;
+  if action_value='NEGOTIATE' and
+     (threshold_quote_ceiling is null or threshold_quote_ceiling<=0) then
+    perform app.raise_ppl_error(
+      'PPL_POLICY_INACTIVE','NEGOTIATE에는 양수 견적 상한이 필요합니다.',null);
+  end if;
+
+  reason_codes:=decision.sorted_unique_text_array(reason_codes);
+  select coalesce(jsonb_agg(x order by x->>'code',x->>'path',
+    coalesce((x->>'scope_id')::bigint,0)),'[]'::jsonb)
+    into missing_fields from jsonb_array_elements(missing_fields) x;
+  return jsonb_build_object(
+    'option_id',p_option_id,'offer_revision_id',o.id,'scenario_set_id',s.id,
+    'quoted_base_amount',o.quoted_base_amount,
+    'nonrecoverable_vat_amount',o.nonrecoverable_vat_amount,
+    'agency_fee',o.agency_fee,'production_cost',o.production_cost,
+    'other_cost',o.other_cost,'all_in_cost',all_in,
+    'downside_contribution',downside_contribution,
+    'base_contribution',base_contribution,'upside_contribution',upside_contribution,
+    'downside_profit',downside_profit,'base_profit',base_profit,
+    'upside_profit',upside_profit,'downside_loss',downside_loss,
+    'policy_downside_loss',threshold_downside_loss,
+    'required_contribution_to_break_even',required_contribution,
+    'break_even_incremental_settled_sales',break_even_sales,
+    'break_even_incremental_settled_units',break_even_units,
+    'scenario_based_quote_ceiling',quote_ceiling,
+    'policy_scenario_based_quote_ceiling',threshold_quote_ceiling,
+    'manual_policy_action',action_value,'reason_codes',to_jsonb(reason_codes),
+    'missing_fields',missing_fields,'probability_of_profit',null,
+    'quantile_low',null,'quantile_high',null);
+end $$;
+
+create function decision._ppl_decimal_text(p_value numeric) returns text
+language sql immutable set search_path=pg_catalog,pg_temp as $$
+  select case when p_value is null then null
+    when position('.' in p_value::text)=0 then p_value::text
+    else coalesce(nullif(rtrim(rtrim(p_value::text,'0'),'.'),'-0'),'0') end
+$$;
+
+create function decision._ppl_offer_item(p_offer_evaluation_id bigint)
+returns jsonb language sql stable security definer
+set search_path=decision,biz,pg_catalog,pg_temp as $$
+  select jsonb_build_object(
+    'offer_evaluation_id',e.id,'option_id',e.option_id,'option_key',o.option_key,
+    'offer_revision_id',e.offer_revision_id,'scenario_set_id',e.scenario_set_id,
+    'quoted_base_amount',decision._ppl_decimal_text(e.quoted_base_amount),
+    'nonrecoverable_vat_amount',decision._ppl_decimal_text(e.nonrecoverable_vat_amount),
+    'agency_fee',decision._ppl_decimal_text(e.agency_fee),
+    'production_cost',decision._ppl_decimal_text(e.production_cost),
+    'other_cost',decision._ppl_decimal_text(e.other_cost),
+    'all_in_cost',decision._ppl_decimal_text(e.all_in_cost),
+    'downside_contribution',decision._ppl_decimal_text(e.downside_contribution),
+    'base_contribution',decision._ppl_decimal_text(e.base_contribution),
+    'upside_contribution',decision._ppl_decimal_text(e.upside_contribution),
+    'downside_profit',decision._ppl_decimal_text(e.downside_profit),
+    'base_profit',decision._ppl_decimal_text(e.base_profit),
+    'upside_profit',decision._ppl_decimal_text(e.upside_profit),
+    'downside_loss',decision._ppl_decimal_text(e.downside_loss),
+    'required_contribution_to_break_even',
+      decision._ppl_decimal_text(e.required_contribution_to_break_even),
+    'break_even_incremental_settled_sales',
+      decision._ppl_decimal_text(e.break_even_incremental_settled_sales),
+    'break_even_incremental_settled_units',
+      decision._ppl_decimal_text(e.break_even_incremental_settled_units),
+    'scenario_based_quote_ceiling',
+      decision._ppl_decimal_text(e.scenario_based_quote_ceiling),
+    'manual_policy_action',e.manual_policy_action,'reason_codes',to_jsonb(e.reason_codes),
+    'missing_fields',e.missing_fields,'probability_of_profit',null,
+    'quantile_low',null,'quantile_high',null,
+    'created_at',to_char(e.created_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))
+  from decision.offer_evaluations e
+  join biz.ppl_offer_options o on o.id=e.option_id
+  where e.id=p_offer_evaluation_id
+$$;
+
+create function decision._ppl_build_snapshot(
+  p_cutoff timestamptz,
+  p_choice_set jsonb,p_vendor jsonb,p_targets jsonb,p_offers jsonb,
+  p_constraints jsonb,p_deliverables jsonb,p_formula jsonb,p_risk_policy jsonb,
+  p_activation jsonb,p_scenarios jsonb,p_booked_spend jsonb,p_results jsonb
+) returns table(input_snapshot jsonb,snapshot_sha256 text)
+language sql stable security definer
+set search_path=app,pg_catalog,pg_temp as $$
+  with built(value) as (values(jsonb_build_object(
+    'contract_version','ppl-offer-api-v1',
+    'snapshot_hash_contract','pg-jsonb-text-v1',
+    'decision_cutoff_at',to_char(p_cutoff at time zone 'UTC',
+      'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+    'choice_set',p_choice_set,'vendor',p_vendor,'targets',p_targets,
+    'offers',p_offers,'constraints',p_constraints,
+    'deliverables',p_deliverables,'formula',p_formula,
+    'risk_policy',p_risk_policy,'activation',p_activation,
+    'scenarios',p_scenarios,'booked_spend',p_booked_spend,
+    'results',p_results)))
+  select value,
+    encode(public.digest(convert_to(value::text,'UTF8'),'sha256'),'hex')
+  from built
+$$;
+
+create function decision._seal_ppl_offer_evaluation_at(
+  p_choice_set_id bigint,
+  p_choice_set_revision_id bigint,
+  p_cutoff timestamptz,
+  p_actor uuid
+) returns jsonb
+language plpgsql security definer
+set search_path=decision,biz,app,trust,pg_catalog,pg_temp as $$
+declare choice_identity biz.ppl_choice_sets%rowtype;
+        choice_revision biz.ppl_choice_set_revisions%rowtype;
+        vendor_revision biz.vendor_revisions%rowtype;
+        activation decision.policy_pair_activation_events%rowtype;
+        formula decision.formula_versions%rowtype;
+        risk decision.risk_policies%rowtype;
+        offer_row record; scenario_row decision.manual_scenario_sets%rowtype;
+        calculation jsonb; results jsonb:='[]'::jsonb;
+        targets_json jsonb; offers_json jsonb; constraints_json jsonb;
+        deliverables_json jsonb; formula_json jsonb; risk_json jsonb;
+        scenarios_json jsonb; booked_spend jsonb; snapshot jsonb;
+        snapshot_hash text; batch_id bigint; evaluation_id bigint;
+        result_row jsonb; item_json jsonb; items jsonb;
+        choice_spend numeric; month_spend numeric; experimental_spend numeric;
+        approval_count integer; offer_count integer; trust_id bigint;
+        trust_content_hash text; trust_chain_hash text; trust_created timestamptz;
+        booking_content_hash text; booking_chain_hash text;
+begin
+  if p_cutoff is null or p_actor is null then
+    perform app.raise_ppl_error(
+      'PPL_INVALID_TYPE','봉인 시각과 행위자는 필수입니다.',null);
+  end if;
+  perform pg_advisory_xact_lock(
+    hashtextextended('ppl-evaluation:choice:'||p_choice_set_id::text,0));
+  select * into choice_identity from biz.ppl_choice_sets
+   where id=p_choice_set_id for update;
+  if not found then
+    perform app.raise_ppl_error(
+      'PPL_NOT_FOUND','선택 묶음을 찾을 수 없습니다.','/body/choice_set_id');
+  end if;
+  select * into choice_revision
+    from decision.choice_revision_as_of(p_choice_set_id,p_cutoff);
+  if choice_revision.id is distinct from p_choice_set_revision_id then
+    perform app.raise_ppl_error(
+      'PPL_STALE_HEAD','봉인 시점의 선택 개정이 일치하지 않습니다.',
+      '/body/choice_set_revision_id');
+  end if;
+  select * into vendor_revision
+    from decision.vendor_revision_as_of(choice_identity.vendor_id,p_cutoff);
+  if vendor_revision.id is null or not vendor_revision.active then
+    perform app.raise_ppl_error(
+      'PPL_MISSING_INFO','봉인 시점의 활성 공급자 개정이 없습니다.',null);
+  end if;
+
+  select * into activation
+    from decision.approved_policy_activation_as_of(p_cutoff);
+  if activation.id is null then
+    perform app.raise_ppl_error(
+      'PPL_POLICY_INACTIVE','현재 승인된 수식/위험 정책 묶음이 없습니다.',null);
+  end if;
+  perform pg_advisory_xact_lock(
+    hashtextextended('ppl-policy-activation:'||activation.id::text,0));
+  perform 1 from decision.policy_pair_activation_events
+   where id=activation.id for update;
+  select * into formula from decision.formula_versions
+   where id=activation.formula_version_id
+     and rule_set_sha256=activation.formula_rule_set_sha256;
+  select * into risk from decision.risk_policies
+   where id=activation.risk_policy_id
+     and policy_sha256=activation.risk_policy_sha256;
+  if formula.id is null or risk.id is null then
+    perform app.raise_ppl_error(
+      'PPL_POLICY_INACTIVE','활성 정책 다이제스트가 일치하지 않습니다.',null);
+  end if;
+  perform 1 from decision.formula_approvals a
+    join app.members m on m.user_id=a.approved_by
+   where a.formula_version_id=formula.id
+     and a.rule_set_sha256=formula.rule_set_sha256
+     and m.active and m.role='owner' for share of a,m;
+  select count(distinct a.approved_by) into approval_count
+    from decision.formula_approvals a
+    join app.members m on m.user_id=a.approved_by
+   where a.formula_version_id=formula.id
+     and a.rule_set_sha256=formula.rule_set_sha256
+     and m.active and m.role='owner';
+  if approval_count<>2 then
+    perform app.raise_ppl_error(
+      'PPL_POLICY_INACTIVE','수식 정책의 현재 소유자 승인이 두 개가 아닙니다.',null);
+  end if;
+  perform 1 from decision.risk_policy_approvals a
+    join app.members m on m.user_id=a.approved_by
+   where a.risk_policy_id=risk.id and a.policy_sha256=risk.policy_sha256
+     and m.active and m.role='owner' for share of a,m;
+  select count(distinct a.approved_by) into approval_count
+    from decision.risk_policy_approvals a
+    join app.members m on m.user_id=a.approved_by
+   where a.risk_policy_id=risk.id and a.policy_sha256=risk.policy_sha256
+     and m.active and m.role='owner';
+  if approval_count<>2 then
+    perform app.raise_ppl_error(
+      'PPL_POLICY_INACTIVE','위험 정책의 현재 소유자 승인이 두 개가 아닙니다.',null);
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended(
+    'ppl-booking:policy:'||risk.id::text||':month:'||
+    to_char(p_cutoff at time zone risk.business_timezone,'YYYY-MM'),0));
+
+  select count(*) into offer_count
+    from biz.ppl_offer_options x
+    join lateral decision.offer_revision_as_of(x.id,p_cutoff) r on true
+   where x.choice_set_id=p_choice_set_id;
+  if offer_count>50 then
+    perform app.raise_ppl_error(
+      'PPL_PAYLOAD_LIMIT','한 번에 봉인할 제안은 최대 50개입니다.',null);
+  end if;
+  for offer_row in
+    select x.id option_id,x.option_key,r.id offer_revision_id
+      from biz.ppl_offer_options x
+      join lateral decision.offer_revision_as_of(x.id,p_cutoff) r on true
+     where x.choice_set_id=p_choice_set_id
+     order by x.option_key,r.id
+  loop
+    select * into scenario_row from decision.scenario_set_as_of(
+      offer_row.offer_revision_id,formula.id,p_cutoff);
+    calculation:=decision._ppl_calculate_offer(
+      choice_revision.id,offer_row.option_id,offer_row.offer_revision_id,
+      formula.id,risk.id,
+      scenario_row.id,p_cutoff)||jsonb_build_object('option_key',offer_row.option_key);
+    results:=results||jsonb_build_array(calculation);
+  end loop;
+
+  select coalesce(jsonb_agg(to_jsonb(t) order by t.id),'[]'::jsonb)
+    into targets_json from biz.ppl_choice_set_targets t
+   where t.choice_set_revision_id=choice_revision.id;
+  select coalesce(jsonb_agg(q.item order by q.option_key,q.offer_revision_id),
+    '[]'::jsonb) into offers_json from (
+      select to_jsonb(r)||jsonb_build_object(
+        'option_id',x.id,'option_key',x.option_key) item,
+        x.option_key,r.id offer_revision_id
+        from biz.ppl_offer_options x
+        join lateral decision.offer_revision_as_of(x.id,p_cutoff) r on true
+       where x.choice_set_id=p_choice_set_id) q;
+  select coalesce(jsonb_agg(to_jsonb(q) order by q.offer_revision_id,
+    q.constraint_code,q.scope_type,coalesce(q.target_id,q.deliverable_id,0),q.id),
+    '[]'::jsonb) into constraints_json
+    from biz.ppl_offer_constraint_facts q
+   where q.offer_revision_id in (
+    select r.id from biz.ppl_offer_options x
+    join lateral decision.offer_revision_as_of(x.id,p_cutoff) r on true
+    where x.choice_set_id=p_choice_set_id);
+  select coalesce(jsonb_agg(to_jsonb(d) order by d.offer_revision_id,d.client_ref,d.id),
+    '[]'::jsonb) into deliverables_json
+    from biz.ppl_offer_deliverables d
+   where d.offer_revision_id in (
+    select r.id from biz.ppl_offer_options x
+    join lateral decision.offer_revision_as_of(x.id,p_cutoff) r on true
+    where x.choice_set_id=p_choice_set_id);
+  formula_json:=jsonb_build_object('version',to_jsonb(formula),
+    'rules',coalesce((select jsonb_agg(to_jsonb(r) order by r.rule_key,r.id)
+      from decision.formula_commission_rules r
+      where r.formula_version_id=formula.id),'[]'::jsonb),
+    'approvals',coalesce((select jsonb_agg(to_jsonb(a) order by a.approved_by,a.id)
+      from decision.formula_approvals a
+      where a.formula_version_id=formula.id
+        and a.rule_set_sha256=formula.rule_set_sha256),'[]'::jsonb));
+  risk_json:=jsonb_build_object('policy',to_jsonb(risk),
+    'rules',coalesce((select jsonb_agg(to_jsonb(r) order by r.precedence,r.id)
+      from decision.risk_action_rules r where r.risk_policy_id=risk.id),'[]'::jsonb),
+    'approvals',coalesce((select jsonb_agg(to_jsonb(a) order by a.approved_by,a.id)
+      from decision.risk_policy_approvals a where a.risk_policy_id=risk.id
+        and a.policy_sha256=risk.policy_sha256),'[]'::jsonb));
+  select coalesce(jsonb_agg(jsonb_build_object(
+      'set',to_jsonb(s),
+      'baselines',coalesce((select jsonb_agg(to_jsonb(b) order by
+        b.target_id nulls last,b.formula_rule_id nulls last,b.client_ref,b.id)
+        from decision.manual_scenario_baselines b where b.scenario_set_id=s.id),
+        '[]'::jsonb),
+      'values',coalesce((select jsonb_agg(to_jsonb(v) order by v.baseline_id,
+        case v.scenario when 'downside' then 1 when 'base' then 2 else 3 end,v.id)
+        from decision.manual_scenario_values v
+        join decision.manual_scenario_baselines b on b.id=v.baseline_id
+        where b.scenario_set_id=s.id),'[]'::jsonb))
+      order by s.offer_revision_id,s.id),'[]'::jsonb) into scenarios_json
+    from decision.manual_scenario_sets s
+   where s.id in (select (x->>'scenario_set_id')::bigint
+                  from jsonb_array_elements(results) x);
+  select * into choice_spend,month_spend,experimental_spend
+    from decision.booking_spend_as_of(
+      p_choice_set_id,risk.business_timezone,p_cutoff);
+  booked_spend:=jsonb_build_object(
+    'choice_set_spend',choice_spend,'monthly_spend',month_spend,
+    'experimental_spend',experimental_spend,
+    'business_timezone',risk.business_timezone,
+    'business_month',to_char(date_trunc('month',p_cutoff at time zone
+      risk.business_timezone),'YYYY-MM-DD'),
+    'bookings',coalesce((select jsonb_agg(to_jsonb(k) order by k.booked_at,k.id)
+      from biz.ppl_bookings k where k.active and k.booked_at<=p_cutoff and
+       (k.choice_set_id=p_choice_set_id or k.business_month=date_trunc(
+         'month',p_cutoff at time zone risk.business_timezone)::date)),'[]'::jsonb));
+  select b.input_snapshot,b.snapshot_sha256 into snapshot,snapshot_hash
+    from decision._ppl_build_snapshot(
+      p_cutoff,
+      jsonb_build_object('identity',to_jsonb(choice_identity),
+        'revision',to_jsonb(choice_revision)),
+      jsonb_build_object('identity',(select to_jsonb(v) from biz.vendors v
+        where v.id=choice_identity.vendor_id),'revision',to_jsonb(vendor_revision)),
+      targets_json,offers_json,constraints_json,deliverables_json,
+      formula_json,risk_json,to_jsonb(activation),scenarios_json,
+      booked_spend,results) b;
+  for result_row in select value from jsonb_array_elements(results) loop
+    if ((result_row->>'scenario_set_id' is null) is distinct from
+          (result_row->'missing_fields' @>
+            '[{"code":"missing_scenario"}]'::jsonb)) or
+       (result_row->>'scenario_set_id' is null and
+          (result_row->>'manual_policy_action'<>'NEEDS_INFO' or
+           not (result_row->'reason_codes' @>
+             '["missing_critical_term"]'::jsonb))) then
+      perform app.raise_ppl_error(
+        'PPL_POLICY_INACTIVE',
+        '시나리오 부재 결과가 NEEDS_INFO 불변식과 일치하지 않습니다.',null);
+    end if;
+  end loop;
+  insert into decision.evaluation_batches(choice_set_id,choice_set_revision_id,
+    formula_version_id,risk_policy_id,policy_activation_id,decision_cutoff_at,
+    input_snapshot,snapshot_sha256,created_by)
+  values(p_choice_set_id,choice_revision.id,formula.id,risk.id,activation.id,
+    p_cutoff,snapshot,snapshot_hash,p_actor) returning id into batch_id;
+  for result_row in select value from jsonb_array_elements(results) loop
+    insert into decision.offer_evaluations(evaluation_batch_id,option_id,
+      offer_revision_id,scenario_set_id,quoted_base_amount,
+      nonrecoverable_vat_amount,agency_fee,production_cost,other_cost,all_in_cost,
+      downside_contribution,base_contribution,upside_contribution,
+      downside_profit,base_profit,upside_profit,downside_loss,
+      policy_downside_loss,
+      required_contribution_to_break_even,break_even_incremental_settled_sales,
+      break_even_incremental_settled_units,scenario_based_quote_ceiling,
+      policy_scenario_based_quote_ceiling,
+      manual_policy_action,reason_codes,missing_fields,probability_of_profit,
+      quantile_low,quantile_high)
+    values(batch_id,(result_row->>'option_id')::bigint,
+      (result_row->>'offer_revision_id')::bigint,
+      (result_row->>'scenario_set_id')::bigint,
+      (result_row->>'quoted_base_amount')::numeric,
+      (result_row->>'nonrecoverable_vat_amount')::numeric,
+      (result_row->>'agency_fee')::numeric,(result_row->>'production_cost')::numeric,
+      (result_row->>'other_cost')::numeric,(result_row->>'all_in_cost')::numeric,
+      (result_row->>'downside_contribution')::numeric,
+      (result_row->>'base_contribution')::numeric,
+      (result_row->>'upside_contribution')::numeric,
+      (result_row->>'downside_profit')::numeric,(result_row->>'base_profit')::numeric,
+      (result_row->>'upside_profit')::numeric,(result_row->>'downside_loss')::numeric,
+      (result_row->>'policy_downside_loss')::numeric,
+      (result_row->>'required_contribution_to_break_even')::numeric,
+      (result_row->>'break_even_incremental_settled_sales')::numeric,
+      (result_row->>'break_even_incremental_settled_units')::numeric,
+      (result_row->>'scenario_based_quote_ceiling')::numeric,
+      (result_row->>'policy_scenario_based_quote_ceiling')::numeric,
+      result_row->>'manual_policy_action',array(select jsonb_array_elements_text(
+        result_row->'reason_codes')),result_row->'missing_fields',null,null,null)
+    returning id into evaluation_id;
+  end loop;
+
+  insert into decision.evaluation_evidence_items(evaluation_batch_id,section,kind,
+    revision_id,scope_id,code,value_text,source_ref,confirmed_by_member,
+    confirmed_at,created_at)
+  values(batch_id,'input_bindings','vendor_revision',vendor_revision.id,
+    choice_identity.vendor_id,null,vendor_revision.name_ko,vendor_revision.source_ref,
+    true,vendor_revision.created_at,p_cutoff),
+    (batch_id,'input_bindings','choice_set_revision',choice_revision.id,
+    p_choice_set_id,null,choice_revision.title,choice_revision.source_ref,
+    true,choice_revision.created_at,p_cutoff);
+  insert into decision.evaluation_evidence_items(evaluation_batch_id,section,kind,
+    revision_id,scope_id,code,value_text,source_ref,confirmed_by_member,
+    confirmed_at,created_at)
+  select batch_id,'input_bindings','offer_revision',r.id,x.id,x.option_key,
+    r.state,r.source_ref,true,r.created_at,p_cutoff
+    from biz.ppl_offer_options x
+    join lateral decision.offer_revision_as_of(x.id,p_cutoff) r on true
+   where x.choice_set_id=p_choice_set_id;
+  insert into decision.evaluation_evidence_items(evaluation_batch_id,section,kind,
+    scope_id,code,value_text,source_ref,confirmed_by_member,confirmed_at,created_at)
+  select batch_id,'input_bindings','target',t.id,t.client_ref,
+    coalesce(t.slot_id::text,t.window_label),t.source_ref,true,t.created_at,p_cutoff
+    from biz.ppl_choice_set_targets t where t.choice_set_revision_id=choice_revision.id
+  union all
+  select batch_id,'input_bindings','deliverable',d.id,d.client_ref,
+    d.integration_level,null,true,d.created_at,p_cutoff
+    from biz.ppl_offer_deliverables d
+   where d.offer_revision_id in (select (x->>'offer_revision_id')::bigint
+                                 from jsonb_array_elements(results) x);
+  insert into decision.evaluation_evidence_items(evaluation_batch_id,section,kind,
+    scope_id,code,value_text,source_ref,confirmed_by_member,confirmed_at,created_at)
+  select batch_id,'constraints','constraint',q.id,q.constraint_code,q.value,
+    q.source_ref,true,q.confirmed_at,p_cutoff
+    from biz.ppl_offer_constraint_facts q
+   where q.offer_revision_id in (select (x->>'offer_revision_id')::bigint
+                                 from jsonb_array_elements(results) x);
+  insert into decision.evaluation_evidence_items(evaluation_batch_id,section,kind,
+    scope_id,code,value_text,confirmed_by_member,confirmed_at,created_at)
+  select batch_id,'scenarios','formula_rule',r.id,r.rule_key,r.formula_kind,
+    true,r.created_at,p_cutoff from decision.formula_commission_rules r
+   where r.formula_version_id=formula.id
+  union all
+  select batch_id,'scenarios','risk_policy',risk.id,risk.version_label,
+    risk.policy_sha256,true,risk.created_at,p_cutoff
+  union all
+  select batch_id,'scenarios','scenario_baseline',b.id,b.client_ref,
+    b.metric_code,true,b.created_at,p_cutoff
+    from decision.manual_scenario_baselines b
+   where b.scenario_set_id in (select (x->>'scenario_set_id')::bigint
+                               from jsonb_array_elements(results) x)
+  union all
+  select batch_id,'scenarios','scenario_value',v.id,v.scenario,v.value::text,
+    true,v.created_at,p_cutoff from decision.manual_scenario_values v
+    join decision.manual_scenario_baselines b on b.id=v.baseline_id
+   where b.scenario_set_id in (select (x->>'scenario_set_id')::bigint
+                               from jsonb_array_elements(results) x);
+  booking_content_hash:=encode(public.digest(convert_to(booked_spend::text,'UTF8'),
+    'sha256'),'hex');
+  booking_chain_hash:=encode(public.digest(convert_to(
+    'booking-spend:'||booking_content_hash,'UTF8'),'sha256'),'hex');
+  insert into decision.evaluation_evidence_items(evaluation_batch_id,section,kind,
+    scope_id,code,value_text,confirmed_by_member,confirmed_at,content_sha256,
+    chain_hash,created_at)
+  values(batch_id,'ledger','booking_spend',p_choice_set_id,'booked_spend',
+    booked_spend::text,false,null,booking_content_hash,booking_chain_hash,p_cutoff);
+  insert into trust.evidence(kind,payload,content_sha256,chain_hash)
+  values('ppl_offer_evaluation',jsonb_build_object(
+    'evaluation_batch_id',batch_id,'choice_set_id',p_choice_set_id,
+    'snapshot_sha256',snapshot_hash,'snapshot_hash_contract','pg-jsonb-text-v1'),
+    repeat('0',64),repeat('0',64))
+  returning id,content_sha256,chain_hash,created_at
+    into trust_id,trust_content_hash,trust_chain_hash,trust_created;
+  insert into decision.evaluation_evidence_items(evaluation_batch_id,section,kind,
+    scope_id,code,value_text,confirmed_by_member,confirmed_at,content_sha256,
+    chain_hash,created_at)
+  values(batch_id,'ledger','trust_evidence',trust_id,'ppl_offer_evaluation',
+    snapshot_hash,false,null,trust_content_hash,trust_chain_hash,trust_created);
+
+  select coalesce(jsonb_agg(decision._ppl_offer_item(e.id)
+    order by o.option_key,e.offer_revision_id),'[]'::jsonb) into items
+    from decision.offer_evaluations e
+    join biz.ppl_offer_options o on o.id=e.option_id
+   where e.evaluation_batch_id=batch_id;
+  return jsonb_build_object(
+    'evaluation_batch_id',batch_id,'choice_set_id',p_choice_set_id,
+    'choice_set_revision_id',choice_revision.id,'formula_version_id',formula.id,
+    'risk_policy_id',risk.id,'policy_activation_id',activation.id,
+    'decision_cutoff_at',to_char(p_cutoff at time zone 'UTC',
+      'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+    'snapshot_sha256',snapshot_hash,
+    'snapshot_hash_contract','pg-jsonb-text-v1',
+    'evidence_mode','manual_scenarios','stale',false,
+    'owner_decision',null,'items',items);
+end $$;
+
+create function biz.seal_ppl_offer_evaluation(p_command jsonb) returns jsonb
+language plpgsql security definer
+set search_path=biz,app,decision,pg_catalog,pg_temp as $$
+declare c app.ppl_command_context; b jsonb; choice_id bigint;
+        choice_revision_id bigint; result jsonb;
+begin
+  perform app.require_active_owner();
+  c:=app.ppl_begin_command(p_command,'seal_ppl_offer_evaluation');
+  if c.replay_response is not null then return c.replay_response; end if;
+  b:=p_command->'body';
+  perform app.ppl_assert_keys(
+    b,array['choice_set_id','choice_set_revision_id'],'/body');
+  choice_id:=app.ppl_int64(b,'choice_set_id','/body',false);
+  choice_revision_id:=app.ppl_int64(
+    b,'choice_set_revision_id','/body',false);
+  if c.expected_head_id is distinct from choice_revision_id or not exists(
+    select 1 from biz.ppl_choice_set_heads h
+     where h.id=choice_revision_id and h.choice_set_id=choice_id
+  ) then
+    perform app.raise_ppl_error(
+      'PPL_STALE_HEAD','선택 묶음 최신 개정이 일치하지 않습니다.',
+      '/body/choice_set_revision_id');
+  end if;
+  result:=decision._seal_ppl_offer_evaluation_at(
+    choice_id,choice_revision_id,transaction_timestamp(),c.actor);
+  return app.ppl_finish_command(c,result,'[]'::jsonb);
+exception
+  when sqlstate 'P0004' or others then
+    declare
+      v_error_sqlstate text; v_error_message text;
+      v_error_detail text; v_error_hint text;
+      v_error_schema text; v_error_constraint text;
+    begin
+      get stacked diagnostics
+        v_error_sqlstate=RETURNED_SQLSTATE,v_error_message=MESSAGE_TEXT,
+        v_error_detail=PG_EXCEPTION_DETAIL,v_error_hint=PG_EXCEPTION_HINT,
+        v_error_schema=SCHEMA_NAME,v_error_constraint=CONSTRAINT_NAME;
+      perform app.ppl_rethrow_or_redact(
+        v_error_sqlstate,v_error_message,v_error_detail,v_error_hint,
+        v_error_schema,v_error_constraint);
+      perform app.raise_ppl_error(
+        'PPL_INTERNAL','내부 오류가 발생했습니다.',null);
+    end;
+end $$;
+
+revoke all on function
+  decision._ppl_round(numeric,integer,text),
+  decision._ppl_select_action(bigint,jsonb),
+  decision._ppl_calculate_offer(bigint,bigint,bigint,bigint,bigint,bigint,timestamptz),
+  decision._ppl_decimal_text(numeric),
+  decision._ppl_offer_item(bigint),
+  decision._ppl_build_snapshot(timestamptz,
+    jsonb,jsonb,jsonb,jsonb,jsonb,jsonb,
+    jsonb,jsonb,jsonb,jsonb,jsonb,jsonb),
+  decision._seal_ppl_offer_evaluation_at(bigint,bigint,timestamptz,uuid),
+  biz.seal_ppl_offer_evaluation(jsonb)
+from public,anon,authenticated;
+grant execute on function biz.seal_ppl_offer_evaluation(jsonb)
+to authenticated;
+```
+
+There is no code-insertion marker or generator step. Dispatch copies the
+literal helpers and writer above; Gates B/C later create only immutable rows
+through the already-defined operations RPCs.
+
+The literal body performs in this exact order in one transaction:
+
+1. lock the choice-set identity and policy/month budget scope;
+2. select the table-specific as-of choice/vendor/offer/scenario/activation/
+   booking/internal-result rows;
+3. verify two currently active distinct approvers on both exact digests;
+4. validate VAT, targets, deliverables, every critical constraint, scenario
+   grain/unit/rule/scale/monotonicity, and active owner state;
+5. interpret only the stored structured formula rows at their recorded
+   scale/rounding point and the closed ordered action rows;
+6. build the fully ordered input/result snapshot, compute `pg-jsonb-text-v1`
+   SHA-256, insert batch and offer rows, then project the same bound rows into
+   `decision.evaluation_evidence_items` using its closed section/kind mapping;
+7. extend/append `trust.evidence(kind='ppl_offer_evaluation')` with batch ID and
+   snapshot hash;
+8. read persisted rows through the presentation serializer and return them.
+
+There is no branch for an unrecognized formula/condition/rounding code; it
+raises a stable fail-closed error. There is no fallback rate, inferred VAT,
+refund credit, package allocation, timezone, action, or probability.
+
+Public `seal_ppl_offer_evaluation(p_command jsonb)` begins with
+`require_active_owner`, uses the Task-2 receipt boundary, rejects every key
+except API §5.6, checks expected choice head, and calls the private function with
+`transaction_timestamp()`. Database tests alone may call the private function
+with a fixed cutoff.
+
+## Task 3A — Step 6: Owner decision, booking, reads, and operations client
+
+### Owner-decision/booking migration body
+
+The following is the complete non-math write path. Owner-action compatibility
+and budget arithmetic are fixed milestone rules, not owner-substituted policy.
+The helper locks the stable choice identity and the shared policy/business-month
+scope, derives the commitment from the selected persisted evaluation, then
+rechecks the effective choice, month, experimental, and downside caps under
+those locks.
+
+```sql
+create function decision._owner_action_disposition(
+  p_calculated text,p_owner_action text
+) returns table(allowed boolean,booking_mode text,lifecycle_status text)
+language plpgsql immutable strict
+set search_path=pg_catalog,pg_temp as $$
+begin
+  return query
+  select true,v.booking_mode,v.lifecycle_status
+  from (values
+    ('BUY','accept_buy','full'::text,'booked'::text),
+    ('BUY','negotiate',null,'negotiating'),
+    ('BUY','request_info',null,'awaiting_info'),
+    ('BUY','decline',null,'declined'),
+    ('BUY','override',null,'awaiting_info'),
+    ('TEST','accept_test','pilot','booked'),
+    ('TEST','negotiate',null,'negotiating'),
+    ('TEST','request_info',null,'awaiting_info'),
+    ('TEST','decline',null,'declined'),
+    ('TEST','override',null,'awaiting_info'),
+    ('NEGOTIATE','negotiate',null,'negotiating'),
+    ('NEGOTIATE','request_info',null,'awaiting_info'),
+    ('NEGOTIATE','decline',null,'declined'),
+    ('NEGOTIATE','override',null,'awaiting_info'),
+    ('NEEDS_INFO','request_info',null,'awaiting_info'),
+    ('NEEDS_INFO','decline',null,'declined'),
+    ('NEEDS_INFO','override',null,'awaiting_info'),
+    ('SKIP','decline',null,'declined'),
+    ('SKIP','override',null,'awaiting_info')
+  ) v(calculated,owner_action,booking_mode,lifecycle_status)
+  where v.calculated=p_calculated and v.owner_action=p_owner_action;
+  if not found then return query select false,null::text,null::text; end if;
+end;
+$$;
+
+create function decision._assert_ppl_booking_budget(
+  p_choice_set_id bigint,p_choice_set_revision_id bigint,
+  p_risk_policy_id bigint,p_offer_evaluation_id bigint,
+  p_booking_mode text
+) returns table(committed_amount numeric,booked_at timestamptz,business_month date)
+language plpgsql security definer
+set search_path=decision,biz,app,pg_catalog,pg_temp as $$
+declare r decision.risk_policies%rowtype;
+        c biz.ppl_choice_set_revisions%rowtype;
+        amount numeric; downside numeric; effective_choice numeric;
+        effective_downside numeric; choice_spend numeric; month_spend numeric;
+        experimental_spend numeric; check_stamp timestamptz; month_value date;
+        lock_month date;
+begin
+  if p_booking_mode not in ('full','pilot') then
+    perform app.raise_ppl_error(
+      'PPL_INCOMPATIBLE_ACTION','예약 모드가 올바르지 않습니다.',null);
+  end if;
+  select * into r from decision.risk_policies where id=p_risk_policy_id;
+  select * into c from biz.ppl_choice_set_revisions
+   where id=p_choice_set_revision_id and choice_set_id=p_choice_set_id;
+  if r.id is null or c.id is null then
+    perform app.raise_ppl_error(
+      'PPL_SCOPE_MISMATCH','예약의 선택 또는 정책 범위가 일치하지 않습니다.',null);
+  end if;
+  perform pg_advisory_xact_lock(
+    hashtextextended('ppl-booking:choice:'||p_choice_set_id::text,0));
+  perform 1 from biz.ppl_choice_sets where id=p_choice_set_id for update;
+  loop
+    lock_month:=date_trunc('month',clock_timestamp() at time zone
+      r.business_timezone)::date;
+    perform pg_advisory_xact_lock(hashtextextended(
+      'ppl-booking:policy:'||r.id::text||':month:'||to_char(lock_month,'YYYY-MM'),0));
+    check_stamp:=clock_timestamp();
+    month_value:=date_trunc('month',check_stamp at time zone
+      r.business_timezone)::date;
+    exit when month_value=lock_month;
+  end loop;
+  select e.all_in_cost,e.policy_downside_loss into amount,downside
+    from decision.offer_evaluations e
+    join decision.evaluation_batches b on b.id=e.evaluation_batch_id
+    join biz.ppl_offer_options o on o.id=e.option_id
+   where e.id=p_offer_evaluation_id and b.choice_set_id=p_choice_set_id
+     and b.choice_set_revision_id=p_choice_set_revision_id
+     and b.risk_policy_id=p_risk_policy_id and o.choice_set_id=p_choice_set_id;
+  if amount is null or amount<0 or amount<>trunc(amount) or
+     amount>999999999999999999 or downside is null or downside<0 then
+    perform app.raise_ppl_error(
+      'PPL_STALE_EVALUATION','예약 금액을 현재 평가에서 확정할 수 없습니다.',null);
+  end if;
+  select min(v) into effective_choice from unnest(array[
+    c.choice_set_budget_amount,r.choice_set_budget_amount]) v where v is not null;
+  select min(v) into effective_downside from unnest(array[
+    c.downside_limit_amount,r.downside_limit_amount]) v where v is not null;
+  select * into choice_spend,month_spend,experimental_spend
+    from decision.booking_spend_as_of(
+      p_choice_set_id,r.business_timezone,check_stamp);
+  if (effective_choice is not null and choice_spend+amount>effective_choice) or
+     (r.monthly_budget_amount is not null and
+      month_spend+amount>r.monthly_budget_amount) or
+     (effective_downside is not null and downside>effective_downside) then
+    perform app.raise_ppl_error(
+      'PPL_BUDGET_EXCEEDED','잠금 후 예산 또는 하방 한도를 초과합니다.',null);
+  end if;
+  if p_booking_mode='full' and not r.manual_buy_allowed then
+    perform app.raise_ppl_error(
+      'PPL_INCOMPATIBLE_ACTION','현재 정책은 수동 BUY 예약을 허용하지 않습니다.',null);
+  elsif p_booking_mode='pilot' and
+        (not r.pilot_booking_allowed or not c.experimental_allowed) then
+    perform app.raise_ppl_error(
+      'PPL_INCOMPATIBLE_ACTION','현재 정책은 시험 예약을 허용하지 않습니다.',null);
+  elsif p_booking_mode='pilot' and (r.experimental_budget_amount is null or
+        experimental_spend+amount>r.experimental_budget_amount) then
+    perform app.raise_ppl_error(
+      'PPL_BUDGET_EXCEEDED','현재 실험 예산으로 시험 예약을 만들 수 없습니다.',null);
+  end if;
+  return query select amount,check_stamp,month_value;
+end $$;
+
+create function biz.record_ppl_owner_decision(p_command jsonb) returns jsonb
+language plpgsql security definer
+set search_path=biz,app,decision,pg_catalog,pg_temp as $$
+declare c app.ppl_command_context; b jsonb; batch_id bigint; evaluation_id bigint;
+        offer_revision_id bigint; owner_action text; calculated text;
+        choice_id bigint; choice_revision_id bigint; formula_id bigint;
+        risk_id bigint; activation_id bigint; scenario_id bigint;
+        current_choice bigint; current_offer bigint; current_activation bigint;
+        disposition record; decision_id bigint; booking_id bigint;
+        committed numeric; booked_stamp timestamptz; event_id bigint;
+        booking_month date; failed_constraint text;
+        booking jsonb:=null; result jsonb; offer_state text; expiry date;
+        lifecycle text;
+begin
+  perform app.require_active_owner();
+  begin
+  c:=app.ppl_begin_command(p_command,'record_ppl_owner_decision');
+  if c.replay_response is not null then return c.replay_response; end if;
+  b:=p_command->'body';
+  perform app.ppl_assert_keys(b,array[
+    'evaluation_batch_id','offer_evaluation_id','offer_revision_id',
+    'owner_action','reason'],'/body');
+  batch_id:=app.ppl_int64(b,'evaluation_batch_id','/body',false);
+  evaluation_id:=app.ppl_int64(b,'offer_evaluation_id','/body',false);
+  offer_revision_id:=app.ppl_int64(b,'offer_revision_id','/body',false);
+  if c.expected_head_id is distinct from batch_id then
+    perform app.raise_ppl_error('PPL_STALE_HEAD','평가 배치 ID가 일치하지 않습니다.','/expected_head_id');
+  end if;
+  if jsonb_typeof(b->'owner_action')<>'string' then
+    perform app.raise_ppl_error(
+      'PPL_INVALID_TYPE','소유자 결정은 문자열이어야 합니다.',
+      '/body/owner_action');
+  end if;
+  owner_action:=b->>'owner_action';
+  if owner_action not in
+     ('accept_buy','accept_test','negotiate','decline','request_info','override') then
+    perform app.raise_ppl_error('PPL_INVALID_ENUM','소유자 결정이 올바르지 않습니다.','/body/owner_action');
+  end if;
+  perform app.ppl_required_text(b,'reason','/body',null,1000);
+
+  select e.manual_policy_action,e.scenario_set_id,x.choice_set_id,
+         x.choice_set_revision_id,x.formula_version_id,x.risk_policy_id,
+         x.policy_activation_id,r.state,r.quote_expiry
+    into calculated,scenario_id,choice_id,choice_revision_id,formula_id,
+         risk_id,activation_id,offer_state,expiry
+    from decision.offer_evaluations e
+    join decision.evaluation_batches x on x.id=e.evaluation_batch_id
+    join biz.ppl_offer_revisions r on r.id=e.offer_revision_id
+   where e.id=evaluation_id and e.evaluation_batch_id=batch_id
+     and e.offer_revision_id=offer_revision_id;
+  if not found then
+    perform app.raise_ppl_error(
+      'PPL_SCOPE_MISMATCH','평가, 배치, 제안 범위가 일치하지 않습니다.',
+      '/body/offer_evaluation_id');
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended('ppl-booking:choice:'||choice_id::text,0));
+  perform 1 from biz.ppl_choice_sets where id=choice_id for update;
+  select id into current_choice from biz.ppl_choice_set_heads
+   where choice_set_id=choice_id;
+  select h.id into current_offer from biz.ppl_offer_heads h
+   where h.id=offer_revision_id;
+  select a.id into current_activation from decision._active_ppl_policy() a;
+  perform 1 from decision.policy_pair_activation_events a
+   where a.id=current_activation for update;
+  perform 1 from decision.formula_approvals a
+    join decision.policy_pair_activation_events x
+      on x.id=current_activation and x.formula_version_id=a.formula_version_id
+     and x.formula_rule_set_sha256=a.rule_set_sha256
+    join app.members m on m.user_id=a.approved_by
+   where m.active and m.role='owner' for share of a,m;
+  perform 1 from decision.risk_policy_approvals a
+    join decision.policy_pair_activation_events x
+      on x.id=current_activation and x.risk_policy_id=a.risk_policy_id
+     and x.risk_policy_sha256=a.policy_sha256
+    join app.members m on m.user_id=a.approved_by
+   where m.active and m.role='owner' for share of a,m;
+  select a.id into current_activation from decision._active_ppl_policy() a;
+  select event_type into lifecycle from biz.ppl_choice_set_events
+   where choice_set_id=choice_id
+   order by created_at desc,id desc limit 1;
+  if current_choice is distinct from choice_revision_id or
+     current_offer is distinct from offer_revision_id or
+     current_activation is distinct from activation_id or offer_state<>'confirmed' or
+     lifecycle not in ('opened','revised','reopened','evaluating',
+                       'negotiating','awaiting_info') or
+     (expiry is not null and expiry<=(transaction_timestamp() at time zone 'UTC')::date) or
+     not (
+       (scenario_id is not null and exists(
+         select 1 from decision.manual_scenario_sets s
+          where s.id=scenario_id and s.offer_revision_id=offer_revision_id
+            and s.formula_version_id=formula_id)) or
+       (scenario_id is null and calculated='NEEDS_INFO' and exists(
+         select 1 from decision.offer_evaluations e
+          where e.id=evaluation_id and
+            e.missing_fields @> '[{"code":"missing_scenario"}]'::jsonb))
+     ) then
+    perform app.raise_ppl_error('PPL_STALE_EVALUATION','평가 입력이 더 이상 현재 상태가 아닙니다.','/body/evaluation_batch_id');
+  end if;
+  select * into disposition
+    from decision._owner_action_disposition(calculated,owner_action);
+  if disposition.allowed is distinct from true then
+    perform app.raise_ppl_error('PPL_INCOMPATIBLE_ACTION','현재 계산 결과와 호환되지 않는 결정입니다.','/body/owner_action');
+  end if;
+  if disposition.booking_mode is not null then
+    select x.committed_amount,x.booked_at,x.business_month
+      into committed,booked_stamp,booking_month
+      from decision._assert_ppl_booking_budget(
+        choice_id,choice_revision_id,risk_id,evaluation_id,
+        disposition.booking_mode) x;
+  end if;
+  insert into biz.ppl_owner_decisions(evaluation_batch_id,offer_evaluation_id,
+    offer_revision_id,owner_action,reason,created_by)
+  values(batch_id,evaluation_id,offer_revision_id,owner_action,b->>'reason',c.actor)
+  returning id into decision_id;
+  if disposition.booking_mode is not null then
+    insert into biz.ppl_bookings(choice_set_id,owner_decision_id,
+      offer_revision_id,formula_version_id,risk_policy_id,booking_mode,
+      committed_amount,business_month,booked_by,booked_at)
+    select choice_id,decision_id,offer_revision_id,formula_id,risk_id,
+      disposition.booking_mode,committed,booking_month,c.actor,booked_stamp
+      from decision.risk_policies p where p.id=risk_id
+    returning id,booked_at into booking_id,booked_stamp;
+    booking:=jsonb_build_object('booking_id',booking_id,
+      'booking_mode',disposition.booking_mode,'created_at',
+      to_char(booked_stamp at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'));
+  end if;
+  insert into biz.ppl_choice_set_events(choice_set_id,choice_set_revision_id,
+    event_type,related_offer_revision_id,reason,created_by)
+  values(choice_id,choice_revision_id,disposition.lifecycle_status,
+    offer_revision_id,b->>'reason',c.actor) returning id into event_id;
+  result:=jsonb_build_object('owner_decision_id',decision_id,
+    'evaluation_batch_id',batch_id,'offer_evaluation_id',evaluation_id,
+    'offer_revision_id',offer_revision_id,'owner_action',owner_action,
+    'booking',booking,'lifecycle_status',disposition.lifecycle_status);
+  return app.ppl_finish_command(c,result,'[]'::jsonb);
+  exception
+  when unique_violation then
+    get stacked diagnostics failed_constraint=CONSTRAINT_NAME;
+    if failed_constraint in ('owner_decision_one_per_evaluation',
+      'booking_owner_decision_unique','booking_one_active_choice_idx') then
+      perform app.raise_ppl_error(
+        'PPL_DUPLICATE_KEY','이 평가에는 이미 소유자 결정 또는 예약이 있습니다.',
+        '/body/offer_evaluation_id');
+    else
+      perform app.raise_ppl_error('PPL_INTERNAL','내부 오류가 발생했습니다.',null);
+    end if;
+  when foreign_key_violation then
+    get stacked diagnostics failed_constraint=CONSTRAINT_NAME;
+    if failed_constraint in ('owner_decision_batch_fk',
+      'owner_decision_evaluation_fk','owner_decision_offer_revision_fk',
+      'booking_choice_fk','booking_owner_decision_fk','booking_offer_revision_fk',
+      'booking_formula_fk','booking_risk_fk') then
+      perform app.raise_ppl_error(
+        'PPL_SCOPE_MISMATCH','결정 범위 참조가 일치하지 않습니다.','/body');
+    else
+      perform app.raise_ppl_error('PPL_INTERNAL','내부 오류가 발생했습니다.',null);
+    end if;
+  end;
+exception
+  when sqlstate 'P0004' or others then
+    declare
+      v_error_sqlstate text; v_error_message text;
+      v_error_detail text; v_error_hint text;
+      v_error_schema text; v_error_constraint text;
+    begin
+      get stacked diagnostics
+        v_error_sqlstate=RETURNED_SQLSTATE,v_error_message=MESSAGE_TEXT,
+        v_error_detail=PG_EXCEPTION_DETAIL,v_error_hint=PG_EXCEPTION_HINT,
+        v_error_schema=SCHEMA_NAME,v_error_constraint=CONSTRAINT_NAME;
+      perform app.ppl_rethrow_or_redact(
+        v_error_sqlstate,v_error_message,v_error_detail,v_error_hint,
+        v_error_schema,v_error_constraint);
+      perform app.raise_ppl_error(
+        'PPL_INTERNAL','내부 오류가 발생했습니다.',null);
+    end;
+end $$;
+
+revoke all on function decision._owner_action_disposition(text,text),
+  decision._assert_ppl_booking_budget(bigint,bigint,bigint,bigint,text),
+  biz.record_ppl_owner_decision(jsonb) from public,anon,authenticated;
+grant execute on function biz.record_ppl_owner_decision(jsonb) to authenticated;
+```
+
+### Complete read/cursor patch
+
+- [ ] Create `supabase/migrations/20260717000600_offer_evaluation.sql` with
+  `decision._ppl_cursor_encode`, `decision._ppl_cursor_decode`, and the six
+  public read bodies from the literal patch in
+  **Appendix A — Task-3 read RPC patch** at the end of this plan. That appendix
+  is part of this step, not advisory prose. It defines every request key check,
+  static query/projection, canonical decimal conversion, `limit+1` boundary,
+  cursor digest, first executable member check, and ACL statement. Do not
+  substitute Task 2's reference-data cursor implementation.
+
+### Complete operations client
+
+- [ ] Create `scripts/configure_ppl_decision_policy.py` from **Appendix B —
+  policy operations client** at the end of this plan. Its only arguments are
+  `--input` and `--supabase-url`; the token is read only from
+  `PPL_OWNER_ACCESS_TOKEN` or a hidden prompt. The literal HTTP adapter invokes
+  create, approve, and conditional activate RPCs, verifies all returned hashes,
+  and prints only IDs/hashes. The paired unit body in Appendix B pins missing
+  token, digest mismatch, distinct-owner two-run sequence, no direct DB import,
+  and no token/identity/path output.
+
+## Task 3A — Step 7: Measurement instrument
+
+- [ ] Create `scripts/measure_ppl_offer_decision.py` with this complete body.
+  It reads persisted values and calls the sealed comparison RPC; it performs no
+  arithmetic or formula/action selection:
+
+```python
+from __future__ import annotations
+
+import argparse
+import json
+import pathlib
+import uuid
+from typing import Callable, Sequence
+
+import psycopg
+
+SYNTHETIC_MEMBER_ID = "11111111-1111-4111-8111-111111111111"
+INPUT_KEYS = {"schema_version", "member_id", "evaluation_batch_id"}
+
+
+def _arguments(argv: Sequence[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--dsn", required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--synthetic-fixture", action="store_true")
+    source.add_argument("--input", type=pathlib.Path)
+    return parser.parse_args(argv)
+
+
+def _binding(args: argparse.Namespace, conn) -> tuple[str, int]:
+    if args.synthetic_fixture:
+        row = conn.execute(
+            """select id from decision.evaluation_batches
+                where created_by=%s order by created_at desc,id desc limit 1""",
+            (SYNTHETIC_MEMBER_ID,),
+        ).fetchone()
+        if row is None:
+            raise SystemExit("synthetic evaluation batch not found")
+        return SYNTHETIC_MEMBER_ID, row[0]
+    try:
+        value = json.loads(args.input.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        raise SystemExit("invalid measurement input") from error
+    if not isinstance(value, dict) or set(value) != INPUT_KEYS or \
+            value["schema_version"] != 1 or \
+            not isinstance(value["member_id"], str) or \
+            isinstance(value["evaluation_batch_id"], bool) or \
+            not isinstance(value["evaluation_batch_id"], int) or \
+            value["evaluation_batch_id"] <= 0:
+        raise SystemExit("invalid measurement input")
+    try:
+        member_id = str(uuid.UUID(value["member_id"]))
+    except ValueError as error:
+        raise SystemExit("invalid measurement input") from error
+    return member_id, value["evaluation_batch_id"]
+
+
+def measure(conn, member_id: str, batch_id: int) -> dict:
+    # The local DSN is a privileged operator connection. Only JWT claims are
+    # set so the security-definer read RPC evaluates the named member; private
+    # snapshot tables remain ungranted to the authenticated client role.
+    conn.execute("select set_config('request.jwt.claim.sub',%s,false)", (member_id,))
+    conn.execute(
+        "select set_config('request.jwt.claims',%s,false)",
+        (json.dumps({"sub": member_id, "email": "measurement@synthetic.test"}),),
+    )
+    row = conn.execute(
+        """select contract_version,id,formula_version_id,risk_policy_id,
+                  policy_activation_id,decision._ppl_utc(decision_cutoff_at),
+                  snapshot_hash_contract,snapshot_sha256,input_snapshot
+             from decision.evaluation_batches
+            where id=%s and created_by=%s""",
+        (batch_id, member_id),
+    ).fetchone()
+    if row is None:
+        raise SystemExit("evaluation batch not found")
+    response = conn.execute(
+        "select biz.get_ppl_offer_comparison(%s::jsonb)",
+        (json.dumps({
+            "schema_version": 1, "evaluation_batch_id": batch_id,
+            "limit": 50, "after": None,
+        }, separators=(",", ":")),),
+    ).fetchone()[0]
+    if not isinstance(response, dict) or set(response) != {
+            "schema_version", "data", "warnings"} or \
+            response["schema_version"] != 1 or response["warnings"] != []:
+        raise SystemExit("invalid comparison response")
+    return {
+        "contract_version": row[0], "evaluation_batch_id": row[1],
+        "formula_version_id": row[2], "risk_policy_id": row[3],
+        "policy_activation_id": row[4], "decision_cutoff_at": row[5],
+        "snapshot_hash_contract": row[6], "snapshot_sha256": row[7],
+        "exact_inputs": row[8], "persisted_result": response["data"],
+    }
+
+
+def main(
+        argv: Sequence[str] | None = None,
+        connect: Callable[..., object] = psycopg.connect) -> int:
+    args = _arguments(argv)
+    with connect(args.dsn, autocommit=True) as conn:
+        member_id, batch_id = _binding(args, conn)
+        output = measure(conn, member_id, batch_id)
+    print(json.dumps(
+        output, ensure_ascii=False, sort_keys=True, separators=(",", ":")))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+```
+
+- [ ] Create `tests/unit/test_ppl_offer_measurement.py` with this byte-exact
+  synthetic golden. The fake connection proves no DSN, member ID, or local path
+  is emitted:
+
+```python
+import importlib.util
+import json
+import pathlib
+
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+
+
+def _load():
+    path = ROOT / "scripts/measure_ppl_offer_decision.py"
+    spec = importlib.util.spec_from_file_location("measure_ppl_offer_decision", path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+class Result:
+    def __init__(self, row=None):
+        self.row = row
+
+    def fetchone(self):
+        return self.row
+
+
+class FakeConnection:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def execute(self, sql, params=()):
+        if "select id from decision.evaluation_batches" in sql:
+            return Result((77,))
+        if "select contract_version,id" in sql:
+            return Result((
+                "ppl-offer-api-v1", 77, 11, 12, 13,
+                "2026-12-01T00:00:00.000000Z", "pg-jsonb-text-v1", "a" * 64,
+                {"choice_set": {"choice_set_id": 21}, "results": [{"action": "TEST"}]},
+            ))
+        if "get_ppl_offer_comparison" in sql:
+            return Result(({"schema_version": 1, "data": {
+                "evaluation_batch_id": 77, "items": [{"manual_policy_action": "TEST"}],
+            }, "warnings": []},))
+        return Result()
+
+
+def test_synthetic_measurement_stdout_is_byte_exact_and_secret_free(capsys, tmp_path):
+    module = _load()
+    dsn = "postgresql://synthetic-secret@127.0.0.1/synthetic"
+    assert module.main(
+        ["--dsn", dsn, "--synthetic-fixture"],
+        connect=lambda *args, **kwargs: FakeConnection(),
+    ) == 0
+    expected = {
+        "contract_version": "ppl-offer-api-v1",
+        "decision_cutoff_at": "2026-12-01T00:00:00.000000Z",
+        "evaluation_batch_id": 77,
+        "exact_inputs": {
+            "choice_set": {"choice_set_id": 21},
+            "results": [{"action": "TEST"}],
+        },
+        "formula_version_id": 11,
+        "persisted_result": {
+            "evaluation_batch_id": 77,
+            "items": [{"manual_policy_action": "TEST"}],
+        },
+        "policy_activation_id": 13,
+        "risk_policy_id": 12,
+        "snapshot_hash_contract": "pg-jsonb-text-v1",
+        "snapshot_sha256": "a" * 64,
+    }
+    output = capsys.readouterr()
+    assert output.out == json.dumps(
+        expected, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n"
+    assert output.err == ""
+    for secret in (dsn, module.SYNTHETIC_MEMBER_ID, str(tmp_path)):
+        assert secret not in output.out + output.err
+```
+
+## Task 3A — Step 8: Infrastructure verification and bounded commit
+
+- [ ] Confirm the dispatch evidence records reviewed GO for both Task 1 and Task
+  2. If either review is absent, NITS without an accepted correction, or FAIL,
+  stop before editing or running Task 3A migrations.
+- [ ] Run after the generic infrastructure implementation and before any owner
+  policy values are supplied. The focused ACL selector is explicit even though
+  `scripts/db_test.sh` also discovers it:
+
+```bash
+scripts/db_test.sh
+/Users/hyungkoookkim/evidence-ledger/.venv/bin/python -m pytest \
+  db/tests/test_rls_grants.py \
+  tests/unit/test_configure_ppl_decision_policy.py \
+  tests/unit/test_ppl_offer_measurement.py -q
+/Users/hyungkoookkim/evidence-ledger/.venv/bin/python scripts/ci_smoke.py
+env -u GIT_INDEX_FILE git diff --check
+```
+
+- [ ] Independently review money math, every action branch, approval digest,
+  cutoff selectors, snapshot/hash, budget concurrency, RLS/ACL, and R-DATA.
+- [ ] Update `ARCHITECTURE.md` with command-backed facts and stamp.
+- [ ] Stage only the named Task-3A files. The formula document, `data/`, owner
+  private values, approval receipts, and activation data MUST be absent:
+
+```bash
+env -u GIT_INDEX_FILE git add \
+  supabase/migrations/20260717000500_decision_policy.sql \
+  supabase/migrations/20260717000600_offer_evaluation.sql \
+  scripts/configure_ppl_decision_policy.py \
+  tests/unit/test_configure_ppl_decision_policy.py \
+  db/tests/test_ppl_decision_policy.py db/tests/test_ppl_offer_evaluation.py \
+  db/tests/test_ppl_offer_cutoff.py scripts/measure_ppl_offer_decision.py \
+  tests/unit/test_ppl_offer_measurement.py db/tests/test_rls_grants.py ARCHITECTURE.md
+env -u GIT_INDEX_FILE git diff --cached --exit-code -- \
+  docs/domain/ppl-financial-formula-v1.md data
+env -u GIT_INDEX_FILE git diff --cached --name-only
+env -u GIT_INDEX_FILE git diff --cached --check
+env -u GIT_INDEX_FILE git commit \
+  -m "feat(decision): add fail-closed PPL engine infrastructure"
+```
+
+- [ ] Obtain independent verification over the exact Task-3A commit. If it
+  returns NITS/FAIL, correct only Task-3A files, amend the same local commit,
+  rerun the complete Task-3A suite, and re-review the new exact SHA until GO.
+
+Stop after the reviewed local Task-3A commit. Do not push/merge, author the
+formula document, prepare owner private values, call approval/activation RPCs,
+or begin Task 4.
+
+## Task 3B — Step 9: Separately reviewed document commit and authorized operations
+
+- [ ] Enter only after both Gate B and Gate C are durably recorded and the exact
+  Task-3A commit has independent GO. Re-read the rulings and confirm that they
+  fit the closed formula-kind allowlist; otherwise stop for a separate
+  design/API/plan change.
+- [ ] Author `docs/domain/ppl-financial-formula-v1.md` with the exact sections in
+  the Gate data/activation protocol above. Use symbols and synthetic examples
+  only. Compute and record its exact byte hash without placing owner private
+  values in the document:
+
+```bash
+shasum -a 256 docs/domain/ppl-financial-formula-v1.md
+env -u GIT_INDEX_FILE git diff --check -- \
+  docs/domain/ppl-financial-formula-v1.md
+```
+
+- [ ] Stage only the formula document and create the separate local Task-3B
+  tracked commit. The commit itself does not authorize policy writes:
+
+```bash
+env -u GIT_INDEX_FILE git add \
+  docs/domain/ppl-financial-formula-v1.md
+env -u GIT_INDEX_FILE git diff --cached --name-only
+env -u GIT_INDEX_FILE git diff --cached --check
+env -u GIT_INDEX_FILE git commit \
+  -m "docs(decision): bind approved PPL financial formula"
+```
+
+- [ ] Independently verify the exact Task-3B formula-document commit against
+  both recorded rulings. If it is not GO, amend and re-review that same local
+  docs commit; do not proceed to private configuration.
+- [ ] Prepare the two exact owner-operation inputs only at
+  `data/ppl-decision-policy-owner1.json` (`create_and_approve`) and
+  `data/ppl-decision-policy-owner2.json` (`approve_and_activate`). Confirm both
+  are ignored and absent from the index:
+
+```bash
+env -u GIT_INDEX_FILE git check-ignore -v \
+  data/ppl-decision-policy-owner1.json \
+  data/ppl-decision-policy-owner2.json
+env -u GIT_INDEX_FILE git diff --cached --exit-code -- data
+```
+
+- [ ] Run the full Task-3A suite again and the private Gate-B/C owner-value
+  acceptance packet in the approved private environment. Record its GO in
+  private evidence. This permits only the exact reviewed digests; it does not
+  permit SQL edits or activation.
+- [ ] Obtain separate explicit owner authorization for operations. With the
+  first owner's token, run `create_and_approve`; bind the returned IDs/digests
+  byte-for-byte into the second private input. With the second distinct active
+  owner's token, run `approve_and_activate`. Load `PPL_SUPABASE_URL` and
+  `PPL_SUPABASE_ANON_KEY` through the approved private operator environment;
+  let the script prompt separately for each owner's access token so no token is
+  present in shell history:
+
+```bash
+/Users/hyungkoookkim/evidence-ledger/.venv/bin/python \
+  scripts/configure_ppl_decision_policy.py \
+  --input data/ppl-decision-policy-owner1.json \
+  --supabase-url "$PPL_SUPABASE_URL"
+/Users/hyungkoookkim/evidence-ledger/.venv/bin/python \
+  scripts/configure_ppl_decision_policy.py \
+  --input data/ppl-decision-policy-owner2.json \
+  --supabase-url "$PPL_SUPABASE_URL"
+```
+
+- [ ] Independently verify the two distinct active-owner approval digests and
+  the exact activation event in private evidence. Confirm tracked source,
+  migrations, tests, and `ARCHITECTURE.md` are unchanged by Task-3B operations.
+
+## Completion checklist
+
+### Task 3A committed GO
+
+- [ ] Task 1 and Task 2 each had reviewed GO before dispatch.
+- [ ] The focused ACL regression and complete Task-3A suite pass.
+- [ ] The exact 15 public RPC signatures are the entire authenticated execute
+  allowlist; anon executes none; authenticated executes no private helper.
+- [ ] All 16 Task-3 relations have RLS enabled. The 14 private `decision`
+  tables expose zero authenticated/anon privilege and zero client policy; the
+  two `biz` tables expose exactly authenticated `SELECT`, zero other
+  authenticated privilege, zero anon privilege, and only the exact
+  `read_active_member` SELECT policy using `app.is_active_member()`.
+- [ ] All 16 new sequences expose zero authenticated/anon privilege as pinned
+  by `db/tests/test_rls_grants.py`.
+- [ ] Exactly one reviewed local Task-3A commit contains only the named
+  infrastructure files and excludes the formula document, private owner
+  values/configuration, approval receipts, and activation data.
+- [ ] No push, merge, Task-3B operation, or Task-4 work occurred.
+
+### Task 3B committed and operational GO
+
+- [ ] Both Gate B and Gate C rulings are durable and match the closed engine.
+- [ ] The formula document contains only symbols/synthetic examples and has its
+  own independently reviewed local commit.
+- [ ] Both owner input files and all operation receipts remain gitignored and
+  absent from commits/logs.
+- [ ] The private acceptance packet is GO for the exact formula/risk digests.
+- [ ] Two distinct current active owners approved those exact digests, and a
+  separate explicit operations authorization preceded activation.
+- [ ] Independent verification confirms the exact activation evidence and no
+  Task-3A source/trust/concurrency drift.
+- [ ] Task 3 as a whole is GO; stop before push/merge or Task 4.
+
+## Appendix A — Task-3 read RPC patch
+
+Task 3 reports `initial_format_status=owner_ruling_required` until two current
+active owners record the same Gate-D status, digest, and ruling reference through
+`record_ppl_initial_format_ruling`. The capability derives `manual_only` or
+`manual_csv_xlsx` from those immutable private rows; Task 4 never substitutes
+source text for runtime state. Scenario mode, counterfactual method, and input
+scale are not substitution tokens: the read body selects them from the policy
+activation as of the cursor snapshot while rechecking that both immutable
+digests still have two current active-owner approvals. A successor activated
+after that snapshot cannot mix formula rows into a later page. The cursor
+helpers are Task-3-local and use no shared Task-2 implementation.
+
+```sql
+create function decision._ppl_cursor_encode(
+  p_surface text,p_filters jsonb,p_snapshot timestamptz,
+  p_last_created timestamptz,p_last_id bigint
+) returns text language plpgsql immutable strict
+set search_path=pg_catalog,pg_temp as $$
+declare body jsonb; raw bytea; encoded text;
+begin
+  body:=jsonb_build_object(
+    'filter_sha256',encode(public.digest(convert_to(p_filters::text,'UTF8'),'sha256'),'hex'),
+    'last_created_at',to_char(p_last_created at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+    'last_id',p_last_id,
+    'snapshot_at',to_char(p_snapshot at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+    'surface',p_surface,'v',1);
+  raw:=convert_to(body::text,'UTF8');
+  encoded:=replace(translate(replace(encode(raw,'base64'),E'\n',''),'+/','-_'),'=','');
+  return 'ppl1.'||encoded||'.'||encode(public.digest(raw,'sha256'),'hex');
+end $$;
+
+create function decision._ppl_cursor_decode(
+  p_cursor text,p_surface text,p_filters jsonb
+) returns jsonb language plpgsql stable strict
+set search_path=decision,app,pg_catalog,pg_temp as $$
+declare parts text[]; encoded text; raw bytea; body jsonb;
+        snapshot_value timestamptz; last_created_value timestamptz;
+begin
+  parts:=string_to_array(p_cursor,'.');
+  if cardinality(parts)<>3 or parts[1]<>'ppl1' or
+     parts[2]!~'^[A-Za-z0-9_-]+$' or parts[3]!~'^[0-9a-f]{64}$' then
+    perform app.raise_ppl_error('PPL_INVALID_CURSOR','커서 형식이 올바르지 않습니다.','/after');
+  end if;
+  encoded:=translate(parts[2],'-_','+/')||repeat('=',(4-length(parts[2])%4)%4);
+  begin raw:=decode(encoded,'base64'); body:=convert_from(raw,'UTF8')::jsonb;
+  exception when others then
+    perform app.raise_ppl_error('PPL_INVALID_CURSOR','커서 형식이 올바르지 않습니다.','/after');
+  end;
+  if encode(public.digest(raw,'sha256'),'hex')<>parts[3] or
+     convert_to(body::text,'UTF8')<>raw or jsonb_typeof(body)<>'object' or
+     (select array_agg(key order by key) from jsonb_object_keys(body) key) <>
+       array['filter_sha256','last_created_at','last_id','snapshot_at','surface','v'] or
+     body->'v'<>'1'::jsonb or body->>'surface'<>p_surface or
+     jsonb_typeof(body->'filter_sha256')<>'string' or
+     jsonb_typeof(body->'surface')<>'string' or
+     jsonb_typeof(body->'last_id')<>'number' or
+     jsonb_typeof(body->'last_created_at')<>'string' or
+     jsonb_typeof(body->'snapshot_at')<>'string' or
+     body->>'filter_sha256'<>encode(public.digest(convert_to(p_filters::text,'UTF8'),'sha256'),'hex') then
+    perform app.raise_ppl_error('PPL_INVALID_CURSOR','커서가 요청과 일치하지 않습니다.','/after');
+  end if;
+  begin
+    perform app.ppl_int64(body,'last_id','/after',false);
+    snapshot_value:=app.ppl_timestamp(body,'snapshot_at','/after',false);
+    last_created_value:=app.ppl_timestamp(
+      body,'last_created_at','/after',false);
+    if snapshot_value>transaction_timestamp() or
+       last_created_value>snapshot_value then
+      raise exception 'invalid cursor timestamp';
+    end if;
+  exception when others then
+    perform app.raise_ppl_error(
+      'PPL_INVALID_CURSOR','커서가 요청과 일치하지 않습니다.','/after');
+  end;
+  return body;
+end $$;
+
+create function biz.get_ppl_decision_capabilities() returns jsonb
+language plpgsql stable security definer
+set search_path=biz,app,decision,pg_catalog,pg_temp as $$
+declare actor uuid; member app.members%rowtype;
+        active decision.policy_pair_activation_events%rowtype;
+        member_state text; readable boolean:=false; mutable boolean:=false;
+        format_status text;
+begin
+  actor:=auth.uid();
+  select * into member from app.members where user_id=actor;
+  if not found then member_state:='nonmember';
+  elsif not member.active then member_state:='revoked';
+  else member_state:=member.role; readable:=true; mutable:=member.role='owner'; end if;
+  if readable then
+    select * into active from decision._active_ppl_policy();
+    select r.format_status into format_status
+      from decision.initial_format_rulings r
+      join app.members m on m.user_id=r.approved_by
+     where m.active and m.role='owner'
+     group by r.format_status,r.ruling_sha256,r.ruling_ref
+    having count(distinct r.approved_by)=2
+     order by max(r.approved_at) desc,max(r.id) desc limit 1;
+  end if;
+  return jsonb_build_object('schema_version',1,'data',jsonb_build_object(
+    'contract_version','ppl-offer-api-v1',
+    'feature_status',case when active.id is null then 'policy_inactive' else 'active' end,
+    'member_state',member_state,'can_read',readable,'can_mutate',mutable,
+    'can_approve_policy',mutable,
+    'active_formula_version_id',case when readable then active.formula_version_id else null end,
+    'active_risk_policy_id',case when readable then active.risk_policy_id else null end,
+    'active_policy_activation_id',case when readable then active.id else null end,
+    'initial_format_status',coalesce(format_status,'owner_ruling_required')),
+    'warnings','[]'::jsonb);
+exception
+  when sqlstate 'P0004' or others then
+    declare
+      v_error_sqlstate text; v_error_message text;
+      v_error_detail text; v_error_hint text;
+      v_error_schema text; v_error_constraint text;
+    begin
+      get stacked diagnostics
+        v_error_sqlstate=RETURNED_SQLSTATE,v_error_message=MESSAGE_TEXT,
+        v_error_detail=PG_EXCEPTION_DETAIL,v_error_hint=PG_EXCEPTION_HINT,
+        v_error_schema=SCHEMA_NAME,v_error_constraint=CONSTRAINT_NAME;
+      perform app.ppl_rethrow_or_redact(
+        v_error_sqlstate,v_error_message,v_error_detail,v_error_hint,
+        v_error_schema,v_error_constraint);
+      perform app.raise_ppl_error(
+        'PPL_INTERNAL','내부 오류가 발생했습니다.',null);
+    end;
+end $$;
+
+create function decision._ppl_page_context(
+  p_request jsonb,p_surface text,p_filters jsonb
+) returns jsonb language plpgsql security definer
+set search_path=decision,app,pg_catalog,pg_temp as $$
+declare after_value text; decoded jsonb;
+begin
+  if jsonb_typeof(p_request->'schema_version') is distinct from 'number' or
+     p_request->>'schema_version' is distinct from '1' then
+    perform app.raise_ppl_error('PPL_SCHEMA_UNSUPPORTED','지원하지 않는 스키마 버전입니다.','/schema_version');
+  end if;
+  perform app.ppl_integer(p_request,'limit','',false,1,50);
+  after_value:=app.ppl_nullable_text(p_request,'after','',null,4096);
+  if after_value is null then
+    return jsonb_build_object('snapshot_at',to_char(transaction_timestamp() at time zone 'UTC',
+      'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),'last_created_at',null,'last_id',null);
+  end if;
+  decoded:=decision._ppl_cursor_decode(after_value,p_surface,p_filters);
+  return jsonb_build_object('snapshot_at',decoded->>'snapshot_at',
+    'last_created_at',decoded->>'last_created_at','last_id',(decoded->>'last_id')::bigint);
+end $$;
+
+create function decision._ppl_utc(p_value timestamptz) returns text
+language sql immutable strict set search_path=pg_catalog,pg_temp as $$
+  select to_char(p_value at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
+$$;
+create function decision._ppl_decimal(p_value numeric) returns text
+language sql immutable set search_path=pg_catalog,pg_temp as $$
+  select case when p_value is null then null
+    when position('.' in p_value::text)=0 then p_value::text
+    else coalesce(nullif(rtrim(rtrim(p_value::text,'0'),'.'),'-0'),'0') end
+$$;
+```
+
+Each paged function below repeats the same literal page accumulator. This is
+intentional: a static branch is auditable and no dynamic SQL/projection exists.
+
+```sql
+create function biz.get_ppl_scenario_requirements(p_request jsonb) returns jsonb
+language plpgsql stable security definer
+set search_path=biz,app,decision,pg_catalog,pg_temp as $$
+declare filters jsonb; page jsonb; snap timestamptz; last_at timestamptz;
+        last_id bigint; lim integer;
+        active decision.policy_pair_activation_events%rowtype;
+        choice_revision bigint;
+        offer_revision bigint; items jsonb; next_cursor text; n integer;
+        boundary_at timestamptz; boundary_id bigint; label text;
+        scenario_mode_value text; counterfactual_method_value text;
+        scenario_input_scale_value integer;
+begin
+  perform app.require_active_member();
+  perform app.ppl_assert_keys(p_request,array[
+    'schema_version','choice_set_revision_id','offer_revision_id','limit','after'],'');
+  choice_revision:=app.ppl_int64(p_request,'choice_set_revision_id','',false);
+  offer_revision:=app.ppl_int64(p_request,'offer_revision_id','',false);
+  if not exists(
+    select 1 from biz.ppl_offer_revisions o
+    join biz.ppl_offer_options x on x.id=o.option_id
+    join biz.ppl_choice_set_revisions c
+      on c.id=choice_revision and c.choice_set_id=x.choice_set_id
+     where o.id=offer_revision) then
+    perform app.raise_ppl_error(
+      'PPL_SCOPE_MISMATCH','제안과 선택 개정의 범위가 일치하지 않습니다.',
+      '/offer_revision_id');
+  end if;
+  lim:=app.ppl_integer(p_request,'limit','',false,1,50);
+  filters:=p_request-'schema_version'-'limit'-'after';
+  page:=decision._ppl_page_context(p_request,'get_ppl_scenario_requirements',filters);
+  snap:=(page->>'snapshot_at')::timestamptz;
+  last_at:=(page->>'last_created_at')::timestamptz; last_id:=(page->>'last_id')::bigint;
+  select * into active from decision.approved_policy_activation_as_of(snap);
+  if active.id is null then
+    return jsonb_build_object('schema_version',1,'data',jsonb_build_object(
+      'feature_status','policy_inactive','formula_version_id',null,'formula_label',null,
+      'scenario_mode',null,'counterfactual_method',null,
+      'scenario_input_scale',null,'snapshot_at',page->>'snapshot_at','items','[]'::jsonb,
+      'next_cursor',null),'warnings','[]'::jsonb);
+  end if;
+  select version_label,scenario_mode,counterfactual_method,scenario_input_scale
+    into label,scenario_mode_value,counterfactual_method_value,
+         scenario_input_scale_value
+    from decision.formula_versions where id=active.formula_version_id;
+  with candidates as (
+    select coalesce(t.created_at,r.created_at) sort_at,
+      coalesce(t.id,r.id) sort_id,
+      jsonb_build_object('target_id',case when scenario_mode_value='target_lines' then t.id else null end,
+        'slot_id',case when scenario_mode_value='target_lines' then t.slot_id else null end,
+        'rule_id',r.id,'commission_model',r.commission_model,'formula_kind',r.formula_kind,
+        'metric_code',r.metric_code,'unit_code',r.unit_code,'scale',r.scale,
+        'rounding_mode',r.rounding_mode,'rounding_point',r.rounding_point,
+        'input_allowed',true,'blocked_reason_code',null) item
+    from decision.formula_commission_rules r
+    left join biz.ppl_choice_set_targets t on scenario_mode_value='target_lines'
+      and t.choice_set_revision_id=choice_revision
+    left join biz.broadcast_slots s on s.id=t.slot_id
+    where r.formula_version_id=active.formula_version_id
+      and ((scenario_mode_value='direct_campaign_contribution'
+             and r.formula_kind='direct_campaign_contribution') or
+           (scenario_mode_value='target_lines' and
+             r.commission_model=coalesce(s.commission_model,t.commission_model_assumption)))
+      and coalesce(t.created_at,r.created_at)<=snap
+      and (last_at is null or (coalesce(t.created_at,r.created_at),coalesce(t.id,r.id))<(last_at,last_id))
+    order by sort_at desc,sort_id desc limit lim+1
+  ), numbered as (select *,row_number() over(order by sort_at desc,sort_id desc) rn from candidates)
+  select coalesce(jsonb_agg(item order by rn) filter(where rn<=lim),'[]'::jsonb),
+         count(*),max(sort_at) filter(where rn=lim),max(sort_id) filter(where rn=lim)
+    into items,n,boundary_at,boundary_id from numbered;
+  if n>lim then next_cursor:=decision._ppl_cursor_encode(
+    'get_ppl_scenario_requirements',filters,snap,boundary_at,boundary_id); end if;
+  return jsonb_build_object('schema_version',1,'data',jsonb_build_object(
+    'feature_status','active','formula_version_id',active.formula_version_id,
+    'formula_label',label,'scenario_mode',scenario_mode_value,
+    'counterfactual_method',counterfactual_method_value,
+    'scenario_input_scale',scenario_input_scale_value,
+    'snapshot_at',page->>'snapshot_at','items',items,'next_cursor',next_cursor),
+    'warnings','[]'::jsonb);
+exception
+  when sqlstate 'P0004' or others then
+    declare
+      v_error_sqlstate text; v_error_message text;
+      v_error_detail text; v_error_hint text;
+      v_error_schema text; v_error_constraint text;
+    begin
+      get stacked diagnostics
+        v_error_sqlstate=RETURNED_SQLSTATE,v_error_message=MESSAGE_TEXT,
+        v_error_detail=PG_EXCEPTION_DETAIL,v_error_hint=PG_EXCEPTION_HINT,
+        v_error_schema=SCHEMA_NAME,v_error_constraint=CONSTRAINT_NAME;
+      perform app.ppl_rethrow_or_redact(
+        v_error_sqlstate,v_error_message,v_error_detail,v_error_hint,
+        v_error_schema,v_error_constraint);
+      perform app.raise_ppl_error(
+        'PPL_INTERNAL','내부 오류가 발생했습니다.',null);
+    end;
+end $$;
+```
+
+```sql
+create function biz.list_ppl_choice_set_cards(p_request jsonb) returns jsonb
+language plpgsql stable security definer
+set search_path=biz,app,decision,pg_catalog,pg_temp as $$
+declare filters jsonb; page jsonb; snap timestamptz; last_at timestamptz;
+        last_id bigint; lim integer; items jsonb; next_cursor text; n integer;
+        boundary_at timestamptz; boundary_id bigint; statuses text[];
+begin
+  perform app.require_active_member();
+  perform app.ppl_assert_keys(p_request,array['schema_version','statuses','limit','after'],'');
+  lim:=app.ppl_integer(p_request,'limit','',false,1,50);
+  if p_request->'statuses'<>'null'::jsonb then
+    if jsonb_typeof(p_request->'statuses')<>'array' then
+      perform app.raise_ppl_error('PPL_INVALID_TYPE','상태 필터가 올바르지 않습니다.','/statuses');
+    end if;
+    if jsonb_array_length(p_request->'statuses')>10 or exists(
+         select 1 from jsonb_array_elements(p_request->'statuses') item
+          where jsonb_typeof(item)<>'string') then
+      perform app.raise_ppl_error('PPL_INVALID_TYPE','상태 필터가 올바르지 않습니다.','/statuses');
+    end if;
+    select coalesce(array_agg(value order by ordinality),'{}'::text[]) into statuses
+      from jsonb_array_elements_text(p_request->'statuses')
+           with ordinality item(value,ordinality);
+    if statuses is distinct from (
+         select coalesce(array_agg(distinct value order by value),'{}'::text[])
+           from unnest(statuses) value) or
+       exists(select 1 from unnest(statuses) value where value not in
+         ('opened','revised','evaluating','negotiating','awaiting_info','declined',
+          'booked','expired','cancelled','reopened')) then
+      perform app.raise_ppl_error('PPL_INVALID_ENUM','상태 필터가 올바르지 않습니다.','/statuses');
+    end if;
+  end if;
+  filters:=p_request-'schema_version'-'limit'-'after';
+  page:=decision._ppl_page_context(p_request,'list_ppl_choice_set_cards',filters);
+  snap:=(page->>'snapshot_at')::timestamptz;
+  last_at:=(page->>'last_created_at')::timestamptz; last_id:=(page->>'last_id')::bigint;
+  with heads as (
+    select r.* from biz.ppl_choice_set_revisions r
+    where r.created_at<=snap and not exists(
+      select 1 from biz.ppl_choice_set_revisions s
+       where s.supersedes_id=r.id and s.created_at<=snap)
+  ), candidates as (
+    select h.created_at sort_at,h.id sort_id,
+      jsonb_build_object(
+        'choice_set_id',c.id,'choice_set_revision_id',h.id,
+        'choice_set_key',c.choice_set_key,'title',h.title,'vendor_id',c.vendor_id,
+        'vendor_revision_id',v.id,'vendor_name_ko',v.name_ko,
+        'product_id',c.product_id,'product_name_ko',p.name_ko,
+        'objective',h.objective,'lifecycle_status',ev.event_type,
+        'option_count',(select count(*) from biz.ppl_offer_options o
+                         where o.choice_set_id=c.id and o.created_at<=snap),
+        'latest_batch_id',batch.id,
+        'latest_manual_policy_action',batch.manual_policy_action,
+        'latest_owner_action',od.owner_action,
+        'decision_deadline',case when h.decision_deadline is null then null
+          else decision._ppl_utc(h.decision_deadline) end,
+        'created_at',decision._ppl_utc(h.created_at)) item
+    from heads h join biz.ppl_choice_sets c on c.id=h.choice_set_id
+    join biz.products p on p.id=c.product_id
+    join lateral (select r.* from biz.vendor_revisions r
+      where r.vendor_id=c.vendor_id and r.created_at<=snap and not exists(
+        select 1 from biz.vendor_revisions s where s.supersedes_id=r.id
+          and s.created_at<=snap) order by r.created_at desc,r.id desc limit 1) v on true
+    join lateral (select e.* from biz.ppl_choice_set_events e
+      where e.choice_set_id=c.id and e.created_at<=snap
+      order by e.created_at desc,e.id desc limit 1) ev on true
+    left join lateral (select b.id,(select case
+        when count(distinct x.manual_policy_action)=1
+          then max(x.manual_policy_action)
+        else 'NEEDS_INFO' end
+      from decision.offer_evaluations x
+      where x.evaluation_batch_id=b.id) manual_policy_action
+      from decision.evaluation_batches b where b.choice_set_id=c.id and b.created_at<=snap
+      order by b.created_at desc,b.id desc limit 1) batch on true
+    left join lateral (select d.owner_action from biz.ppl_owner_decisions d
+      where d.evaluation_batch_id=batch.id and d.created_at<=snap
+      order by d.created_at desc,d.id desc limit 1) od on true
+    where (statuses is null or ev.event_type=any(statuses))
+      and (last_at is null or (h.created_at,h.id)<(last_at,last_id))
+    order by h.created_at desc,h.id desc limit lim+1
+  ), numbered as (select *,row_number() over(order by sort_at desc,sort_id desc) rn from candidates)
+  select coalesce(jsonb_agg(item order by rn) filter(where rn<=lim),'[]'::jsonb),
+         count(*),max(sort_at) filter(where rn=lim),max(sort_id) filter(where rn=lim)
+    into items,n,boundary_at,boundary_id from numbered;
+  if n>lim then next_cursor:=decision._ppl_cursor_encode(
+    'list_ppl_choice_set_cards',filters,snap,boundary_at,boundary_id); end if;
+  return jsonb_build_object('schema_version',1,'data',jsonb_build_object(
+    'snapshot_at',page->>'snapshot_at','items',items,'next_cursor',next_cursor),
+    'warnings','[]'::jsonb);
+exception
+  when sqlstate 'P0004' or others then
+    declare
+      v_error_sqlstate text; v_error_message text;
+      v_error_detail text; v_error_hint text;
+      v_error_schema text; v_error_constraint text;
+    begin
+      get stacked diagnostics
+        v_error_sqlstate=RETURNED_SQLSTATE,v_error_message=MESSAGE_TEXT,
+        v_error_detail=PG_EXCEPTION_DETAIL,v_error_hint=PG_EXCEPTION_HINT,
+        v_error_schema=SCHEMA_NAME,v_error_constraint=CONSTRAINT_NAME;
+      perform app.ppl_rethrow_or_redact(
+        v_error_sqlstate,v_error_message,v_error_detail,v_error_hint,
+        v_error_schema,v_error_constraint);
+      perform app.raise_ppl_error(
+        'PPL_INTERNAL','내부 오류가 발생했습니다.',null);
+    end;
+end $$;
+```
+
+```sql
+create function biz.get_ppl_offer_comparison(p_request jsonb) returns jsonb
+language plpgsql stable security definer
+set search_path=biz,app,decision,pg_catalog,pg_temp as $$
+declare filters jsonb; page jsonb; snap timestamptz; last_at timestamptz;
+        last_id bigint; lim integer; batch_id bigint; batch decision.evaluation_batches%rowtype;
+        items jsonb; next_cursor text; n integer; boundary_at timestamptz;
+        boundary_id bigint; owner_decision jsonb; stale_value boolean;
+begin
+  perform app.require_active_member();
+  perform app.ppl_assert_keys(p_request,array[
+    'schema_version','evaluation_batch_id','limit','after'],'');
+  batch_id:=app.ppl_int64(p_request,'evaluation_batch_id','',false);
+  lim:=app.ppl_integer(p_request,'limit','',false,1,50);
+  filters:=p_request-'schema_version'-'limit'-'after';
+  page:=decision._ppl_page_context(p_request,'get_ppl_offer_comparison',filters);
+  snap:=(page->>'snapshot_at')::timestamptz;
+  last_at:=(page->>'last_created_at')::timestamptz; last_id:=(page->>'last_id')::bigint;
+  select * into batch from decision.evaluation_batches where id=batch_id;
+  if not found then
+    perform app.raise_ppl_error(
+      'PPL_NOT_FOUND','평가 묶음을 찾을 수 없습니다.','/evaluation_batch_id');
+  end if;
+  stale_value:=not exists(
+      select 1 from decision.choice_revision_as_of(batch.choice_set_id,snap) h
+       where h.id=batch.choice_set_revision_id)
+    or not exists(select 1 from decision.approved_policy_activation_as_of(snap) a
+                  where a.id=batch.policy_activation_id
+                    and a.formula_version_id=batch.formula_version_id
+                    and a.risk_policy_id=batch.risk_policy_id)
+    or exists(select 1 from decision.offer_evaluations e
+              where e.evaluation_batch_id=batch_id and (
+                not exists(
+                  select 1 from decision.offer_revision_as_of(e.option_id,snap) h
+                  join biz.ppl_offer_options o on o.id=h.option_id
+                   where h.id=e.offer_revision_id
+                     and o.choice_set_id=batch.choice_set_id) or
+                not (
+                  (e.scenario_set_id is not null and exists(
+                    select 1 from decision.manual_scenario_sets s
+                     where s.id=e.scenario_set_id
+                       and s.offer_revision_id=e.offer_revision_id
+                       and s.formula_version_id=batch.formula_version_id)) or
+                  (e.scenario_set_id is null and
+                   e.manual_policy_action='NEEDS_INFO' and
+                   e.missing_fields @> '[{"code":"missing_scenario"}]'::jsonb)
+                )));
+  select jsonb_build_object('owner_decision_id',d.id,'owner_action',d.owner_action,
+    'reason',d.reason,'created_at',decision._ppl_utc(d.created_at),
+    'booking',case when k.id is null then null else jsonb_build_object(
+      'booking_id',k.id,'booking_mode',k.booking_mode,
+      'created_at',decision._ppl_utc(k.booked_at)) end)
+    into owner_decision from biz.ppl_owner_decisions d
+    left join biz.ppl_bookings k on k.owner_decision_id=d.id
+  where d.evaluation_batch_id=batch_id and d.created_at<=snap
+   order by d.created_at desc,d.id desc limit 1;
+  with candidates as (
+    select e.created_at sort_at,e.id sort_id,
+           decision._ppl_offer_item(e.id) item
+    from decision.offer_evaluations e
+    where e.evaluation_batch_id=batch_id and e.created_at<=snap
+      and (last_at is null or (e.created_at,e.id)<(last_at,last_id))
+    order by e.created_at desc,e.id desc limit lim+1
+  ), numbered as (select *,row_number() over(order by sort_at desc,sort_id desc) rn from candidates)
+  select coalesce(jsonb_agg(item order by rn) filter(where rn<=lim),'[]'::jsonb),
+         count(*),max(sort_at) filter(where rn=lim),max(sort_id) filter(where rn=lim)
+    into items,n,boundary_at,boundary_id from numbered;
+  if n>lim then next_cursor:=decision._ppl_cursor_encode(
+    'get_ppl_offer_comparison',filters,snap,boundary_at,boundary_id); end if;
+  return jsonb_build_object('schema_version',1,'data',jsonb_build_object(
+    'evaluation_batch_id',batch.id,'choice_set_id',batch.choice_set_id,
+    'choice_set_revision_id',batch.choice_set_revision_id,
+    'formula_version_id',batch.formula_version_id,'risk_policy_id',batch.risk_policy_id,
+    'policy_activation_id',batch.policy_activation_id,
+    'decision_cutoff_at',decision._ppl_utc(batch.decision_cutoff_at),
+    'snapshot_sha256',batch.snapshot_sha256,
+    'snapshot_hash_contract',batch.snapshot_hash_contract,
+    'evidence_mode',batch.evidence_mode,'stale',stale_value,
+    'owner_decision',owner_decision,'snapshot_at',page->>'snapshot_at',
+    'items',items,'next_cursor',next_cursor),'warnings','[]'::jsonb);
+exception
+  when sqlstate 'P0004' or others then
+    declare
+      v_error_sqlstate text; v_error_message text;
+      v_error_detail text; v_error_hint text;
+      v_error_schema text; v_error_constraint text;
+    begin
+      get stacked diagnostics
+        v_error_sqlstate=RETURNED_SQLSTATE,v_error_message=MESSAGE_TEXT,
+        v_error_detail=PG_EXCEPTION_DETAIL,v_error_hint=PG_EXCEPTION_HINT,
+        v_error_schema=SCHEMA_NAME,v_error_constraint=CONSTRAINT_NAME;
+      perform app.ppl_rethrow_or_redact(
+        v_error_sqlstate,v_error_message,v_error_detail,v_error_hint,
+        v_error_schema,v_error_constraint);
+      perform app.raise_ppl_error(
+        'PPL_INTERNAL','내부 오류가 발생했습니다.',null);
+    end;
+end $$;
+```
+
+```sql
+create function biz.get_ppl_offer_evidence(p_request jsonb) returns jsonb
+language plpgsql stable security definer
+set search_path=biz,app,decision,pg_catalog,pg_temp as $$
+declare filters jsonb; page jsonb; snap timestamptz; last_at timestamptz;
+        last_id bigint; lim integer; batch_id bigint; section_value text;
+        items jsonb; next_cursor text; n integer; boundary_at timestamptz;
+        boundary_id bigint;
+begin
+  perform app.require_active_member();
+  perform app.ppl_assert_keys(p_request,array[
+    'schema_version','evaluation_batch_id','section','limit','after'],'');
+  batch_id:=app.ppl_int64(p_request,'evaluation_batch_id','',false);
+  if jsonb_typeof(p_request->'section')<>'string' then
+    perform app.raise_ppl_error('PPL_INVALID_TYPE','증거 섹션이 올바르지 않습니다.','/section');
+  end if;
+  section_value:=p_request->>'section';
+  if section_value not in ('input_bindings','constraints','scenarios','ledger') then
+    perform app.raise_ppl_error('PPL_INVALID_ENUM','증거 섹션이 올바르지 않습니다.','/section');
+  end if;
+  lim:=app.ppl_integer(p_request,'limit','',false,1,50);
+  filters:=p_request-'schema_version'-'limit'-'after';
+  page:=decision._ppl_page_context(p_request,'get_ppl_offer_evidence',filters);
+  snap:=(page->>'snapshot_at')::timestamptz;
+  last_at:=(page->>'last_created_at')::timestamptz; last_id:=(page->>'last_id')::bigint;
+  if not exists(select 1 from decision.evaluation_batches where id=batch_id) then
+    perform app.raise_ppl_error('PPL_NOT_FOUND','평가 묶음을 찾을 수 없습니다.','/evaluation_batch_id');
+  end if;
+  with candidates as (
+    select e.created_at sort_at,e.id sort_id,jsonb_build_object(
+      'id',e.id,'kind',e.kind,'revision_id',e.revision_id,'scope_id',e.scope_id,
+      'code',e.code,'value_text',e.value_text,'source_ref',e.source_ref,
+      'confirmed_by_member',e.confirmed_by_member,
+      'confirmed_at',case when e.confirmed_at is null then null
+                          else decision._ppl_utc(e.confirmed_at) end,
+      'content_sha256',e.content_sha256,'chain_hash',e.chain_hash,
+      'created_at',decision._ppl_utc(e.created_at)) item
+    from decision.evaluation_evidence_items e
+    where e.evaluation_batch_id=batch_id and e.section=section_value
+      and e.created_at<=snap
+      and (last_at is null or (e.created_at,e.id)<(last_at,last_id))
+    order by e.created_at desc,e.id desc limit lim+1
+  ), numbered as (select *,row_number() over(order by sort_at desc,sort_id desc) rn from candidates)
+  select coalesce(jsonb_agg(item order by rn) filter(where rn<=lim),'[]'::jsonb),
+         count(*),max(sort_at) filter(where rn=lim),max(sort_id) filter(where rn=lim)
+    into items,n,boundary_at,boundary_id from numbered;
+  if n>lim then next_cursor:=decision._ppl_cursor_encode(
+    'get_ppl_offer_evidence',filters,snap,boundary_at,boundary_id); end if;
+  return jsonb_build_object('schema_version',1,'data',jsonb_build_object(
+    'evaluation_batch_id',batch_id,'section',section_value,
+    'snapshot_at',page->>'snapshot_at','items',items,'next_cursor',next_cursor),
+    'warnings','[]'::jsonb);
+exception
+  when sqlstate 'P0004' or others then
+    declare
+      v_error_sqlstate text; v_error_message text;
+      v_error_detail text; v_error_hint text;
+      v_error_schema text; v_error_constraint text;
+    begin
+      get stacked diagnostics
+        v_error_sqlstate=RETURNED_SQLSTATE,v_error_message=MESSAGE_TEXT,
+        v_error_detail=PG_EXCEPTION_DETAIL,v_error_hint=PG_EXCEPTION_HINT,
+        v_error_schema=SCHEMA_NAME,v_error_constraint=CONSTRAINT_NAME;
+      perform app.ppl_rethrow_or_redact(
+        v_error_sqlstate,v_error_message,v_error_detail,v_error_hint,
+        v_error_schema,v_error_constraint);
+      perform app.raise_ppl_error(
+        'PPL_INTERNAL','내부 오류가 발생했습니다.',null);
+    end;
+end $$;
+```
+
+```sql
+create function biz.get_ppl_revision_history(p_request jsonb) returns jsonb
+language plpgsql stable security definer
+set search_path=biz,app,decision,pg_catalog,pg_temp as $$
+declare filters jsonb; page jsonb; snap timestamptz; last_at timestamptz;
+        last_id bigint; lim integer; entity_id bigint; entity_type text;
+        items jsonb; next_cursor text; n integer; boundary_at timestamptz;
+        boundary_id bigint;
+begin
+  perform app.require_active_member();
+  perform app.ppl_assert_keys(p_request,array[
+    'schema_version','entity_type','entity_id','limit','after'],'');
+  entity_id:=app.ppl_int64(p_request,'entity_id','',false);
+  if jsonb_typeof(p_request->'entity_type')<>'string' then
+    perform app.raise_ppl_error('PPL_INVALID_TYPE','이력 엔터티가 올바르지 않습니다.','/entity_type');
+  end if;
+  entity_type:=p_request->>'entity_type';
+  if entity_type not in ('vendor','choice_set','offer','scenario','evaluation',
+                         'owner_decision','booking') then
+    perform app.raise_ppl_error('PPL_INVALID_ENUM','이력 엔터티가 올바르지 않습니다.','/entity_type');
+  end if;
+  lim:=app.ppl_integer(p_request,'limit','',false,1,50);
+  filters:=p_request-'schema_version'-'limit'-'after';
+  page:=decision._ppl_page_context(p_request,'get_ppl_revision_history',filters);
+  snap:=(page->>'snapshot_at')::timestamptz;
+  last_at:=(page->>'last_created_at')::timestamptz; last_id:=(page->>'last_id')::bigint;
+  with all_rows as (
+    select r.id,r.created_at,r.revision_no,r.supersedes_id,
+      r.confirmation_reason reason,case when r.active then 'active' else 'inactive' end state,
+      r.source_ref,null::text snapshot_sha256,
+      exists(select 1 from app.members m where m.user_id=r.created_by) created_by_member
+    from biz.vendor_revisions r where entity_type='vendor' and r.vendor_id=entity_id
+    union all
+    select r.id,r.created_at,r.revision_no,r.supersedes_id,r.confirmation_reason,
+      coalesce((select e.event_type from biz.ppl_choice_set_events e
+        where e.choice_set_revision_id=r.id and e.created_at<=snap
+        order by e.created_at desc,e.id desc limit 1),'opened'),
+      r.source_ref,null,exists(select 1 from app.members m where m.user_id=r.created_by)
+    from biz.ppl_choice_set_revisions r
+    where entity_type='choice_set' and r.choice_set_id=entity_id
+    union all
+    select r.id,r.created_at,r.revision_no,r.supersedes_id,r.revision_reason,r.state,
+      r.source_ref,null,exists(select 1 from app.members m where m.user_id=r.created_by)
+    from biz.ppl_offer_revisions r where entity_type='offer' and r.option_id=entity_id
+    union all
+    select s.id,s.created_at,1::integer,null::bigint,s.confirmation_reason,'confirmed',
+      null::text,null::text,exists(select 1 from app.members m where m.user_id=s.created_by)
+    from decision.manual_scenario_sets s where entity_type='scenario' and s.id=entity_id
+    union all
+    select b.id,b.created_at,null::integer,null::bigint,'sealed evaluation',
+      case when exists(
+                   select 1 from decision.choice_revision_as_of(b.choice_set_id,snap) h
+                    where h.id=b.choice_set_revision_id)
+                 and exists(
+                      select 1 from decision.approved_policy_activation_as_of(snap) a
+                        where a.id=b.policy_activation_id
+                          and a.formula_version_id=b.formula_version_id
+                          and a.risk_policy_id=b.risk_policy_id)
+                 and not exists(
+                   select 1 from decision.offer_evaluations x
+                    where x.evaluation_batch_id=b.id and (
+                      not exists(
+                        select 1 from decision.offer_revision_as_of(x.option_id,snap) h
+                        join biz.ppl_offer_options o on o.id=h.option_id
+                         where h.id=x.offer_revision_id
+                           and o.choice_set_id=b.choice_set_id) or
+                      not exists(
+                        select 1 from decision.manual_scenario_sets s
+                         where s.id=x.scenario_set_id
+                           and s.offer_revision_id=x.offer_revision_id
+                           and s.formula_version_id=b.formula_version_id)))
+           then 'sealed' else 'stale' end,
+      null::text,b.snapshot_sha256,
+      exists(select 1 from app.members m where m.user_id=b.created_by)
+    from decision.evaluation_batches b where entity_type='evaluation' and b.id=entity_id
+    union all
+    select d.id,d.created_at,null::integer,null::bigint,d.reason,d.owner_action,
+      null::text,null::text,exists(select 1 from app.members m where m.user_id=d.created_by)
+    from biz.ppl_owner_decisions d where entity_type='owner_decision' and d.id=entity_id
+    union all
+    select k.id,k.booked_at,null::integer,null::bigint,'booking recorded','booked',
+      null::text,null::text,exists(select 1 from app.members m where m.user_id=k.booked_by)
+    from biz.ppl_bookings k where entity_type='booking' and k.id=entity_id
+  ), candidates as (
+    select created_at sort_at,id sort_id,jsonb_build_object(
+      'id',id,'revision_no',revision_no,'supersedes_id',supersedes_id,
+      'reason',reason,'state',state,'source_ref',source_ref,
+      'snapshot_sha256',snapshot_sha256,'created_at',decision._ppl_utc(created_at),
+      'created_by_member',created_by_member) item
+    from all_rows where created_at<=snap
+      and (last_at is null or (created_at,id)<(last_at,last_id))
+    order by created_at desc,id desc limit lim+1
+  ), numbered as (select *,row_number() over(order by sort_at desc,sort_id desc) rn from candidates)
+  select coalesce(jsonb_agg(item order by rn) filter(where rn<=lim),'[]'::jsonb),
+         count(*),max(sort_at) filter(where rn=lim),max(sort_id) filter(where rn=lim)
+    into items,n,boundary_at,boundary_id from numbered;
+  if n>lim then next_cursor:=decision._ppl_cursor_encode(
+    'get_ppl_revision_history',filters,snap,boundary_at,boundary_id); end if;
+  return jsonb_build_object('schema_version',1,'data',jsonb_build_object(
+    'entity_type',entity_type,'entity_id',entity_id,
+    'snapshot_at',page->>'snapshot_at','items',items,'next_cursor',next_cursor),
+    'warnings','[]'::jsonb);
+exception
+  when sqlstate 'P0004' or others then
+    declare
+      v_error_sqlstate text; v_error_message text;
+      v_error_detail text; v_error_hint text;
+      v_error_schema text; v_error_constraint text;
+    begin
+      get stacked diagnostics
+        v_error_sqlstate=RETURNED_SQLSTATE,v_error_message=MESSAGE_TEXT,
+        v_error_detail=PG_EXCEPTION_DETAIL,v_error_hint=PG_EXCEPTION_HINT,
+        v_error_schema=SCHEMA_NAME,v_error_constraint=CONSTRAINT_NAME;
+      perform app.ppl_rethrow_or_redact(
+        v_error_sqlstate,v_error_message,v_error_detail,v_error_hint,
+        v_error_schema,v_error_constraint);
+      perform app.raise_ppl_error(
+        'PPL_INTERNAL','내부 오류가 발생했습니다.',null);
+    end;
+end $$;
+
+revoke all on function decision._active_ppl_policy(),
+  decision._ppl_cursor_encode(text,jsonb,timestamptz,timestamptz,bigint),
+  decision._ppl_cursor_decode(text,text,jsonb),
+  decision._ppl_page_context(jsonb,text,jsonb),decision._ppl_utc(timestamptz),
+  decision._ppl_decimal(numeric) from public,anon,authenticated;
+revoke all on function biz.get_ppl_decision_capabilities(),
+  biz.get_ppl_scenario_requirements(jsonb),biz.list_ppl_choice_set_cards(jsonb),
+  biz.get_ppl_offer_comparison(jsonb),biz.get_ppl_offer_evidence(jsonb),
+  biz.get_ppl_revision_history(jsonb) from public,anon,authenticated;
+grant execute on function biz.get_ppl_decision_capabilities(),
+  biz.get_ppl_scenario_requirements(jsonb),biz.list_ppl_choice_set_cards(jsonb),
+  biz.get_ppl_offer_comparison(jsonb),biz.get_ppl_offer_evidence(jsonb),
+  biz.get_ppl_revision_history(jsonb) to authenticated;
+```
+
+## Appendix B — policy operations client
+
+```python
+# scripts/configure_ppl_decision_policy.py
+from __future__ import annotations
+
+import argparse
+import getpass
+import json
+import os
+import urllib.error
+import urllib.request
+import uuid
+from pathlib import Path
+
+
+def _read(path: Path) -> dict:
+    try:
+        value = json.loads(
+            path.read_text(encoding="utf-8"),
+            parse_constant=lambda _value: (_ for _ in ()).throw(ValueError()),
+        )
+    except (OSError, UnicodeError, json.JSONDecodeError, ValueError):
+        raise SystemExit("policy input is unreadable") from None
+    expected = {"mode","formula","risk","formula_version_id","risk_policy_id",
+                "formula_rule_set_sha256","risk_policy_sha256",
+                "expected_activation_id","approval_reason","activation_reason"}
+    if not isinstance(value, dict) or set(value) != expected:
+        raise SystemExit("invalid policy input keys")
+    if value["mode"] not in {"create_and_approve","approve_and_activate"}:
+        raise SystemExit("invalid policy mode")
+    return value
+
+
+def _command(body: dict, expected_head_id: int | None) -> dict:
+    return {"schema_version": 1, "request_id": str(uuid.uuid4()),
+            "expected_head_id": expected_head_id, "body": body}
+
+
+def _rpc(base: str, token: str, operation: str, command: dict) -> dict:
+    anon_key = os.environ.get("PPL_SUPABASE_ANON_KEY")
+    if not anon_key:
+        raise SystemExit("PPL_SUPABASE_ANON_KEY is required")
+    request = urllib.request.Request(
+        base.rstrip("/") + "/rest/v1/rpc/" + operation,
+        data=json.dumps({"p_command": command}, ensure_ascii=False,
+                        sort_keys=True, separators=(",", ":")).encode("utf-8"),
+        method="POST",
+        headers={"Authorization": "Bearer " + token, "apikey": anon_key,
+                 "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            raw = response.read(1_048_577)
+            if len(raw) > 1_048_576:
+                raise SystemExit("policy RPC response is too large")
+            envelope = json.loads(raw.decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        raise SystemExit(f"policy RPC failed: HTTP {exc.code}") from None
+    except (urllib.error.URLError, UnicodeDecodeError, json.JSONDecodeError):
+        raise SystemExit("policy RPC returned an unreadable response") from None
+    if (not isinstance(envelope, dict) or set(envelope) != {
+            "schema_version","request_id","replayed","data","warnings"} or
+            envelope["schema_version"] != 1 or
+            envelope["request_id"] != command["request_id"] or
+            not isinstance(envelope["replayed"], bool) or
+            not isinstance(envelope["data"], dict) or
+            not isinstance(envelope["warnings"], list) or
+            any(not isinstance(warning, dict) or set(warning) != {
+                    "code", "field", "message_ko"}
+                for warning in envelope["warnings"]) or
+            envelope["warnings"] != sorted(
+                envelope["warnings"],
+                key=lambda item: (
+                    item["code"], item["field"] or "", item["message_ko"]
+                ))):
+        raise SystemExit("invalid policy RPC envelope")
+    return envelope["data"]
+
+
+def _sha(value, key: str) -> str:
+    digest = value.get(key)
+    if (not isinstance(digest, str) or len(digest) != 64 or
+            any(ch not in "0123456789abcdef" for ch in digest)):
+        raise SystemExit("invalid policy digest")
+    return digest
+
+
+def _formula_scenario_contract(value: dict) -> tuple[str, str, int]:
+    if not isinstance(value, dict):
+        raise SystemExit("formula must be an object")
+    mode = value.get("scenario_mode")
+    method = value.get("counterfactual_method")
+    scale = value.get("scenario_input_scale")
+    if mode not in {"target_lines", "direct_campaign_contribution"}:
+        raise SystemExit("invalid formula scenario mode")
+    if method not in {
+            "owner_manual_without_ppl", "matched_internal",
+            "pre_post_window", "other_owner_approved"}:
+        raise SystemExit("invalid formula counterfactual method")
+    if isinstance(scale, bool) or not isinstance(scale, int) or not 0 <= scale <= 12:
+        raise SystemExit("invalid formula scenario input scale")
+    return mode, method, scale
+
+
+def _formula_result(value: dict, expected: tuple[str, str, int]) -> None:
+    if set(value) != {
+            "formula_version_id", "version_label", "scenario_mode",
+            "counterfactual_method", "scenario_input_scale",
+            "rule_set_sha256", "formula_rule_ids"}:
+        raise SystemExit("invalid formula create result keys")
+    actual = (value["scenario_mode"], value["counterfactual_method"],
+              value["scenario_input_scale"])
+    if actual != expected:
+        raise SystemExit("formula scenario contract mismatch")
+
+
+def _exact_result(value: dict, keys: set[str], label: str) -> None:
+    if not isinstance(value, dict) or set(value) != keys:
+        raise SystemExit(f"invalid {label} result keys")
+
+
+def run(value: dict, base: str, token: str) -> dict:
+    if value["mode"] == "create_and_approve":
+        if value["formula"] is None or value["risk"] is None or any(
+                value[key] is not None for key in (
+                    "formula_version_id","risk_policy_id",
+                    "formula_rule_set_sha256","risk_policy_sha256",
+                    "expected_activation_id")):
+            raise SystemExit("create mode fields are inconsistent")
+        expected_scenario = _formula_scenario_contract(value["formula"])
+        formula = _rpc(base, token, "create_ppl_formula_version",
+                       _command(value["formula"], None))
+        _formula_result(formula, expected_scenario)
+        risk = _rpc(base, token, "create_ppl_risk_policy",
+                    _command(value["risk"], None))
+        _exact_result(risk, {
+            "risk_policy_id", "version_label", "policy_sha256"
+        }, "risk create")
+        formula_id = formula["formula_version_id"]
+        risk_id = risk["risk_policy_id"]
+        formula_hash = _sha(formula, "rule_set_sha256")
+        risk_hash = _sha(risk, "policy_sha256")
+        formula_approval = _rpc(base, token, "approve_ppl_formula_version", _command({
+            "formula_version_id": formula_id, "rule_set_sha256": formula_hash,
+            "approval_reason": value["approval_reason"]}, formula_id))
+        risk_approval = _rpc(base, token, "approve_ppl_risk_policy", _command({
+            "risk_policy_id": risk_id, "policy_sha256": risk_hash,
+            "approval_reason": value["approval_reason"]}, risk_id))
+        _exact_result(formula_approval, {
+            "formula_version_id", "formula_approval_id", "rule_set_sha256",
+            "distinct_active_owner_approval_count"
+        }, "formula approval")
+        _exact_result(risk_approval, {
+            "risk_policy_id", "risk_policy_approval_id", "policy_sha256",
+            "distinct_active_owner_approval_count"
+        }, "risk approval")
+        return {"mode":"first_owner_complete","formula_version_id":formula_id,
+                "risk_policy_id":risk_id,"formula_rule_set_sha256":formula_hash,
+                "risk_policy_sha256":risk_hash}
+    if value["formula"] is not None or value["risk"] is not None or any(
+            value[key] is None for key in (
+                "formula_version_id","risk_policy_id",
+                "formula_rule_set_sha256","risk_policy_sha256")):
+        raise SystemExit("activation mode fields are inconsistent")
+    formula_id = value["formula_version_id"]; risk_id = value["risk_policy_id"]
+    formula_hash = _sha(value, "formula_rule_set_sha256")
+    risk_hash = _sha(value, "risk_policy_sha256")
+    f_approval = _rpc(base, token, "approve_ppl_formula_version", _command({
+        "formula_version_id":formula_id,"rule_set_sha256":formula_hash,
+        "approval_reason":value["approval_reason"]},formula_id))
+    r_approval = _rpc(base, token, "approve_ppl_risk_policy", _command({
+        "risk_policy_id":risk_id,"policy_sha256":risk_hash,
+        "approval_reason":value["approval_reason"]},risk_id))
+    _exact_result(f_approval, {
+        "formula_version_id", "formula_approval_id", "rule_set_sha256",
+        "distinct_active_owner_approval_count"
+    }, "formula approval")
+    _exact_result(r_approval, {
+        "risk_policy_id", "risk_policy_approval_id", "policy_sha256",
+        "distinct_active_owner_approval_count"
+    }, "risk approval")
+    if (f_approval.get("distinct_active_owner_approval_count") != 2 or
+            r_approval.get("distinct_active_owner_approval_count") != 2):
+        raise SystemExit("two distinct active-owner approvals are required")
+    activation = _rpc(base, token, "activate_ppl_policy_pair", _command({
+        "formula_version_id":formula_id,"risk_policy_id":risk_id,
+        "formula_rule_set_sha256":formula_hash,"risk_policy_sha256":risk_hash,
+        "activation_reason":value["activation_reason"]},
+        value["expected_activation_id"]))
+    _exact_result(activation, {
+        "policy_activation_id", "supersedes_activation_id",
+        "formula_version_id", "risk_policy_id", "activated_at"
+    }, "activation")
+    return {"mode":"activated","formula_version_id":formula_id,
+            "risk_policy_id":risk_id,"formula_rule_set_sha256":formula_hash,
+            "risk_policy_sha256":risk_hash,
+            "policy_activation_id":activation["policy_activation_id"]}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--input", type=Path, required=True)
+    parser.add_argument("--supabase-url", required=True)
+    args = parser.parse_args(argv)
+    value = _read(args.input)
+    token = os.environ.get("PPL_OWNER_ACCESS_TOKEN") or getpass.getpass(
+        "Owner access token: ")
+    if not token:
+        raise SystemExit("owner access token is required")
+    print(json.dumps(run(value,args.supabase_url,token),sort_keys=True,
+                     separators=(",", ":")))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+```
+
+```python
+# tests/unit/test_configure_ppl_decision_policy.py
+import importlib.util
+import io
+import json
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[2] / "scripts/configure_ppl_decision_policy.py"
+SPEC = importlib.util.spec_from_file_location("configure_policy", SCRIPT)
+MODULE = importlib.util.module_from_spec(SPEC); SPEC.loader.exec_module(MODULE)
+
+
+def value(mode="create_and_approve"):
+    return {"mode":mode,"formula":{
+                "scenario_mode":"target_lines",
+                "counterfactual_method":"owner_manual_without_ppl",
+                "scenario_input_scale":6,
+            } if mode.startswith("create") else None,
+            "risk":{} if mode.startswith("create") else None,
+            "formula_version_id":None if mode.startswith("create") else 1,
+            "risk_policy_id":None if mode.startswith("create") else 2,
+            "formula_rule_set_sha256":None if mode.startswith("create") else "a"*64,
+            "risk_policy_sha256":None if mode.startswith("create") else "b"*64,
+            "expected_activation_id":None,"approval_reason":"synthetic approval",
+            "activation_reason":"synthetic activation"}
+
+
+def test_first_owner_sequence_and_no_secret_in_payload(monkeypatch):
+    calls=[]
+    replies=[{"formula_version_id":1,"version_label":"formula_synthetic",
+              "scenario_mode":"target_lines",
+              "counterfactual_method":"owner_manual_without_ppl",
+              "scenario_input_scale":6,"rule_set_sha256":"a"*64,
+              "formula_rule_ids":[10]},
+             {"risk_policy_id":2,"version_label":"risk_synthetic",
+              "policy_sha256":"b"*64},
+             {"formula_version_id":1,"formula_approval_id":11,
+              "rule_set_sha256":"a"*64,
+              "distinct_active_owner_approval_count":1},
+             {"risk_policy_id":2,"risk_policy_approval_id":12,
+              "policy_sha256":"b"*64,
+              "distinct_active_owner_approval_count":1}]
+    monkeypatch.setattr(MODULE,"_rpc",lambda base,token,op,command:
+                        (calls.append((op,command)) or replies.pop(0)))
+    result=MODULE.run(value(),"https://example.invalid","SECRET")
+    assert [c[0] for c in calls]==["create_ppl_formula_version",
+        "create_ppl_risk_policy","approve_ppl_formula_version",
+        "approve_ppl_risk_policy"]
+    assert "SECRET" not in json.dumps(calls) and result["mode"]=="first_owner_complete"
+
+
+def test_rpc_uses_exact_named_p_command_argument(monkeypatch):
+    captured = {}
+
+    class Response:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def read(self):
+            return json.dumps({
+                "schema_version":1,"request_id":"11111111-1111-4111-8111-111111111111",
+                "replayed":False,"data":{"ok":True},"warnings":[],
+            }).encode()
+
+    def open_request(request, timeout):
+        captured["url"] = request.full_url
+        captured["body"] = json.loads(request.data)
+        captured["timeout"] = timeout
+        captured["authorization"] = request.headers["Authorization"]
+        captured["apikey"] = request.headers["Apikey"]
+        return Response()
+
+    monkeypatch.setattr(MODULE.urllib.request, "urlopen", open_request)
+    monkeypatch.setenv("PPL_SUPABASE_ANON_KEY", "ANON")
+    command = {"schema_version":1,"request_id":"11111111-1111-4111-8111-111111111111",
+               "expected_head_id":None,"body":{}}
+    assert MODULE._rpc("https://example.invalid", "SECRET",
+                       "create_ppl_formula_version", command) == {"ok":True}
+    assert captured == {
+        "url":"https://example.invalid/rest/v1/rpc/create_ppl_formula_version",
+        "body":{"p_command":command},"timeout":30,
+        "authorization":"Bearer SECRET","apikey":"ANON",
+    }
+
+
+def test_second_owner_requires_two_approvals_before_activation(monkeypatch):
+    calls=[]; replies=[
+        {"formula_version_id":1,"formula_approval_id":11,
+         "rule_set_sha256":"a"*64,"distinct_active_owner_approval_count":2},
+        {"risk_policy_id":2,"risk_policy_approval_id":12,
+         "policy_sha256":"b"*64,"distinct_active_owner_approval_count":2},
+        {"policy_activation_id":3,"supersedes_activation_id":None,
+         "formula_version_id":1,"risk_policy_id":2,
+         "activated_at":"2026-01-01T00:00:00.000000Z"}]
+    monkeypatch.setattr(MODULE,"_rpc",lambda base,token,op,command:
+                        (calls.append(op) or replies.pop(0)))
+    assert MODULE.run(value("approve_and_activate"),"https://example.invalid","T")[
+        "policy_activation_id"]==3
+    assert calls[-1]=="activate_ppl_policy_pair"
+
+
+def test_digest_mismatch_and_one_owner_fail_closed(monkeypatch):
+    monkeypatch.setattr(MODULE,"_rpc",lambda *args,**kwargs:
+                        {"distinct_active_owner_approval_count":1})
+    with pytest.raises(SystemExit): MODULE.run(
+        value("approve_and_activate"),"https://example.invalid","T")
+    bad=value("approve_and_activate"); bad["formula_rule_set_sha256"]="bad"
+    with pytest.raises(SystemExit): MODULE.run(bad,"https://example.invalid","T")
+
+
+def test_module_has_no_database_client_or_secret_output(capsys):
+    source=SCRIPT.read_text(encoding="utf-8")
+    assert "psycopg" not in source and "service_role" not in source
+    assert "PPL_OWNER_ACCESS_TOKEN" in source
+```

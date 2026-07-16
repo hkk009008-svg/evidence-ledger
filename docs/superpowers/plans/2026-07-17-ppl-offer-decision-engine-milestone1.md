@@ -8,9 +8,9 @@
 
 **Goal:** Ship a useful, Korean-first PPL offer comparison workflow using only
 owner-confirmed offer terms and manual downside/base/upside scenarios. Owners can
-create or import a choice set, revise offers, seal a deterministic comparison,
-and record the final decision without any external provider, AI, or probability
-claim.
+create a choice set and, only if Gate D selects `manual_csv_xlsx`, import one;
+they can revise offers, seal a deterministic comparison, and record the final
+decision without any external provider, AI, or probability claim.
 
 **Architecture:** Stable identities plus immutable revisions live in `biz`;
 formula/risk/scenario/evaluation records live in a non-exposed `decision`
@@ -58,7 +58,8 @@ authorized implementation base.
 - deterministic `BUY | NEGOTIATE | TEST | SKIP | NEEDS_INFO` posture;
 - sealed evaluation snapshot before display;
 - separate append-only owner decision and booking record;
-- manual SwiftUI entry plus signed CSV/XLSX import;
+- manual SwiftUI entry, plus signed CSV/XLSX import only when Gate D selects
+  `manual_csv_xlsx`;
 - Korean comparison/evidence UI; and
 - synthetic-only committed tests and measurement examples.
 
@@ -89,16 +90,22 @@ authorized implementation base.
   write tests appropriate to its surface.
 - Derived money is Postgres-owned. Swift and Python may display or transport
   results but may not independently reproduce business action rules.
-- One task equals one focused commit, followed by spec review, code-quality
-  review, tests, and an independent read-only Codex verdict for auth, money,
-  trust, or task GO.
+- One independently authorized production slice equals one focused commit,
+  followed by spec review, code-quality review, tests, and an independent
+  read-only Codex verdict for auth, money, trust, or task GO. Task 3 is the
+  explicit exception to a one-commit-per-number rule: Task 3A and Task 3B have
+  separate authority and commit boundaries below.
 - No push occurs without recorded GO and a separate owner authorization.
 
 ## Activation gates
 
-Tasks 1 and 2 may build fail-closed infrastructure. Task 3 must stop before
-activating a live formula/risk version until both active owners have ruled on
-the following packet in one sitting:
+Tasks 1 and 2 may build fail-closed infrastructure. After both have independent
+spec and executability GO, Task 3A may build and locally commit only generic,
+fail-closed policy/evaluation infrastructure. Task 3A contains no formula
+document, private owner values, approval receipts, or live policy activation.
+Task 3B remains blocked before formula documentation, private policy
+configuration, two-owner approval, and live formula/risk activation until both
+active owners have ruled on the following packet in one sitting:
 
 1. Target metric: approve `incremental_settled_contribution` or name a precise
    replacement.
@@ -116,7 +123,10 @@ the following packet in one sitting:
    month, even when package deliverables span air months.
 6. Action truth table: exact meanings of `BUY`, `NEGOTIATE`, `TEST`, `SKIP`, and
    `NEEDS_INFO` under manual evidence.
-7. Initial formats: confirm manual form plus CSV/XLSX.
+7. Initial formats: choose `manual_only` or `manual_csv_xlsx`. Two distinct
+   current active owners must record the same ruling digest/status before the
+   capability response makes either outcome effective; an implementer cannot
+   choose it.
 
 Record policy in symbolic committed docs and versioned database rows. Sensitive
 values and representative real examples remain out of git. If a ruling is
@@ -252,70 +262,72 @@ limited to 50 and expose large evidence/history collections by section/cursor.
 
 ### Step 1: Create an isolated current-base worktree
 
-- [ ] Run `env -u GIT_INDEX_FILE git fetch origin`.
-- [ ] Confirm the shared checkout's unrelated `.vscode/` remains untouched.
-- [ ] Reconcile the two plan files with current `origin/main`. Because they were
+- [x] Run `env -u GIT_INDEX_FILE git fetch origin`.
+- [x] Confirm the shared checkout's unrelated `.vscode/` remains untouched.
+- [x] Reconcile the two plan files with current `origin/main`. Because they were
       untracked when authored, execution requires either an owner-authorized
       docs-only planning commit or an explicit two-file transplant into the new
       branch; a worktree from `origin/main` alone will not contain them.
-- [ ] Detect whether the executor is already isolated. Prefer the platform's
+- [x] Detect whether the executor is already isolated. Prefer the platform's
       native worktree mechanism. For manual fallback, use a project-local
       `.worktrees/` only after adding it to `.gitignore` in an explicit prep
       commit; never create an unignored worktree directory.
-- [ ] Create branch `codex/ppl-offer-decision-m1` from the reconciled current
+- [x] Create branch `codex/ppl-offer-decision-m1` from the reconciled current
       remote plus planning artifact.
-- [ ] Bootstrap Python in the isolated tree. Reuse the root checkout's `.venv`
+- [x] Bootstrap Python in the isolated tree. Reuse the root checkout's `.venv`
       only if its interpreter/dependency probe passes; otherwise create the
       ignored `.venv` and install both `requirements-dev.txt` and
       `import/requirements.txt` with Python 3.14 (repo floor remains 3.11).
-- [ ] Run the selected venv's `scripts/ci_smoke.py` in the worktree and capture
+- [x] Run the selected venv's `scripts/ci_smoke.py` in the worktree and capture
       output in the task ledger.
-- [ ] Inspect the current migration tail, `ARCHITECTURE.md` verification footer,
+- [x] Inspect the current migration tail, `ARCHITECTURE.md` verification footer,
       and any commits newer than this plan; renumber migration filenames below
       if necessary before writing code.
 
 ### Step 2: Write the binding design amendment
 
-- [ ] State the narrow `direct_sales` purpose, five action codes, human final
+- [x] State the narrow `direct_sales` purpose, five action codes, human final
       authority, lifecycle, evidence hierarchy, schema boundaries, revision
       semantics, and non-goals from the roadmap.
-- [ ] Explicitly say that broad chat/learning phases in the 2026-07-02 spec are
+- [x] Explicitly say that broad chat/learning phases in the 2026-07-02 spec are
       deferred, not deleted.
-- [ ] Resolve the client decision in favor of the existing SwiftUI app for this
+- [x] Resolve the client decision in favor of the existing SwiftUI app for this
       milestone; CSV/XLSX is a trusted admin import lane, not a second product.
-- [ ] Include the formula/risk activation gates and fail-closed behavior.
-- [ ] Include the no-scraping/provider-disabled posture for this milestone.
-- [ ] Freeze `docs/domain/ppl-offer-api-v1.md`: every request/response key and
+- [x] Include the formula/risk activation gates and fail-closed behavior.
+- [x] Include the no-scraping/provider-disabled posture for this milestone.
+- [x] Freeze `docs/domain/ppl-offer-api-v1.md`: every request/response key and
       type/nullability, command receipt/idempotency rules, cursor/order contract,
       canonical decimal grammar, stable errors/warnings, capability/reference
       DTOs, scenario metric/unit DTO, revision history, and golden JSON examples.
-- [ ] Expand Tasks 1–6 into the six named child plans. Each child plan must quote
+- [x] Expand Tasks 1–6 into the six named child plans. Each child plan must quote
       the frozen contract version/hash, provide exact table column types/checks/
       indexes and function signatures/bodies relevant to that slice, include
       complete red tests plus expected failure output, name every file/command,
       and leave no material schema or trust decision to the implementer.
-- [ ] Present the Activation Gates as one batched owner packet. Auth/domain child
-      plans may be drafted fail-closed, but the engine/import/iOS contract plans
-      cannot receive executability GO until the applicable rulings are recorded.
-- [ ] Run an independent spec review and an executability review over each child
+- [x] Present the Activation Gates as one batched owner packet. Auth/domain child
+      plans may be drafted fail-closed. Task 3A generic infrastructure may
+      receive executability GO only after Tasks 1 and 2 each receive independent
+      GO; Task 3B formula/private-policy/approval/activation work, Task 4 import,
+      and active Task 5 workflow remain blocked on their applicable rulings.
+- [x] Run an independent spec review and an executability review over each child
       plan. A production task remains blocked until both reviews return GO.
 
 ### Step 3: Append ADR-008
 
-- [ ] Append `ADR-008: Build the direct-sales PPL offer engine as an additive
+- [x] Append `ADR-008: Build the direct-sales PPL offer engine as an additive
       vertical slice` to `DECISIONS.md`; never edit prior ADRs.
-- [ ] Record alternatives: SwiftUI vertical slice, web/PWA, dormant-branch
+- [x] Record alternatives: SwiftUI vertical slice, web/PWA, dormant-branch
       merge, and provider-first build.
-- [ ] Record consequences: one new client mutation area, private `decision`
+- [x] Record consequences: one new client mutation area, private `decision`
       schema, explicit owner gates, and deferred chat/provider/model work.
 
 ### Step 4: Synchronize truth docs without claiming shipped behavior
 
-- [ ] In `README.md` and `ARCHITECTURE.md`, describe the approved next slice as
+- [x] In `README.md` and `ARCHITECTURE.md`, describe the approved next slice as
       planned until code lands.
-- [ ] In `docs/MANUAL.md`, add Korean `[예정]` and `[소유자 확정 전]` sections;
+- [x] In `docs/MANUAL.md`, add Korean `[예정]` and `[소유자 확정 전]` sections;
       do not mark the engine available.
-- [ ] Cite every factual inventory statement with its producing command.
+- [x] Cite every factual inventory statement with its producing command.
 
 ### Step 5: Verify and commit
 
@@ -328,8 +340,8 @@ env -u GIT_INDEX_FILE git diff --check
 env -u GIT_INDEX_FILE git diff --stat
 ```
 
-- [ ] Review the diff for accidental product-scope deletion or real-data text.
-- [ ] Commit only the named Task-0 truth/design/child-plan artifacts plus the two
+- [x] Review the diff for accidental product-scope deletion or real-data text.
+- [x] Commit only the named Task-0 truth/design/child-plan artifacts plus the two
       master planning files if transplanted/changed: `docs: bind PPL offer
       decision engine slice`.
 
@@ -342,8 +354,11 @@ env -u GIT_INDEX_FILE git diff --stat
 - Create: `supabase/migrations/20260717000100_app_membership.sql`
 - Create: `db/tests/test_membership_boundary.py`
 - Modify: `db/tests/test_entry_write_path.py`
+- Modify: `db/tests/test_rpcs.py`
 - Modify: `db/tests/test_rls_grants.py`
 - Modify: `db/tests/test_metric_views.py`
+- Modify: `import/load_staging.py`
+- Modify: `import/tests/test_load_staging.py`
 - Modify: `scripts/seed_users.sh`
 - Modify: `ARCHITECTURE.md`
 - Modify: `OPERATIONS.md`
@@ -402,14 +417,19 @@ In `20260717000100_app_membership.sql`:
       the current local Postgres version requires it).
 - [ ] Keep SELECT grants to authenticated members; RLS performs row filtering.
 - [ ] Modify `biz.record_slot(jsonb)` and `biz.record_result(jsonb)` in the new
-      migration: when `auth.uid()` is non-null, require an active owner before
-      writing; preserve the trusted postgres/import path when no JWT exists.
+      migration so both wrappers unconditionally require an active owner before
+      writing. Preserve trusted postgres/import compatibility only through the
+      separately named, ungranted `_record_slot_trusted(jsonb)` and
+      `_record_result_trusted(jsonb)` helpers; null JWT is never authorization.
 - [ ] Recreate from the terminal definitions, not an earlier migration body:
       preserve every validation, warning, target-quantity, near-duplicate, and
       commission-limit behavior from
       `20260708000200_entry_validations.sql` plus the current `record_result`.
       Keep `db/tests/test_rpcs.py` in the regression run.
 - [ ] Revoke/grant function signatures explicitly after `CREATE OR REPLACE`.
+- [ ] Route the 16 slot and one result validation-only calls in
+      `db/tests/test_rpcs.py` through the ungranted trusted helpers. Keep public
+      wrapper membership/owner behavior in the dedicated boundary/ACL tests.
 
 ### Step 4: Provision local membership safely
 
@@ -606,8 +626,10 @@ biz.record_ppl_offer_revision(jsonb)   -> jsonb
       loader call the same helpers so Python never reimplements revision rules.
 - [ ] Reject unknown payload keys and malformed JSON shapes rather than silently
       dropping them.
-- [ ] Return IDs, revision numbers, warnings, and missing critical fields; never
-      return a calculated action in this task.
+- [ ] Return the exact v1 IDs, revision numbers, and warnings; Task 2 never
+      returns a calculated action or a `missing_fields` array. Missing critical
+      fields are reported only by the Task-3 evaluation DTO after formula-bound
+      validation, as frozen in the v1 API.
 - [ ] Add member-readable `biz.list_ppl_reference_data(jsonb)` per the v1 API:
       bounded products (`id`, canonical name), eligible target slots (`id`,
       date/time/channel/product/commission model), current vendor heads (`id`,
@@ -656,24 +678,41 @@ history as the gate.
 
 ## Task 3: Add approved policies and the sealed deterministic engine
 
-**Owner gate:** Stop here until the activation packet is answered. Schema may
-land fail-closed, but no live formula/risk version may be activated from guessed
-values.
+**Two authority boundaries:**
+
+- **Task 3A — generic fail-closed infrastructure.** Dispatch only after Tasks 1
+  and 2 each have independent spec and executability GO. It may implement,
+  verify, independently review, and locally commit the closed policy schema,
+  deterministic engine, concurrency controls, serializers, operations client,
+  and synthetic tests. It must not create the formula document, supply private
+  owner values, record owner approvals, or activate a live formula/risk pair.
+- **Task 3B — approved formula and activation.** Stop until Gates B and C are
+  answered. That separate authority permits the formula document, gitignored
+  private policy configuration, two distinct active-owner approvals, and live
+  pair activation. It never permits generated SQL or changes to the reviewed
+  Task-3A trust/concurrency mechanics. Any tracked Task-3B artifact uses its own
+  reviewed local commit; owner values, receipts, and activation rows remain
+  operations data and never enter git.
+
+The steps below describe both slices. Task 3A skips the Gate-B formula-document
+step and lands only its named infrastructure files; Task 3B returns to that
+step and the activation protocol after Gates B/C. Task 3 as a whole is GO only
+after both boundaries complete and receive their required independent reviews.
 
 **Files:**
 
-- Create: `docs/domain/ppl-financial-formula-v1.md`
-- Create: `supabase/migrations/20260717000500_decision_policy.sql`
-- Create: `supabase/migrations/20260717000600_offer_evaluation.sql`
-- Create: `scripts/configure_ppl_decision_policy.py`
-- Create: `tests/unit/test_configure_ppl_decision_policy.py`
-- Create: `db/tests/test_ppl_decision_policy.py`
-- Create: `db/tests/test_ppl_offer_evaluation.py`
-- Create: `db/tests/test_ppl_offer_cutoff.py`
-- Create: `scripts/measure_ppl_offer_decision.py`
-- Create: `tests/unit/test_ppl_offer_measurement.py`
-- Modify: `db/tests/test_rls_grants.py`
-- Modify: `ARCHITECTURE.md`
+- Task 3B create: `docs/domain/ppl-financial-formula-v1.md`
+- Task 3A create: `supabase/migrations/20260717000500_decision_policy.sql`
+- Task 3A create: `supabase/migrations/20260717000600_offer_evaluation.sql`
+- Task 3A create: `scripts/configure_ppl_decision_policy.py`
+- Task 3A create: `tests/unit/test_configure_ppl_decision_policy.py`
+- Task 3A create: `db/tests/test_ppl_decision_policy.py`
+- Task 3A create: `db/tests/test_ppl_offer_evaluation.py`
+- Task 3A create: `db/tests/test_ppl_offer_cutoff.py`
+- Task 3A create: `scripts/measure_ppl_offer_decision.py`
+- Task 3A create: `tests/unit/test_ppl_offer_measurement.py`
+- Task 3A modify: `db/tests/test_rls_grants.py`
+- Task 3A modify: `ARCHITECTURE.md`
 
 ### Step 1: Write the symbolic formula document
 
@@ -693,7 +732,10 @@ values.
       attribution. Any other formula kind returns `NEEDS_INFO` and receives a
       separate plan rather than being encoded as arbitrary executable SQL.
 - [ ] If Gate B selects a target metric/formula outside that allowlist, stop and
-      amend the design/implementation plan before writing Task 3 production SQL.
+      amend the design/implementation plan before Task-3B private configuration
+      or activation. If the ruling requires a Task-3A SQL change, preserve the
+      reviewed infrastructure commit and authorize a separate focused plan,
+      commit, and review rather than mutating it under Gate-B authority.
 - [ ] Record decimal scale, intermediate/final rounding, and VAT normalization.
 
 ### Step 2: Write failing policy tests
@@ -834,7 +876,8 @@ Use synthetic offers and owner policy rows. Pin at least these cases:
 - [ ] `downside_loss = greatest(0, -downside_profit)` is zero for nonnegative
       downside profit, passes exactly at the effective cap, and fails one KRW
       over it; Gate C must explicitly amend this formula if another definition
-      is desired before Task 3 SQL;
+      is desired before Task-3B activation, and any resulting infrastructure
+      change requires separate plan/commit/review authority;
 - [ ] scenario ceiling subtracts non-quote costs and explicit risk reserve and is
       floored at zero;
 - [ ] probability and quantile columns remain `NULL` in manual mode;
@@ -1036,9 +1079,9 @@ reachable only through the reviewed functions.
 - [ ] Unit tests run it against synthetic fixtures and assert exact output.
 - [ ] No real business values or generated real output enter git.
 
-### Step 8: Verify
+### Step 8: Verify and respect both commit boundaries
 
-Run:
+For Task 3A, run before any owner policy values are supplied:
 
 ```bash
 scripts/db_test.sh
@@ -1051,15 +1094,37 @@ env -u GIT_INDEX_FILE git diff --check
 
 - [ ] Review Postgres decimal/rounding behavior and every action branch.
 - [ ] Review the time cutoff with deliberately inserted future rows.
-- [ ] Obtain independent money-math, cutoff, hash, and RLS verification.
-- [ ] Commit: `feat(decision): seal deterministic PPL offer evaluations`.
+- [ ] Stage only the Task-3A files named above, explicitly excluding
+      `docs/domain/ppl-financial-formula-v1.md`, private owner values, approval
+      receipts, and activation data. Commit locally as
+      `feat(decision): add fail-closed PPL engine infrastructure`.
+- [ ] Obtain independent money-math, cutoff, hash, and RLS verification over the
+      exact Task-3A commit.
+- [ ] Stop Task 3B until Gates B/C are answered. Then author and hash the formula
+      document and prepare policy values only through gitignored operations
+      input; do not approve or activate yet.
+- [ ] Stage only `docs/domain/ppl-financial-formula-v1.md` for the separately
+      authorized Task-3B tracked change and commit locally as
+      `docs(decision): bind approved PPL financial formula`. Private values,
+      receipts, and activation rows remain untracked operations data.
+- [ ] Independently verify the exact Task-3B formula-doc commit and gitignored
+      configuration against the recorded rulings. Only after GO, obtain two
+      distinct active-owner approvals and activate the exact pair.
+- [ ] Run the Task-3A suite again plus the gitignored owner-value acceptance
+      packet. Independently verify the approval digests and activation evidence.
+- [ ] Mark Task 3 committed GO only after both local commits and all required
+      independent reviews are GO. Stop before push/merge or Task 4.
 
 ---
 
 ## Task 4: Add signed CSV/XLSX offer import
 
-**Owner gate:** Confirm manual form plus CSV/XLSX and approve the canonical
-column mapping before accepting real files.
+**Owner gate:** This task has two terminal Gate-D outcomes. Effective
+`manual_only` records `SKIPPED-NOT-APPLICABLE`, creates none of the files below,
+and creates no Task-4 commit. Effective `manual_csv_xlsx` requires the canonical
+column mapping below plus Tasks 1–3 committed GO before dispatch. In either
+case, two matching current-active-owner ruling receipts and the resulting
+capability status—not this prose—bind the outcome.
 
 **Files:**
 
@@ -1075,6 +1140,7 @@ column mapping before accepting real files.
 - Create: `import/tests/test_ppl_offer_parse.py`
 - Create: `import/tests/test_ppl_offer_review.py`
 - Create: `import/tests/test_ppl_offer_import.py`
+- Create: `import/tests/test_ppl_offer_cli.py`
 - Create: `supabase/migrations/20260717000700_ppl_offer_import_evidence.sql`
 - Modify: `OPERATIONS.md`
 
@@ -1214,37 +1280,32 @@ env -u GIT_INDEX_FILE git diff --check
 
 ## Task 5: Add the Korean SwiftUI comparison workflow
 
+**Dependency:** Task 3 must be committed GO and Gate D must have a terminal
+effective disposition. Under `manual_only`, the recorded Task-4
+`SKIPPED-NOT-APPLICABLE` outcome satisfies the format dependency and Task 5 may
+proceed without a Task-4 commit. Under `manual_csv_xlsx`, Task 4 must be
+committed GO first.
+
 **Files:**
 
 - Create: `ios/EvidenceLedger/Sources/Models/CanonicalDecimal.swift`
-- Create: `ios/EvidenceLedger/Sources/Models/PplChoiceSet.swift`
-- Create: `ios/EvidenceLedger/Sources/Models/PplOffer.swift`
-- Create: `ios/EvidenceLedger/Sources/Models/PplOfferEvaluation.swift`
-- Create: `ios/EvidenceLedger/Sources/Models/PplOwnerDecision.swift`
-- Create: `ios/EvidenceLedger/Sources/Models/PplDecisionCapabilities.swift`
-- Create: `ios/EvidenceLedger/Sources/Models/PplReferenceData.swift`
+- Create: `ios/EvidenceLedger/Sources/Models/PplDecisionWire.swift`
 - Create: `ios/EvidenceLedger/Sources/Features/PPLDecision/PplDecisionAPI.swift`
 - Create: `ios/EvidenceLedger/Sources/Features/PPLDecision/PplDecisionModel.swift`
 - Create: `ios/EvidenceLedger/Sources/Features/PPLDecision/PplDraftValidation.swift`
 - Create: `ios/EvidenceLedger/Sources/Features/PPLDecision/PplPendingCommandJournal.swift`
-- Create: `ios/EvidenceLedger/Sources/Features/PPLDecision/PplDecisionListView.swift`
-- Create: `ios/EvidenceLedger/Sources/Features/PPLDecision/PplDecisionDetailView.swift`
-- Create: `ios/EvidenceLedger/Sources/Features/PPLDecision/PplOfferFormView.swift`
-- Create: `ios/EvidenceLedger/Sources/Features/PPLDecision/PplScenarioFormView.swift`
-- Create: `ios/EvidenceLedger/Sources/Features/PPLDecision/PplOfferComparisonView.swift`
-- Create: `ios/EvidenceLedger/Sources/Features/PPLDecision/PplDecisionEvidenceView.swift`
-- Create: `ios/EvidenceLedger/Sources/Features/PPLDecision/PplOwnerDecisionView.swift`
+- Create: `ios/EvidenceLedger/Sources/Features/PPLDecision/PplDecisionViews.swift`
 - Create: `ios/EvidenceLedger/Tests/PplDecisionDecodingTests.swift`
 - Create: `ios/EvidenceLedger/Tests/PplDecisionModelTests.swift`
 - Create: `ios/EvidenceLedger/Tests/PplDecisionPresentationTests.swift`
 - Create: `ios/EvidenceLedger/Tests/PplDraftValidationTests.swift`
 - Create: `ios/EvidenceLedger/Tests/PplPendingCommandTests.swift`
-- Modify: `ios/EvidenceLedger/Sources/Models/SlotPnl.swift`
 - Modify: `ios/EvidenceLedger/Sources/EvidenceLedgerApp.swift`
 
-Do not modify `AppConfig.swift`, `Config.plist`, `Config.sample.plist`,
-`Info.plist`, `Supa.swift`, or `project.yml` unless a failing build proves a
-specific need and the task review approves the scope change.
+Do not modify `SlotPnl.swift`, `AppConfig.swift`, `Config.plist`,
+`Config.sample.plist`, `Info.plist`, `Supa.swift`, or `project.yml`. XcodeGen's
+existing recursive `Sources` and `Tests` entries include every file above, so a
+worker has no project-file judgment to make.
 
 ### Step 1: Write failing model/presentation tests
 
@@ -1380,13 +1441,36 @@ env -u GIT_INDEX_FILE git diff --check
 
 ## Task 6: Prove the end-to-end milestone and synchronize truth
 
+**Dependency:** Tasks 1, 2, 3, and 5 must be committed GO and Gate D must have a
+terminal effective disposition. `manual_only` requires the recorded Task-4
+`SKIPPED-NOT-APPLICABLE` outcome, no Task-4 commit, and acceptance proof that
+the import RPC, production files, and UI surface are absent. `manual_csv_xlsx`
+requires Task 4 committed GO and the signed-file/manual-command parity path.
+
 **Files:**
 
+- Create: `scripts/extract_ppl_offer_api_golden.py`
+- Create: `scripts/build_ppl_swift_fixture_bridge.py`
+- Create: `tests/unit/test_ppl_offer_api_golden.py`
+- Create: `tests/unit/test_ppl_swift_fixture_bridge.py`
+- Create: `tests/fixtures/ppl_offer_api_v1/normal-command.json`
+- Create: `tests/fixtures/ppl_offer_api_v1/normal-response.json`
+- Create: `tests/fixtures/ppl_offer_api_v1/replay-response.json`
+- Create: `tests/fixtures/ppl_offer_api_v1/empty-read.json`
+- Create: `tests/fixtures/ppl_offer_api_v1/stale-head-error.json`
+- Create: `tests/fixtures/ppl_offer_api_v1/policy-inactive-error.json`
+- Create: `tests/fixtures/ppl_offer_api_v1/unknown-field-error.json`
+- Create: `tests/fixtures/ppl_offer_api_v1/payload-limit-error.json`
+- Create: `tests/fixtures/ppl_offer_api_v1/confirmed-absent.json`
+- Create: `tests/fixtures/ppl_offer_api_v1/comparison-missing-scenario.json`
+- Create: `db/tests/test_ppl_offer_m1_e2e.py`
+- Create: `import/tests/test_ppl_offer_contract_parity.py`
+- Create: `ios/EvidenceLedger/Tests/PplDecisionContractParityTests.swift`
 - Modify: `ARCHITECTURE.md`
 - Modify: `OPERATIONS.md`
 - Modify: `docs/MANUAL.md`
 - Modify: `README.md`
-- Modify: this plan's completed checkboxes
+- Modify: `docs/superpowers/plans/2026-07-17-ppl-offer-decision-engine-milestone1.md`
 - Create under gitignored scratch only:
   `.superpowers/sdd/ppl-offer-decision-m1-2026-07-17.md`
 

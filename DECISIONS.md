@@ -347,3 +347,54 @@ remain ungranted; imports/service-role calls keep the existing payload-driven
   entry RPCs execute"; direct table writes and resolver RPCs stay denied.
 - Regression coverage lives in `db/tests/test_entry_write_path.py` and the
   flipped pin in `db/tests/test_rls_grants.py`.
+
+---
+
+## ADR-008: Build the direct-sales PPL offer engine as an additive vertical slice (2026-07-17)
+
+**Status:** Accepted for planning; activation remains owner-gated
+
+**Context:**
+The existing product records and displays historical broadcast/PPL accounting,
+but it has no bounded workflow for preserving vendor offer revisions, comparing
+manual direct-sales scenarios, sealing the exact evidence used, and recording a
+separate human decision. The approved 2026-07-02 design also contains broader
+chat, learning, and recommendation phases whose trust fences remain valid but
+whose breadth would delay a useful owner workflow.
+
+**Decision:**
+Add the direct-sales PPL offer decision workflow as a new vertical slice on the
+existing Postgres/Supabase system of record and existing SwiftUI app. Stable
+identities plus immutable revisions live in `biz`; authorization and private
+actor-scoped command receipts live in non-exposed `app`; formula, risk, manual
+scenario, and sealed evaluation records live in non-exposed `decision`; and
+import/evaluation evidence extends `trust`. The calculated five-state posture is
+never purchase authority; a separate authenticated owner action remains final.
+Formula, risk/action, timezone, rounding, package-allocation, and initial-format
+behavior stay fail-closed until the owners answer the batched activation packet.
+
+Alternatives considered:
+
+- **SwiftUI vertical slice (selected):** preserves one product, one system of
+  record, and a thin client that renders server-sealed values.
+- **New web/PWA:** rejected for this milestone because it creates a second
+  product/write client before the owner workflow is proven.
+- **Merge the dormant recommendation branch:** rejected because its retrospective
+  assumptions and non-actionable output are not this prospective, owner-gated
+  contract; reviewed components may be ported later by path.
+- **Provider-first build:** rejected because provider permission and market
+  context cannot substitute for the internal formula/risk/offer workflow.
+
+**Consequences:**
+
+- The app gains one planned client mutation area, still limited to reviewed
+  owner-only RPCs with no direct table writes.
+- `decision` is private and excluded from PostgREST schemas; cross-schema reads
+  use fixed member-checking functions.
+- Owner gates are explicit durable data, not inferred defaults. Until activated,
+  the engine returns policy-inactive/abstention states and cannot produce a live
+  action.
+- Broad chat, learning, provider, market, comparable, outcome, probability, and
+  model work is deferred rather than removed.
+- Milestone 1 has no provider/network/scraping path and never writes an offer or
+  booking into accounting PPL allocations.
