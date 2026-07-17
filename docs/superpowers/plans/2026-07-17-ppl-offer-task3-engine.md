@@ -425,7 +425,7 @@ def test_mismatched_initial_format_votes_never_activate_a_format(db):
         "owner_ruling_required"
 
 
-@pytest.mark.parametrize(("rpc_name", "request", "path"), [
+@pytest.mark.parametrize(("rpc_name", "payload", "path"), [
     ("list_ppl_choice_set_cards", {
         "schema_version": 1, "statuses": [None], "limit": 50, "after": None,
     }, "/statuses"),
@@ -438,12 +438,12 @@ def test_mismatched_initial_format_votes_never_activate_a_format(db):
         "limit": 50, "after": None,
     }, "/entity_type"),
 ])
-def test_read_enum_nulls_fail_as_types_before_lookup(db, rpc_name, request, path):
+def test_read_enum_nulls_fail_as_types_before_lookup(db, rpc_name, payload, path):
     add_member(db, OWNER); auth(db, OWNER)
     with pytest.raises(psycopg.errors.RaiseException) as error:
         db.execute(
             f"select biz.{rpc_name}(%s::jsonb)",
-            (json.dumps(request, separators=(",", ":")),),
+            (json.dumps(payload, separators=(",", ":")),),
         )
     rendered = str(error.value)
     assert "PPL_INVALID_TYPE" in rendered
