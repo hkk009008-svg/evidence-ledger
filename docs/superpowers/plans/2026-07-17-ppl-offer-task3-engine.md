@@ -194,7 +194,11 @@ evaluation row. The already-landed generic engine remains inert.
   cases:
 
 ```python
+import concurrent.futures
 import json
+import threading
+import time
+
 import psycopg
 import pytest
 
@@ -240,6 +244,154 @@ def risk_body():
         }],
         "owner_ruling_ref":"synthetic://task3-gate-fixture",
     }
+
+
+def _create_approved_policy_pair(db):
+    add_member(db, OWNER); add_member(db, OWNER2)
+    auth(db, OWNER)
+    formula = db.execute(
+        "select biz.create_ppl_formula_version(%s::jsonb)",
+        (json.dumps(command(formula_body())),),
+    ).fetchone()[0]["data"]
+    risk = db.execute(
+        "select biz.create_ppl_risk_policy(%s::jsonb)",
+        (json.dumps(command(risk_body())),),
+    ).fetchone()[0]["data"]
+    for owner_id in (OWNER, OWNER2):
+        if owner_id != OWNER:
+            reset(db); auth(db, owner_id)
+        db.execute(
+            "select biz.approve_ppl_formula_version(%s::jsonb)",
+            (json.dumps(command({
+                "formula_version_id": formula["formula_version_id"],
+                "rule_set_sha256": formula["rule_set_sha256"],
+                "approval_reason": "synthetic formula approval",
+            }, head=formula["formula_version_id"])),),
+        )
+        db.execute(
+            "select biz.approve_ppl_risk_policy(%s::jsonb)",
+            (json.dumps(command({
+                "risk_policy_id": risk["risk_policy_id"],
+                "policy_sha256": risk["policy_sha256"],
+                "approval_reason": "synthetic risk approval",
+            }, head=risk["risk_policy_id"])),),
+        )
+    reset(db)
+    return formula, risk
+
+
+def test_activation_holds_approver_membership_until_activation_commit(db):
+    formula, risk = _create_approved_policy_pair(db)
+    dsn = f"postgresql://postgres:postgres@127.0.0.1:54322/{db.info.dbname}"
+    barrier_key = "synthetic.policy_activation.before_insert"
+    activation_ready = threading.Event()
+    revocation_ready = threading.Event()
+    state = {}
+
+    db.execute("""
+      create function decision._test_policy_activation_insert_barrier()
+      returns trigger language plpgsql
+      set search_path=pg_catalog,pg_temp as $$
+      begin
+        perform pg_advisory_xact_lock(
+          hashtextextended('synthetic.policy_activation.before_insert',0));
+        return new;
+      end $$
+    """)
+    db.execute("""
+      create trigger test_policy_activation_insert_barrier before insert
+      on decision.policy_pair_activation_events for each row execute function
+      decision._test_policy_activation_insert_barrier()
+    """)
+
+    def activate():
+        with psycopg.connect(dsn, autocommit=True) as connection:
+            connection.execute("set statement_timeout='15s'")
+            auth(connection, OWNER)
+            state["activation_pid"] = connection.execute(
+                "select pg_backend_pid()"
+            ).fetchone()[0]
+            activation_ready.set()
+            return connection.execute(
+                "select biz.activate_ppl_policy_pair(%s::jsonb)",
+                (json.dumps(command({
+                    "formula_version_id": formula["formula_version_id"],
+                    "risk_policy_id": risk["risk_policy_id"],
+                    "formula_rule_set_sha256": formula["rule_set_sha256"],
+                    "risk_policy_sha256": risk["policy_sha256"],
+                    "activation_reason": "synthetic activation race",
+                })),),
+            ).fetchone()[0]
+
+    def revoke_second_owner():
+        with psycopg.connect(dsn, autocommit=True) as connection:
+            connection.execute("set statement_timeout='15s'")
+            state["revocation_pid"] = connection.execute(
+                "select pg_backend_pid()"
+            ).fetchone()[0]
+            revocation_ready.set()
+            return connection.execute(
+                "update app.members set active=false,"
+                "revoked_at=transaction_timestamp(),revoked_by=%s "
+                "where user_id=%s", (OWNER, OWNER2),
+            ).rowcount
+
+    def wait_for(predicate, *, timeout=5):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if predicate():
+                return True
+            time.sleep(0.01)
+        return False
+
+    blocker = psycopg.connect(dsn, autocommit=False)
+    blocker.execute(
+        "select pg_advisory_xact_lock(hashtextextended(%s,0))",
+        (barrier_key,),
+    )
+    blocked_by_activation = False
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+            activation_future = executor.submit(activate)
+            try:
+                assert activation_ready.wait(5), \
+                    "activation worker did not report its PID"
+                assert wait_for(lambda: db.execute(
+                    "select wait_event_type='Lock' and wait_event='advisory' "
+                    "from pg_stat_activity where pid=%s",
+                    (state["activation_pid"],),
+                ).fetchone() == (True,)), \
+                    "activation never reached the before-insert barrier"
+                revocation_future = executor.submit(revoke_second_owner)
+                assert revocation_ready.wait(5), \
+                    "revocation worker did not report its PID"
+                blocked_by_activation = wait_for(lambda: db.execute(
+                    "select %s=any(pg_blocking_pids(%s))",
+                    (state["activation_pid"], state["revocation_pid"]),
+                ).fetchone() == (True,) or revocation_future.done()) and \
+                    not revocation_future.done()
+            finally:
+                blocker.commit()
+            activation_result = activation_future.result(timeout=10)
+            revoked_rows = revocation_future.result(timeout=10)
+    finally:
+        blocker.rollback()
+        blocker.close()
+        db.execute("drop trigger if exists test_policy_activation_insert_barrier "
+                   "on decision.policy_pair_activation_events")
+        db.execute("drop function if exists "
+                   "decision._test_policy_activation_insert_barrier()")
+
+    assert blocked_by_activation, \
+        "owner revocation committed between approval validation and activation"
+    assert activation_result["data"]["policy_activation_id"] is not None
+    assert revoked_rows == 1
+    assert db.execute(
+        "select count(*) from decision.policy_pair_activation_events"
+    ).fetchone()[0] == 1
+    assert db.execute(
+        "select count(*) from decision._active_ppl_policy()"
+    ).fetchone()[0] == 0
 
 
 def test_policy_cannot_activate_without_two_distinct_active_owner_approvals(db):
@@ -5749,6 +5901,19 @@ body retains all eleven validated `create_ppl_formula_version.body` fields—
 `rules`, and `owner_ruling_ref`—and only reorders `rules` by `rule_key ASC`.
 There is no exclusion list and no other array/object normalization.
 
+Activation uses the same formula-then-risk approval/member lock order as the
+scenario, sealing, and owner-decision surfaces. After the pair-activation
+advisory lock and current activation row, it locks the exact digest-qualified
+formula approvals and their active-owner membership rows in
+`approved_by, approval_id` order, then the exact risk approvals and membership
+rows in that same order. It re-derives both exact two-owner counts and rechecks
+both immutable version/digest rows only after those locks are held, before the
+activation insert. A concurrent membership revocation therefore either lands
+before these checks and makes activation fail closed, or waits until the
+activation transaction commits. Activation never takes the membership-limit
+advisory lock, so this order introduces no cycle with the membership update
+trigger.
+
 ```sql
 create function decision._formula_contract_digest(p_body jsonb) returns text
 language sql immutable strict
@@ -6233,6 +6398,7 @@ language plpgsql security definer
 set search_path=biz,app,decision,pg_catalog,pg_temp as $$
 declare c app.ppl_command_context; b jsonb; formula_id bigint; policy_id bigint;
         formula_hash text; policy_hash text; current_id bigint; event_id bigint;
+        formula_approval_count integer; risk_approval_count integer;
         stamp timestamptz; result jsonb;
 begin
   perform app.require_active_owner();
@@ -6253,12 +6419,31 @@ begin
   if c.expected_head_id is distinct from current_id then
     perform app.raise_ppl_error('PPL_STALE_HEAD','정책 활성화 최신 ID가 일치하지 않습니다.','/expected_head_id');
   end if;
-  if (select count(distinct a.approved_by) from decision.formula_approvals a
-      join app.members m on m.user_id=a.approved_by and m.active and m.role='owner'
-      where a.formula_version_id=formula_id and a.rule_set_sha256=formula_hash)<>2 or
-     (select count(distinct a.approved_by) from decision.risk_policy_approvals a
-      join app.members m on m.user_id=a.approved_by and m.active and m.role='owner'
-      where a.risk_policy_id=policy_id and a.policy_sha256=policy_hash)<>2 or
+  perform 1 from decision.formula_approvals a
+    join app.members m on m.user_id=a.approved_by
+   where a.formula_version_id=formula_id
+     and a.rule_set_sha256=formula_hash
+     and m.active and m.role='owner'
+   order by a.approved_by,a.id for share of a,m;
+  perform 1 from decision.risk_policy_approvals a
+    join app.members m on m.user_id=a.approved_by
+   where a.risk_policy_id=policy_id
+     and a.policy_sha256=policy_hash
+     and m.active and m.role='owner'
+   order by a.approved_by,a.id for share of a,m;
+  select count(distinct a.approved_by) into formula_approval_count
+    from decision.formula_approvals a
+    join app.members m on m.user_id=a.approved_by
+   where a.formula_version_id=formula_id
+     and a.rule_set_sha256=formula_hash
+     and m.active and m.role='owner';
+  select count(distinct a.approved_by) into risk_approval_count
+    from decision.risk_policy_approvals a
+    join app.members m on m.user_id=a.approved_by
+   where a.risk_policy_id=policy_id
+     and a.policy_sha256=policy_hash
+     and m.active and m.role='owner';
+  if formula_approval_count<>2 or risk_approval_count<>2 or
      not exists(select 1 from decision.formula_versions where id=formula_id and rule_set_sha256=formula_hash) or
      not exists(select 1 from decision.risk_policies where id=policy_id and policy_sha256=policy_hash) then
     perform app.raise_ppl_error('PPL_POLICY_INACTIVE','두 명의 현재 소유자 승인이 필요합니다.','/body');
@@ -8989,6 +9174,21 @@ rg -n -U 'create function app\.ppl_begin_command[\s\S]{0,2200}pg_advisory_xact_l
 rg -n -U 'create function decision\.(_record_ppl_manual_scenarios|_seal_ppl_offer_evaluation_at|_assert_ppl_booking_budget)[\s\S]{0,900}ppl_reference_snapshot_lock\(\)[\s\S]{0,900}(for update|pg_advisory_xact_lock)' \
   supabase/migrations/20260717000500_decision_policy.sql \
   supabase/migrations/20260717000600_offer_evaluation.sql
+```
+
+- [ ] Run the activation-vs-owner-revocation pin explicitly. Its test-only
+  `BEFORE INSERT` advisory barrier stops activation after approval validation
+  while preserving its transaction locks. The OWNER2 revocation backend must
+  report the activation PID as its blocker and must not finish before the
+  barrier is released; both workers have bounded statement/future waits and
+  the blocker/trigger/function are cleaned in `finally`. After release,
+  activation commits first and revocation may commit, so the activation event
+  exists while `_active_ppl_policy()` correctly closes again:
+
+```bash
+/Users/hyungkoookkim/evidence-ledger/.venv/bin/python -m pytest \
+  db/tests/test_ppl_decision_policy.py::test_activation_holds_approver_membership_until_activation_commit \
+  -q
 ```
 
 - [ ] Run the focused executable concurrency/history pins explicitly: the two
