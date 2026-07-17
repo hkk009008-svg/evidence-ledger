@@ -190,3 +190,18 @@ def test_nested_metric_views_hide_rows_from_authenticated_nonmember(db):
     assert db.execute(
         "select count(*) from biz.latest_results where slot_id=%s", (slot,)
     ).fetchone()[0] == 1
+
+
+def test_effective_ppl_views_use_positive_internal_sources_and_invoker(db):
+    rows = db.execute(
+        """select c.relname,pg_get_viewdef(c.oid,true),c.reloptions
+             from pg_class c join pg_namespace n on n.oid=c.relnamespace
+            where n.nspname='biz' and c.relname in ('slot_pnl','ppl_monthly')"""
+    ).fetchall()
+    assert {name for name,_,_ in rows} == {"slot_pnl","ppl_monthly"}
+    for name, definition, options in rows:
+        compact = " ".join(definition.lower().split())
+        assert "agency_excel_import" in compact
+        assert "<> 'agency_excel_import'" not in compact
+        assert "form" in compact and "excel_import" in compact
+        assert "security_invoker=true" in (options or [])

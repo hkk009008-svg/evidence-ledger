@@ -63,6 +63,11 @@ def _write_report_csv(path: pathlib.Path, header: list, rows) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _lock_ppl_reference_snapshot(conn) -> None:
+    """Acquire the repository-wide reference lock before any lane lock/write."""
+    conn.execute("SELECT app.ppl_reference_snapshot_lock()")
+
+
 def _lock_import_root(conn, workbook_sha256: str, year: int) -> None:
     """Serialize concurrent re-run guards for the same workbook identity.
 
@@ -144,6 +149,7 @@ def _agency_main(args) -> None:
 
     dsn = f"postgresql://postgres:postgres@127.0.0.1:54322/{args.db_name}"
     with psycopg.connect(dsn) as conn:  # ONE transaction: reject → rollback
+        _lock_ppl_reference_snapshot(conn)
         _lock_agency_lane(conn)
         existing = conn.execute(
             """SELECT id FROM trust.evidence
@@ -319,6 +325,7 @@ def main(argv=None) -> None:
 
     dsn = f"postgresql://postgres:postgres@127.0.0.1:54322/{args.db_name}"
     with psycopg.connect(dsn) as conn:  # ONE transaction: reject → rollback (spec §9.5)
+        _lock_ppl_reference_snapshot(conn)
         _lock_import_root(conn, workbook_sha, args.year)
         existing = conn.execute(
             """SELECT id FROM trust.evidence

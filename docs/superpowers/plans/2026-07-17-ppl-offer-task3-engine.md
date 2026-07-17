@@ -2047,6 +2047,35 @@ def _record_choice_successor(db, seeded: SeededOffer, slot_id: int) -> int:
     return result["choice_set_revision_id"]
 
 
+def test_choice_history_keeps_revision_reason_when_lifecycle_state_advances(db):
+    assert GATE_B_CASES
+    seeded = _seed_state(
+        db, owner_ids=(OWNER, OWNER2), case=GATE_B_CASES[0],
+        suffix="choice_history_reason",
+    )
+    slot_id = db.execute(
+        "select slot_id from biz.ppl_choice_set_targets where id=%s",
+        (seeded.choice["target_ids"][0]["target_id"],),
+    ).fetchone()[0]
+    revision_id = _record_choice_successor(db, seeded, slot_id)
+    reset(db)
+    db.execute(
+        """insert into biz.ppl_choice_set_events(
+             choice_set_id,choice_set_revision_id,event_type,reason,created_by)
+           values(%s,%s,'cancelled','합성 후속 취소',%s)""",
+        (seeded.choice["choice_set_id"], revision_id, OWNER),
+    )
+    auth(db, OWNER)
+    history = _rpc(db, "get_ppl_revision_history", {
+        "schema_version": 1, "entity_type": "choice_set",
+        "entity_id": seeded.choice["choice_set_id"],
+        "limit": 50, "after": None,
+    })["data"]
+    item = next(row for row in history["items"] if row["id"] == revision_id)
+    assert item["reason"] == "합성 선택 t2 개정"
+    assert item["state"] == "cancelled"
+
+
 def _activate_policy_successor(db, seeded: SeededOffer) -> int:
     formula_document = formula_body()
     formula_document["version_label"] = "formula_synthetic_cutoff_t2"
@@ -7279,17 +7308,27 @@ begin
   last_at:=(page->>'last_created_at')::timestamptz; last_id:=(page->>'last_id')::bigint;
   with all_rows as (
     select r.id,r.created_at,r.revision_no,r.supersedes_id,
-      r.confirmation_reason reason,case when r.active then 'active' else 'inactive' end state,
+      r.revision_reason reason,case when r.active then 'active' else 'inactive' end state,
       r.source_ref,null::text snapshot_sha256,
       exists(select 1 from app.members m where m.user_id=r.created_by) created_by_member
     from biz.vendor_revisions r where entity_type='vendor' and r.vendor_id=entity_id
     union all
-    select r.id,r.created_at,r.revision_no,r.supersedes_id,r.confirmation_reason,
-      coalesce((select e.event_type from biz.ppl_choice_set_events e
-        where e.choice_set_revision_id=r.id and e.created_at<=snap
-        order by e.created_at desc,e.id desc limit 1),'opened'),
+    select r.id,r.created_at,r.revision_no,r.supersedes_id,
+      revision_event.reason,latest_event.event_type,
       r.source_ref,null,exists(select 1 from app.members m where m.user_id=r.created_by)
     from biz.ppl_choice_set_revisions r
+    join lateral (
+      select e.reason from biz.ppl_choice_set_events e
+       where e.choice_set_revision_id=r.id
+         and e.event_type in ('opened','revised','reopened')
+         and e.created_at<=snap
+       order by e.created_at asc,e.id asc limit 1
+    ) revision_event on true
+    join lateral (
+      select e.event_type from biz.ppl_choice_set_events e
+       where e.choice_set_revision_id=r.id and e.created_at<=snap
+       order by e.created_at desc,e.id desc limit 1
+    ) latest_event on true
     where entity_type='choice_set' and r.choice_set_id=entity_id
     union all
     select r.id,r.created_at,r.revision_no,r.supersedes_id,r.revision_reason,r.state,

@@ -255,8 +255,10 @@ posture is regression-pinned twice: `db/tests/test_auth_posture.py:53`
 disabled), plus a ci_smoke HALF A check. Do not "fix" this asymmetry. Separately,
 database reads require an active `app.members` row and public write RPCs require
 an active owner (`supabase/migrations/20260717000100_app_membership.sql:68-118`,
-`:120-141`, `:268-295`). Authentication alone grants neither business-row
-visibility nor owner mutation authority.
+`:120-141`, `:268-295`;
+`supabase/migrations/20260717000300_ppl_offer_write_path.sql:806-1321`).
+Authentication alone grants neither business-row visibility nor owner mutation
+authority.
 
 ### `ios/EvidenceLedger/Sources/Config.plist` (iOS app config, not committed)
 
@@ -292,16 +294,17 @@ explicit interpreter instead.
 
 | Suite | Command | Expected | Status this session |
 |-------|---------|----------|---------------------|
-| db (live stack) | `.venv/bin/python -m pytest db/tests -q` (or `scripts/db_test.sh`) | 93 passed | **RAN** — `93 passed in 11.35s` |
-| import (live stack; 91 hermetic + 34 live-DB) | `.venv/bin/python -m pytest import/tests -q` (or `scripts/import_test.sh`) | 125 passed | **RAN** — `125 passed in 7.26s` |
+| db (live stack) | `.venv/bin/python -m pytest db/tests -q` (or `scripts/db_test.sh`) | 268 passed | **RAN** — root interpreter from this worktree, `268 passed in 127.34s` |
+| import (live stack; 92 hermetic + 34 live-DB) | `.venv/bin/python -m pytest import/tests -q` (or `scripts/import_test.sh`) | 126 passed | **RAN** — root interpreter from this worktree, `126 passed in 16.48s` |
 | governance unit | `.venv/bin/python -m pytest tests/unit -q` | 49 passed | **RAN** — `49 passed in 0.24s` |
 | import hermetic only (no stack; same 4 files as the CI import-hermetic job) | `.venv/bin/python -m pytest import/tests/test_parse_workbook.py import/tests/test_parse_agency_schedule.py import/tests/test_propose_merges.py import/tests/test_load_agency_unit.py -q` | 78 passed | **RAN** — `78 passed in 0.15s` |
 | iOS (7 XCTest) | `SIM_DEVICE="iPhone 17 Pro" scripts/ci_local.sh` (runs db + import first, then xcodebuild) | 7/7 | **RAN in the T14 task-B worktree session** (commit e388576 evidence body); earlier baseline: `docs/HANDOFF-phase1-2026-07-02.md:16-17` and CI run 28669957605 for the Python lanes |
 | governance smoke (all-in-one) | `.venv/bin/python scripts/ci_smoke.py` | exit 0, final line `OK` | **RAN** — HALF A OK, gates PASS, `OK`, exit 0 |
 
-(The full db/import rows were executed 2026-07-17 from the Task 1 worktree with
-the main checkout's explicit interpreter, as described by the worktree caveat.
-The governance-unit and four-file hermetic rows are the 2026-07-08 follow-up
+(The full db and import rows were executed 2026-07-17 from the Task 2 worktree
+with `/Users/hyungkoookkim/evidence-ledger/.venv/bin/python`, as described by
+the worktree caveat. The governance-unit and four-file hermetic rows are the
+2026-07-08 follow-up
 worktree evidence; the iOS row is from the earlier T14 task-B worktree session.)
 
 The live-DB tests are hermetic w.r.t. the default database: each test creates
@@ -357,7 +360,7 @@ hand and bump the footer yourself:
 SIM_DEVICE="iPhone 17 Pro" scripts/ci_local.sh
 ```
 
-Expected: db 93 passed, import 125 passed, then xcodebuild runs the 7 iOS tests
+Expected: db 268 passed, import 126 passed, then xcodebuild runs the 7 iOS tests
 (`scripts/ci_local.sh:4-10`; skips iOS with a message if the project is not
 generated). Requires repo-root `.venv`, Docker/stack, Xcode. (Not run in this
 session — xcodebuild unavailable; Python lanes verified directly, see §5.)
@@ -488,6 +491,11 @@ first commit that lands the real file must self-police its stamp.
   second scratch-DB run.
 - Applying migrations to the shared default database is owner-gated
   (`supabase db reset` is destructive — §7). The test suites never need it.
+- Task 2 provides no supported online explicit-timestamp repair path for
+  reference rows. A direct administrative timestamp bypasses the global
+  snapshot barrier and is limited to isolated synthetic fixtures. Any future
+  production break-glass runbook requires separate owner approval, quiesced
+  readers, discarded outstanding cursors, and a preserved reference watermark.
 - Supabase CLI upgrades: bump the local CLI and the CI pin
   (`.github/workflows/ci.yml:159`) together; Postgres stays on major_version 17
   (`supabase/config.toml:42`) until a deliberate migration.
@@ -514,11 +522,16 @@ first commit that lands the real file must self-police its stamp.
 - **Least privilege, DB-enforced**: authenticated base-table
   INSERT/UPDATE/DELETE remains revoked
   (`supabase/migrations/20260702000800_rls_grants.sql:31-38`). The `app` schema is
-  absent from the PostgREST schema list and `app.members` has no client table
-  grant; the two terminal trusted write helpers are ungranted, while only the
-  owner-authorizing wrappers are executable by `authenticated`
+  absent from the PostgREST schema list; neither `app.members` nor private
+  `app.command_receipts` has a client table grant. The two legacy trusted
+  writers plus three Task-2 terminal writers are ungranted, while only the
+  owner-authorizing wrappers and active-member read RPCs are executable by
+  `authenticated`
   (`supabase/config.toml:13`;
-  `supabase/migrations/20260717000100_app_membership.sql:1-20`, `:290-295`).
+  `supabase/migrations/20260717000100_app_membership.sql:1-20`, `:290-295`;
+  `supabase/migrations/20260717000200_ppl_offer_domain.sql:541-569`;
+  `supabase/migrations/20260717000300_ppl_offer_write_path.sql:1328-1337`,
+  `:1392-1393`, `:1727-1728`).
   `anon` gets no business access; the pre-staged AI roles remain nologin with
   zero grants until Phase 3
   (`supabase/migrations/20260702000100_schemas_roles.sql:10-17`).
@@ -530,4 +543,4 @@ first commit that lands the real file must self-police its stamp.
   `ios/EvidenceLedger/Sources/Info.plist:5-9`).
 
 ---
-*Last verified: 2026-07-17 @ b9547db + Task 1 working tree*
+*Last verified: 2026-07-17 @ 9a50d8e + Task 2 working tree*

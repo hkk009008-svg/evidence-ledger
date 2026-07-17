@@ -59,6 +59,8 @@ are never changed.
 - Modify: `ARCHITECTURE.md`
 - Modify: `OPERATIONS.md`
 - Modify: `docs/MANUAL.md`
+- Modify: `docs/superpowers/plans/2026-07-17-ppl-offer-task2-domain.md`
+- Modify: `docs/superpowers/plans/2026-07-17-ppl-offer-task3-engine.md`
 
 ## Interfaces
 
@@ -77,9 +79,12 @@ app.ppl_reference_created_at() returns timestamptz
 Both signatures remain denied to `authenticated` and `anon`. Every
 participating production insert omits its timestamp so the default acquires the
 single fixed transaction advisory lock. A trusted administrator may still
-insert an explicit timestamp for repair/fixture work, but doing so is an
+insert an explicit timestamp in a synthetic fixture, but doing so is an
 explicit bypass of the stateless-pagination serialization guarantee and is not
-a public or loader capability. `app.command_receipts.created_at` is explicitly
+a supported online repair, public, or loader capability. Any future production
+break-glass procedure must be separately owner-approved, quiesce readers,
+discard outstanding cursors, and preserve the watermark invariant.
+`app.command_receipts.created_at` is explicitly
 non-paged audit metadata and keeps its ordinary server transaction timestamp;
 it is not a participant in the reference watermark.
 
@@ -718,8 +723,8 @@ def _vendor(db, key="vendor_demo"):
     revision = db.execute(
         """insert into biz.vendor_revisions
              (vendor_id,revision_no,name_ko,vendor_type,active,
-              confirmation_reason,created_by)
-           values (%s,1,'합성 공급자','other',true,'합성 최초',
+              confirmation_reason,revision_reason,created_by)
+           values (%s,1,'합성 공급자','other',true,'합성 최초','합성 최초',
                    '11111111-1111-4111-8111-111111111111') returning id""",
         (vendor,),
     ).fetchone()[0]
@@ -732,8 +737,8 @@ def test_identity_revision_root_parent_and_contiguous_constraints(db):
         db.execute(
             """insert into biz.vendor_revisions
                  (vendor_id,revision_no,name_ko,vendor_type,active,
-                  confirmation_reason,created_by)
-               values (%s,2,'두번째 뿌리','other',true,'차단',
+                  confirmation_reason,revision_reason,created_by)
+               values (%s,2,'두번째 뿌리','other',true,'차단','차단',
                        '11111111-1111-4111-8111-111111111111')""",
             (vendor,),
         )
@@ -745,8 +750,8 @@ def test_identity_revision_root_parent_and_contiguous_constraints(db):
         db.execute(
             """insert into biz.vendor_revisions
                  (vendor_id,revision_no,supersedes_id,name_ko,vendor_type,active,
-                  confirmation_reason,created_by)
-               values (%s,3,%s,'건너뜀','other',true,'차단',
+                  confirmation_reason,revision_reason,created_by)
+               values (%s,3,%s,'건너뜀','other',true,'차단','차단',
                        '11111111-1111-4111-8111-111111111111')""",
             (vendor, root),
         )
@@ -1024,7 +1029,8 @@ def test_upgrade_seeds_reference_clock_from_future_most_legacy_row():
 
 
 _MUTATION_CANDIDATE = re.compile(
-    r"\b(?P<verb>insert\s+into|delete\s+from|truncate(?:\s+table)?|update)"
+    r"\b(?P<verb>insert\s+into|merge\s+into|copy|delete\s+from|"
+    r"truncate(?:\s+table)?|update)"
     r"\s+(?:only\s+)?(?P<target>[^\s(;,]+)",
     re.I,
 )
@@ -1033,7 +1039,8 @@ _QUALIFIED_RELATION = re.compile(
     re.I,
 )
 _MUTATION_HINT = re.compile(
-    r"\binsert\s+into\b|\bdelete\s+from\b|\btruncate(?:\s+table)?\b|"
+    r"\binsert\s+into\b|\bmerge\s+into\b|\bcopy\b|\bdelete\s+from\b|"
+    r"\btruncate(?:\s+table)?\b|"
     r"\bupdate\s+(?!or\b|of\b|on\b)\S+\s+set\b",
     re.I,
 )
@@ -1146,16 +1153,18 @@ def _scan_sql_mutations(sql, origin):
                     f"{origin}: multi-relation TRUNCATE is unclassified"
                 )
         columns = None
-        if verb == "insert into":
+        if verb in {"insert into", "copy"}:
             tail = scanned[match.end():]
             column_match = re.match(r"\s*\(([^()]*)\)", tail, re.S)
-            if column_match is None:
+            if column_match is None and verb == "insert into":
                 raise AssertionError(
                     f"{origin}: INSERT must name a closed column list"
                 )
-            columns = {
-                value.strip().lower() for value in column_match.group(1).split(",")
-            }
+            if column_match is not None:
+                columns = {
+                    value.strip().lower()
+                    for value in column_match.group(1).split(",")
+                }
         mutations.append({
             "verb": verb,
             "relation": (
@@ -1188,7 +1197,8 @@ def _production_function_participant_mutations(db):
         """select p.oid::regprocedure::text,p.prosrc,pg_get_functiondef(p.oid),
                   has_function_privilege('authenticated',p.oid,'EXECUTE')
              from pg_proc p join pg_namespace n on n.oid=p.pronamespace
-            where n.nspname in ('app','biz','decision') and p.prokind='f'"""
+            where n.nspname in ('app','biz','decision')
+              and p.prokind in ('f','p')"""
     ).fetchall()
     for signature, source, definition, authenticated_execute in rows:
         mutations = _scan_sql_mutations(source, signature)
@@ -1238,6 +1248,40 @@ def test_mutation_scanner_still_catches_every_actual_verb(sql, verb, relation):
         "columns": ({"name_ko"} if verb == "insert into" else None),
         "offset": 0,
     }]
+
+
+@pytest.mark.parametrize("sql, verb, columns", [
+    (
+        "merge into biz.products p using staging.rows s on p.id=s.id "
+        "when not matched then insert (name_ko) values (s.name_ko)",
+        "merge into", None,
+    ),
+    (
+        "copy biz.products(name_ko) from stdin",
+        "copy", {"name_ko"},
+    ),
+])
+def test_mutation_scanner_covers_merge_and_copy_writers(sql, verb, columns):
+    assert _scan_sql_mutations(sql, "synthetic") == [{
+        "verb": verb,
+        "relation": ("biz", "products"),
+        "columns": columns,
+        "offset": 0,
+    }]
+
+
+def test_procedure_reference_writers_are_inventoried(db):
+    db.execute(
+        """create procedure biz.synthetic_reference_writer(p_name text)
+           language plpgsql as $$
+           begin
+             insert into biz.products(name_ko) values (p_name);
+           end $$"""
+    )
+    _, discovered, _ = _production_function_participant_mutations(db)
+    assert discovered["biz.synthetic_reference_writer(text)"] == {
+        ("biz", "products")
+    }
 
 
 def test_mutation_scanner_masks_literals_comments_and_row_locks():
@@ -1411,11 +1455,56 @@ def _resolve_sql_expression(node, bindings):
     return None
 
 
+def _python_calls_with_context(tree):
+    calls = []
+
+    class Collector(ast.NodeVisitor):
+        def __init__(self):
+            self.functions = []
+
+        def _visit_function(self, node):
+            self.functions.append(node.name)
+            self.generic_visit(node)
+            self.functions.pop()
+
+        def visit_FunctionDef(self, node):
+            self._visit_function(node)
+
+        def visit_AsyncFunctionDef(self, node):
+            self._visit_function(node)
+
+        def visit_Call(self, node):
+            calls.append((self.functions[-1] if self.functions else None, node))
+            self.generic_visit(node)
+
+    Collector().visit(tree)
+    return calls
+
+
 def _production_python_participant_mutations(root, participants):
-    classified_dynamic_nonbusiness = {
-        "import/measure_cross_source_reconciliation.py",
-        "import/measure_manual_example.py",
+    allowed_dynamic_calls = {
+        (
+            "import/measure_cross_source_reconciliation.py", "_fetch_one",
+            "conn.execute(sql)",
+        ),
+        (
+            "import/measure_cross_source_reconciliation.py", "_fetch_all",
+            "conn.execute(sql)",
+        ),
+        (
+            "import/measure_manual_example.py", "main",
+            "admin.execute(f'CREATE DATABASE {db_name}')",
+        ),
+        (
+            "import/measure_manual_example.py", "main",
+            "conn.execute(m.read_text())",
+        ),
+        (
+            "import/measure_manual_example.py", "main",
+            "admin.execute(f'DROP DATABASE {db_name} WITH (FORCE)')",
+        ),
     }
+    seen_dynamic_calls = {}
     discovered = {}
     trusted_calls = set()
     production_files = sorted({
@@ -1424,6 +1513,24 @@ def _production_python_participant_mutations(root, participants):
         if "tests" not in path.relative_to(root).parts
         and "__pycache__" not in path.parts
     })
+    present_relatives = {
+        path.relative_to(root).as_posix() for path in production_files
+    }
+
+    def record_mutations(relative, lineno, mutations):
+        for mutation in mutations:
+            if mutation["relation"] not in participants:
+                continue
+            if mutation["verb"] != "insert into" or \
+                    mutation["columns"] is None:
+                raise AssertionError(
+                    f"{relative}:{lineno}: "
+                    "participating Python writes must be closed INSERTs"
+                )
+            if {"created_at", "confirmed_at"} & mutation["columns"]:
+                raise AssertionError(f"{relative}:{lineno}: explicit stamp")
+            discovered.setdefault(relative, set()).add(mutation["relation"])
+
     for path in production_files:
         relative = path.relative_to(root).as_posix()
         source = path.read_text(encoding="utf-8")
@@ -1433,33 +1540,73 @@ def _production_python_participant_mutations(root, participants):
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
                 if "_record_slot_trusted(" in node.value:
                     trusted_calls.add(relative)
-            if not (isinstance(node, ast.Call) and node.args and
-                    isinstance(node.func, ast.Attribute) and
-                    node.func.attr in {"execute", "executemany"}):
+
+        for context, node in _python_calls_with_context(tree):
+            if isinstance(node.func, ast.Name) and node.func.id in {
+                "_fetch_one", "_fetch_all",
+            }:
+                if relative != "import/measure_cross_source_reconciliation.py" or \
+                        len(node.args) < 2:
+                    raise AssertionError(
+                        f"{relative}:{node.lineno}: SQL wrapper call is unclassified"
+                    )
+                wrapper_sql = _resolve_sql_expression(node.args[1], bindings)
+                if wrapper_sql is None:
+                    raise AssertionError(
+                        f"{relative}:{node.lineno}: dynamic wrapper SQL is unclassified"
+                    )
+                wrapper_mutations = []
+                for sql in wrapper_sql:
+                    wrapper_mutations.extend(_scan_sql_mutations(
+                        sql, f"{relative}:{node.lineno}"
+                    ))
+                record_mutations(relative, node.lineno, wrapper_mutations)
                 continue
-            resolved = _resolve_sql_expression(node.args[0], bindings)
-            if resolved is None and relative not in classified_dynamic_nonbusiness:
+
+            if not isinstance(node.func, ast.Attribute):
+                continue
+            method = node.func.attr
+            if method in {
+                "copy_from", "copy_records_to_table", "callproc",
+            }:
                 raise AssertionError(
-                    f"{relative}:{node.lineno}: dynamic SQL call is unclassified"
+                    f"{relative}:{node.lineno}: {method} write path is unclassified"
                 )
+            if method not in {"execute", "executemany", "copy", "copy_expert"}:
+                continue
+            if not node.args:
+                raise AssertionError(
+                    f"{relative}:{node.lineno}: {method} call has no SQL argument"
+                )
+            resolved = _resolve_sql_expression(node.args[0], bindings)
+            if resolved is None:
+                dynamic_key = (relative, context, ast.unparse(node))
+                if dynamic_key not in allowed_dynamic_calls:
+                    raise AssertionError(
+                        f"{relative}:{node.lineno}: dynamic SQL call is unclassified"
+                    )
+                seen_dynamic_calls[dynamic_key] = \
+                    seen_dynamic_calls.get(dynamic_key, 0) + 1
+                continue
+            classified = []
             for sql in resolved or ():
-                for mutation in _scan_sql_mutations(
-                        sql, f"{relative}:{node.lineno}"):
-                    if mutation["relation"] in participants:
-                        if mutation["verb"] != "insert into" or \
-                                mutation["columns"] is None:
-                            raise AssertionError(
-                                f"{relative}:{node.lineno}: "
-                                "participating Python writes must be closed INSERTs"
-                            )
-                        if {"created_at", "confirmed_at"} & \
-                                mutation["columns"]:
-                            raise AssertionError(
-                                f"{relative}:{node.lineno}: explicit stamp"
-                            )
-                        discovered.setdefault(relative, set()).add(
-                            mutation["relation"]
-                        )
+                classified.extend(_scan_sql_mutations(
+                    sql, f"{relative}:{node.lineno}"
+                ))
+            if method in {"copy", "copy_expert"} and not classified:
+                raise AssertionError(
+                    f"{relative}:{node.lineno}: copy SQL is unclassified"
+                )
+            record_mutations(relative, node.lineno, classified)
+
+    expected_dynamic_calls = {
+        key: 1 for key in allowed_dynamic_calls if key[0] in present_relatives
+    }
+    if seen_dynamic_calls != expected_dynamic_calls:
+        raise AssertionError(
+            "dynamic SQL exemption inventory changed: "
+            f"expected={expected_dynamic_calls!r} actual={seen_dynamic_calls!r}"
+        )
     return discovered, trusted_calls
 
 
@@ -1479,6 +1626,56 @@ def test_all_production_python_reference_writers_are_inventoried(db):
     )
     assert discovered == expected
     assert trusted_calls == {"import/load_staging.py"}
+
+
+@pytest.mark.parametrize("call", [
+    "conn.copy('copy biz.products(name_ko) from stdin')",
+    "conn.copy_expert('copy biz.products(name_ko) from stdin', stream)",
+    "conn.copy_from(stream, 'biz.products')",
+    "conn.copy_records_to_table('products', schema_name='biz', records=[])",
+    "conn.callproc('biz.synthetic_reference_writer', ['x'])",
+])
+def test_python_writer_inventory_fails_closed_on_copy_and_callproc(tmp_path, call):
+    (tmp_path / "import").mkdir()
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "import" / "synthetic_writer.py").write_text(
+        "def run(conn, stream=None):\n    " + call + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(AssertionError):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+def test_python_dynamic_sql_exemptions_are_exact_not_file_wide(tmp_path):
+    (tmp_path / "import").mkdir()
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "import" / "measure_manual_example.py").write_text(
+        "def unexpected(conn, sql):\n    conn.execute(sql)\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(AssertionError):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+def test_python_read_wrapper_call_sites_are_scanned_for_writes(tmp_path):
+    (tmp_path / "import").mkdir()
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "import" / "measure_cross_source_reconciliation.py").write_text(
+        "def _fetch_one(conn, sql):\n"
+        "    return conn.execute(sql).fetchone()\n\n"
+        "def build_report(conn):\n"
+        "    return _fetch_one(conn, "
+        "'insert into biz.products(name_ko) values (\"synthetic\")')\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(AssertionError):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
 
 
 def test_heads_are_invoker_views(db):
@@ -2251,6 +2448,65 @@ def test_unknown_field_path_uses_json_pointer_escaping(db):
     )
 
 
+def test_public_text_fields_reject_all_unicode_boundary_whitespace(db):
+    _add_member(db, OWNER)
+    _auth(db, OWNER)
+    whitespace = tuple(chr(codepoint) for codepoint in (
+        0x0009, 0x000A, 0x000B, 0x000C, 0x000D, 0x0020, 0x0085,
+        0x00A0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004,
+        0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200A, 0x2028,
+        0x2029, 0x202F, 0x205F, 0x3000,
+    ))
+    for boundary in whitespace:
+        for field, value in (
+            ("name_ko", boundary + "합성 공급자"),
+            ("name_ko", "합성 공급자" + boundary),
+            ("contact_note", boundary + "합성 메모"),
+            ("contact_note", "합성 메모" + boundary),
+        ):
+            body = _vendor_body()
+            body[field] = value
+            with pytest.raises(psycopg.errors.RaiseException) as exc:
+                _rpc(db, "create_ppl_vendor", _command(body))
+            assert exc.value.diag.message_primary == "PPL_INVALID_TYPE"
+            assert json.loads(exc.value.diag.message_detail)["path"] == \
+                f"/body/{field}"
+
+
+def test_public_timestamp_accepts_seven_and_nine_fraction_digits(db):
+    _add_member(db, OWNER)
+    refs = _seed_refs(db)
+    vendor = _create_vendor(db)
+    for digits in ("1234567", "123456789"):
+        body = _choice_body(
+            refs, vendor["vendor_id"], key=f"choice_fraction_{len(digits)}"
+        )
+        body["target_window_start"] = f"2026-12-01T00:00:00.{digits}Z"
+        body["target_window_end"] = f"2026-12-31T00:00:00.{digits}Z"
+        body["decision_deadline"] = f"2026-11-30T00:00:00.{digits}Z"
+        result = _rpc(db, "create_ppl_choice_set", _command(body))["data"]
+        assert result["choice_set_id"] > 0
+
+
+@pytest.mark.parametrize("invalid", [
+    "2026-12-01T00:00:00.123456789+00:00",
+    "2026-12-01T00:00:00.Z",
+    "2026-12-01T00:00:00,123Z",
+    "2026-12-01T00:00:00.123456789",
+])
+def test_public_timestamp_rejects_offsets_and_malformed_fractions(db, invalid):
+    _add_member(db, OWNER)
+    refs = _seed_refs(db)
+    vendor = _create_vendor(db)
+    body = _choice_body(refs, vendor["vendor_id"], key="choice_bad_timestamp")
+    body["target_window_start"] = invalid
+    with pytest.raises(psycopg.errors.RaiseException) as exc:
+        _rpc(db, "create_ppl_choice_set", _command(body))
+    assert exc.value.diag.message_primary == "PPL_INVALID_TYPE"
+    assert json.loads(exc.value.diag.message_detail)["path"] == \
+        "/body/target_window_start"
+
+
 def test_vendor_create_and_revise_stale_head_and_same_parent(db):
     _add_member(db, OWNER)
     _auth(db, OWNER)
@@ -2274,6 +2530,16 @@ def test_vendor_create_and_revise_stale_head_and_same_parent(db):
         _command(body, head=vendor["vendor_revision_id"]),
     )["data"]
     assert first["revision_no"] == 2
+    assert db.execute(
+        """select revision_no,confirmation_reason,revision_reason
+             from biz.vendor_revisions
+            where vendor_id=%s
+            order by revision_no""",
+        (vendor["vendor_id"],),
+    ).fetchall() == [
+        (1, "합성 최초 기록", "합성 최초 기록"),
+        (2, "합성 확인", "합성 개정"),
+    ]
     _assert_ppl_error(
         db, "revise_ppl_vendor",
         _command(body, head=vendor["vendor_revision_id"]),
@@ -2977,6 +3243,17 @@ def test_ppl_offer_task2_function_and_receipt_acl_is_closed(db):
         ("biz", "list_ppl_reference_data", "p_request jsonb"),
     }
     assert not any(anon for _, _, _, _, anon in rows)
+    app_authenticated = db.execute(
+        """select p.proname,pg_get_function_identity_arguments(p.oid)
+             from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+            where n.nspname='app'
+              and has_function_privilege('authenticated',p.oid,'EXECUTE')
+            order by 1,2"""
+    ).fetchall()
+    assert app_authenticated == [
+        ("is_active_member", ""),
+        ("is_active_owner", ""),
+    ]
     for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE"):
         assert db.execute(
             "select has_table_privilege('authenticated',"
@@ -3218,6 +3495,7 @@ create table biz.vendor_revisions (
   active boolean not null,
   source_ref text,
   confirmation_reason text not null,
+  revision_reason text not null,
   created_by uuid not null,
   created_at timestamptz not null default app.ppl_reference_created_at(),
   constraint vendor_revision_no_check check (revision_no > 0),
@@ -3234,6 +3512,9 @@ create table biz.vendor_revisions (
   constraint vendor_confirmation_check check
     (confirmation_reason=btrim(confirmation_reason) and
      char_length(confirmation_reason) between 1 and 500),
+  constraint vendor_revision_reason_check check
+    (revision_reason=btrim(revision_reason) and
+     char_length(revision_reason) between 1 and 500),
   constraint vendor_revision_unique unique (vendor_id,revision_no),
   constraint vendor_parent_unique unique (supersedes_id)
 );
@@ -3585,7 +3866,8 @@ revoke all on app.command_receipts from public, anon, authenticated;
 create function biz.ppl_block_mutation() returns trigger
 language plpgsql as $$
 begin
-  raise exception using errcode='P0001', message='PPL_APPEND_ONLY';
+  raise exception using errcode='P0001',
+    message='PPL_APPEND_ONLY: forbidden: append a new revision instead';
 end $$;
 revoke execute on function biz.ppl_block_mutation() from public, anon, authenticated;
 
@@ -3977,13 +4259,27 @@ create function app.ppl_required_text(
   p_value jsonb,p_key text,p_path text,p_pattern text,p_max integer
 ) returns text language plpgsql immutable
 set search_path=pg_catalog,app,pg_temp as $$
-declare v text;
+declare
+  v text;
+  v_boundary_whitespace text[]:=array[
+    pg_catalog.chr(9),pg_catalog.chr(10),pg_catalog.chr(11),
+    pg_catalog.chr(12),pg_catalog.chr(13),pg_catalog.chr(32),
+    pg_catalog.chr(133),pg_catalog.chr(160),pg_catalog.chr(5760),
+    pg_catalog.chr(8192),pg_catalog.chr(8193),pg_catalog.chr(8194),
+    pg_catalog.chr(8195),pg_catalog.chr(8196),pg_catalog.chr(8197),
+    pg_catalog.chr(8198),pg_catalog.chr(8199),pg_catalog.chr(8200),
+    pg_catalog.chr(8201),pg_catalog.chr(8202),pg_catalog.chr(8232),
+    pg_catalog.chr(8233),pg_catalog.chr(8239),pg_catalog.chr(8287),
+    pg_catalog.chr(12288)
+  ];
 begin
   if jsonb_typeof(p_value->p_key)<>'string' then
     perform app.raise_ppl_error('PPL_INVALID_TYPE','문자열 형식이 필요합니다.',p_path||'/'||p_key);
   end if;
   v:=p_value->>p_key;
-  if v<>btrim(v) or char_length(v)<1 or char_length(v)>p_max or
+  if pg_catalog.left(v,1)=any(v_boundary_whitespace) or
+     pg_catalog.right(v,1)=any(v_boundary_whitespace) or
+     char_length(v)<1 or char_length(v)>p_max or
      (p_pattern is not null and v!~p_pattern) then
     perform app.raise_ppl_error('PPL_INVALID_TYPE','문자열 형식이 올바르지 않습니다.',p_path||'/'||p_key);
   end if;
@@ -4079,7 +4375,7 @@ begin
     perform app.raise_ppl_error('PPL_INVALID_TYPE','UTC 타임스탬프가 필요합니다.',p_path||'/'||p_key);
   end if;
   s:=p_value->>p_key;
-  if s!~'^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?Z$' then
+  if s!~'^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z$' then
     perform app.raise_ppl_error('PPL_INVALID_TYPE','UTC 타임스탬프가 필요합니다.',p_path||'/'||p_key);
   end if;
   begin v:=s::timestamptz;
@@ -4618,11 +4914,13 @@ begin
   end if;
   insert into biz.vendor_revisions(
     vendor_id,revision_no,supersedes_id,name_ko,vendor_type,contact_note,active,
-    source_ref,confirmation_reason,created_by)
+    source_ref,confirmation_reason,revision_reason,created_by)
   values(
     v_vendor,v_no,v_parent,p_body->>'name_ko',p_body->>'vendor_type',
     p_body->>'contact_note',case when p_create then true else (p_body->>'active')::boolean end,
-    p_body->>'source_ref',p_body->>'confirmation_reason',p_actor)
+    p_body->>'source_ref',p_body->>'confirmation_reason',
+    case when p_create then p_body->>'confirmation_reason'
+         else p_body->>'revision_reason' end,p_actor)
   returning id into v_revision;
   return jsonb_build_object(
     'vendor_id',v_vendor,'vendor_revision_id',v_revision,'revision_no',v_no,
@@ -5706,7 +6004,7 @@ def _lock_ppl_reference_snapshot(conn) -> None:
 The agency lane must be ordered exactly:
 
 ```python
-    with psycopg.connect(dsn) as conn:  # ONE transaction: reject -> rollback
+    with psycopg.connect(dsn) as conn:  # ONE transaction: reject → rollback
         _lock_ppl_reference_snapshot(conn)
         _lock_agency_lane(conn)
 ```
@@ -5714,7 +6012,7 @@ The agency lane must be ordered exactly:
 The internal lane must be ordered exactly:
 
 ```python
-    with psycopg.connect(dsn) as conn:  # ONE transaction: reject -> rollback
+    with psycopg.connect(dsn) as conn:  # ONE transaction: reject → rollback (spec §9.5)
         _lock_ppl_reference_snapshot(conn)
         _lock_import_root(conn, workbook_sha, args.year)
 ```
@@ -5742,9 +6040,7 @@ def test_both_import_lanes_take_reference_lock_before_other_stateful_work():
     assert agency_global < agency.index("_evidence(conn")
 
     internal_connect = internal.index("with psycopg.connect(dsn) as conn:")
-    internal_global = internal.index(
-        "_lock_ppl_reference_snapshot(conn)", internal_connect,
-    )
+    internal_global = internal.index("_lock_ppl_reference_snapshot(conn)", internal_connect)
     assert internal_connect < internal_global < internal.index("_lock_import_root(conn")
     assert internal_global < internal.index("_evidence(conn")
 ```
@@ -5832,7 +6128,7 @@ rg -n '지금은 설계와 통신 규약만 확정한' docs/MANUAL.md
   line count.
 - [ ] Pin the participating write sites after implementation. This grep must
   show production/default-using inserts without `created_at`/`confirmed_at` in
-  their column lists; explicit timestamps may appear only in trusted admin and
+  their column lists; explicit timestamps may appear only in isolated
   synthetic test fixtures:
 
 ```bash
@@ -5865,7 +6161,9 @@ env -u GIT_INDEX_FILE git add \
   db/tests/test_ppl_offer_api_contract.py db/tests/test_metric_views.py \
   db/tests/test_rls_grants.py import/run_import.py \
   import/tests/test_import_end_to_end.py ARCHITECTURE.md OPERATIONS.md \
-  docs/MANUAL.md
+  docs/MANUAL.md \
+  docs/superpowers/plans/2026-07-17-ppl-offer-task2-domain.md \
+  docs/superpowers/plans/2026-07-17-ppl-offer-task3-engine.md
 env -u GIT_INDEX_FILE git commit -m "feat(ppl): add revisioned offer domain"
 ```
 

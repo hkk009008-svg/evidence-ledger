@@ -332,3 +332,22 @@ def test_concurrent_rerun_blocks_on_advisory_lock(fresh_db, tmp_path, monkeypatc
     with psycopg.connect(dsn) as conn:
         slots = conn.execute("SELECT count(*) FROM biz.broadcast_slots").fetchone()[0]
     assert slots == 0
+
+
+def test_both_import_lanes_take_reference_lock_before_other_stateful_work():
+    source = pathlib.Path(run_import.__file__).read_text(encoding="utf-8")
+    agency = source[
+        source.index("def _agency_main("):
+        source.index("\ndef main(")
+    ]
+    internal = source[source.index("\ndef main("):]
+
+    agency_connect = agency.index("with psycopg.connect(dsn) as conn:")
+    agency_global = agency.index("_lock_ppl_reference_snapshot(conn)", agency_connect)
+    assert agency_connect < agency_global < agency.index("_lock_agency_lane(conn)")
+    assert agency_global < agency.index("_evidence(conn")
+
+    internal_connect = internal.index("with psycopg.connect(dsn) as conn:")
+    internal_global = internal.index("_lock_ppl_reference_snapshot(conn)", internal_connect)
+    assert internal_connect < internal_global < internal.index("_lock_import_root(conn")
+    assert internal_global < internal.index("_evidence(conn")
