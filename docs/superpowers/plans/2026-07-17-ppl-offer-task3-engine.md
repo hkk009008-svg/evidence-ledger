@@ -130,6 +130,7 @@ test assertion first. Never edit applied migrations.
 - Create: `db/tests/test_ppl_offer_cutoff.py`
 - Create: `scripts/measure_ppl_offer_decision.py`
 - Create: `tests/unit/test_ppl_offer_measurement.py`
+- Modify: `db/tests/test_ppl_offer_domain.py`
 - Modify: `db/tests/test_rls_grants.py`
 - Modify: `ARCHITECTURE.md`
 
@@ -3177,10 +3178,77 @@ def test_ppl_offer_task3_function_and_private_relation_acl_is_closed(db):
                    for _, _, authenticated, anon in sequence_rows)
 ```
 
+- [ ] Modify
+  `db/tests/test_ppl_offer_domain.py::test_all_production_sql_reference_writers_are_inventoried_and_ordered`
+  as a bounded sibling-inventory reconciliation. Rename its original
+  four-private-writer map to `private_expected`, derive `task2_relations` from
+  that map, and preserve exact equality with the Task-3 owner-decision writer
+  added exactly as follows:
+
+```python
+private_expected = {
+    "biz._record_slot_trusted(jsonb)": {("biz", "broadcast_slots")},
+    "biz._record_ppl_vendor_revision(jsonb,bigint,uuid,boolean)": {
+        ("biz", "vendors"), ("biz", "vendor_revisions"),
+    },
+    "biz._record_ppl_choice_set_revision(jsonb,bigint,uuid,boolean)": {
+        ("biz", "ppl_choice_sets"), ("biz", "ppl_choice_set_revisions"),
+        ("biz", "ppl_choice_set_targets"),
+        ("biz", "ppl_choice_set_events"),
+    },
+    "biz._record_ppl_offer_revision(jsonb,bigint,uuid)": {
+        ("biz", "ppl_offer_options"), ("biz", "ppl_offer_revisions"),
+        ("biz", "ppl_offer_deliverables"),
+        ("biz", "ppl_offer_constraint_facts"),
+    },
+}
+task2_relations = set().union(*private_expected.values())
+task2_discovered = {
+    signature: targets & task2_relations
+    for signature, targets in discovered.items()
+    if targets & task2_relations
+}
+expected = {
+    **private_expected,
+    "biz.record_ppl_owner_decision(jsonb)": {
+        ("biz", "ppl_choice_set_events"),
+    },
+}
+assert task2_discovered == expected
+assert task2_relations <= participants
+
+for signature in private_expected:
+    details = metadata[signature]
+    assert details["authenticated_execute"] is False
+    source = details["source"]
+    first_mutation = min(item["offset"] for item in details["mutations"])
+    lock_at = source.index("ppl_reference_snapshot_lock()")
+    assert lock_at < first_mutation
+    for mutation in details["mutations"]:
+        assert mutation["verb"] == "insert into"
+        assert mutation["columns"] is not None
+        assert not {"created_at", "confirmed_at"} & mutation["columns"]
+
+public_writers = (
+    "biz.create_ppl_vendor(jsonb)", "biz.revise_ppl_vendor(jsonb)",
+    "biz.create_ppl_choice_set(jsonb)", "biz.revise_ppl_choice_set(jsonb)",
+    "biz.record_ppl_offer_revision(jsonb)",
+    "biz.record_ppl_owner_decision(jsonb)",
+)
+```
+
+  The private-helper ungranted/ACL, global-lock-before-write, and timestamp
+  omission pins run only over `private_expected`. The existing `public_writers`
+  loop must cover the added owner-decision signature so it reuses the exact
+  active-owner → `ppl_begin_command` → replay guard/return → first domain effect
+  ordering assertion. Do not weaken the exact map to a subset, omit the new
+  signature, add a bespoke duplicate ordering test, or change production code.
+
 - [ ] Run the red set:
 
 ```bash
 /Users/hyungkoookkim/evidence-ledger/.venv/bin/python -m pytest \
+  db/tests/test_ppl_offer_domain.py \
   db/tests/test_ppl_decision_policy.py \
   db/tests/test_ppl_offer_evaluation.py \
   db/tests/test_ppl_offer_cutoff.py \
@@ -6679,6 +6747,18 @@ def test_synthetic_measurement_stdout_is_byte_exact_and_secret_free(capsys, tmp_
 - [ ] Confirm the dispatch evidence records reviewed GO for both Task 1 and Task
   2. If either review is absent, NITS without an accepted correction, or FAIL,
   stop before editing or running Task 3A migrations.
+- [ ] Run the exact Task-2 sibling inventory and Task-3 catalog-wide inventory
+  together. They are complementary: the first preserves the original private
+  helper guarantees while accounting for the new owner-decision writer; the
+  second proves comprehensive Task-3 participant coverage and ordering:
+
+```bash
+/Users/hyungkoookkim/evidence-ledger/.venv/bin/python -m pytest \
+  db/tests/test_ppl_offer_domain.py::test_all_production_sql_reference_writers_are_inventoried_and_ordered \
+  db/tests/test_ppl_offer_cutoff.py::test_every_participating_writer_is_discovered_and_lock_ordered \
+  -q
+```
+
 - [ ] Run after the generic infrastructure implementation and before any owner
   policy values are supplied. The focused ACL selector is explicit even though
   `scripts/db_test.sh` also discovers it:
@@ -6769,6 +6849,7 @@ env -u GIT_INDEX_FILE git add \
   supabase/migrations/20260717000600_offer_evaluation.sql \
   scripts/configure_ppl_decision_policy.py \
   tests/unit/test_configure_ppl_decision_policy.py \
+  db/tests/test_ppl_offer_domain.py \
   db/tests/test_ppl_decision_policy.py db/tests/test_ppl_offer_evaluation.py \
   db/tests/test_ppl_offer_cutoff.py scripts/measure_ppl_offer_decision.py \
   tests/unit/test_ppl_offer_measurement.py db/tests/test_rls_grants.py ARCHITECTURE.md
