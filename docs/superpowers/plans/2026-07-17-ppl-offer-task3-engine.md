@@ -173,8 +173,12 @@ instead of widening Task 3B.
   `shasum -a 256`; insert that hash into the private formula-version row and this
   task's execution ledger. The API contract hash remains separate.
 - [ ] Encode sensitive limits/rates/timezone only in gitignored JSON passed to
-  the operations script. Two distinct active owners approve each exact digest;
-  a third owner does not exist; one owner cannot approve twice.
+  the operations script. Before either owner operates, independently derive
+  the full canonical formula-body digest and risk-policy digest from the same
+  reviewed private bodies. Both owner packets pin those expected digests;
+  owner 2 must not copy an unreviewed server-returned digest from owner 1.
+  Two distinct active owners approve each exact digest; a third owner does not
+  exist; one owner cannot approve twice.
 - [ ] Activate formula and risk together through one serialized pair event. No
   half-active state exists. A policy change supplies both exact IDs and
   supersedes the current activation.
@@ -704,11 +708,20 @@ def _seed_state(
         suffix: str, policy: tuple[dict, dict, dict] | None = None,
         target_count: int = 1, objective: str = "direct_sales",
         target_weights: tuple[str | None, ...] | None = None,
+        target_commission_models: tuple[str, ...] | None = None,
+        baseline_rule_indexes: tuple[int, ...] | None = None,
         record_scenario: bool = True) -> SeededOffer:
     suffix = _suffix(suffix)
     assert target_count in (1, 2)
     if target_weights is not None:
         assert len(target_weights) == target_count
+    if target_commission_models is None:
+        target_commission_models = ("정률",) * target_count
+    if baseline_rule_indexes is None:
+        baseline_rule_indexes = (0,) * target_count
+    assert len(target_commission_models) == target_count
+    assert len(baseline_rule_indexes) == target_count
+    assert all(index >= 0 for index in baseline_rule_indexes)
     if policy is None:
         effective_formula_body = _deep_update(formula_body(), case.formula_patch)
         formula_mode = effective_formula_body["scenario_mode"]
@@ -739,14 +752,16 @@ def _seed_state(
         "insert into biz.tv_shows(name_ko,broadcaster_ko) values(%s,%s) returning id",
         (f"합성 프로그램 {suffix}", "합성 송출사"),
     ).fetchone()[0]
-    slot = db.execute(
+    slots = [db.execute(
         """insert into biz.broadcast_slots(
              broadcast_date,start_time,channel_id,product_id,
              commission_model,source,source_ref,entered_by)
-           values('2026-12-01','03:00',%s,%s,'정률','form',%s,'합성 소유자')
+           values('2026-12-01',%s,%s,%s,%s,'form',%s,'합성 소유자')
            returning id""",
-        (channel, product, f"synthetic://slot/{suffix}"),
-    ).fetchone()[0]
+        (f"{3 + index:02d}:00", channel, product,
+         target_commission_models[index],
+         f"synthetic://slot/{suffix}/{index + 1}"),
+    ).fetchone()[0] for index in range(target_count)]
     reset(db); auth(db, owner_ids[0])
     vendor = _data(_rpc(db, "create_ppl_vendor", command({
         "vendor_key": f"vendor_{suffix}", "name_ko": f"합성 공급자 {suffix}",
@@ -767,7 +782,7 @@ def _seed_state(
         "targets": [{
             "client_ref": (f"target_{suffix}" if target_count == 1
                            else f"target_{suffix}_{index + 1}"),
-            "slot_id": slot,
+            "slot_id": slots[index],
             "window_label": None,
             "weight": target_weights[index],
             "primary_target": index == 0,
@@ -870,7 +885,8 @@ def _seed_state(
             "client_ref": (f"baseline_{suffix}" if target_count == 1
                            else f"baseline_{suffix}_{index + 1}"),
             "target_id": target["target_id"],
-            "formula_rule_id": formula["formula_rule_ids"][0],
+            "formula_rule_id": formula["formula_rule_ids"][
+                baseline_rule_indexes[index]],
             "counterfactual_method": formula["counterfactual_method"],
             "metric_code": "synthetic_metric", "unit_code": "krw",
             "source_ref": (f"synthetic://baseline/{suffix}" if target_count == 1
@@ -1211,23 +1227,165 @@ def test_direct_campaign_rejects_target_weights_before_scenario_write(db):
     ).fetchone()[0] == 0
 
 
-def test_opaque_package_allocation_mode_is_bound_into_formula_digest(db):
+def _independent_formula_digest(db, body: dict) -> str:
+    canonical = copy.deepcopy(body)
+    canonical["rules"] = sorted(
+        canonical["rules"], key=lambda rule: rule["rule_key"])
+    canonical_text = db.execute(
+        "select %s::jsonb::text",
+        (json.dumps(canonical, ensure_ascii=False, separators=(",", ":")),),
+    ).fetchone()[0]
+    return hashlib.sha256(canonical_text.encode("utf-8")).hexdigest()
+
+
+def _formula_digest(db, body: dict) -> str:
+    # Trusted-fixture-only sensitivity probe. The public-create test above
+    # proves the helper is reached only after full body validation; direct calls
+    # below isolate whether every retained byte changes the digest.
+    return db.execute(
+        "select decision._formula_contract_digest(%s::jsonb)",
+        (json.dumps(body, ensure_ascii=False, separators=(",", ":")),),
+    ).fetchone()[0]
+
+
+def test_formula_create_returns_independently_derived_full_body_digest(db):
     add_member(db, OWNER); auth(db, OWNER)
-    first = _data(_rpc(db, "create_ppl_formula_version", command(
-        formula_body() | {"version_label":"formula_allocation_a",
-                          "package_allocation_mode":"owner_mode_a"})), {
+    body = formula_body()
+    expected = _independent_formula_digest(db, body)
+    created = _data(_rpc(
+        db, "create_ppl_formula_version", command(body),
+    ), {
         "formula_version_id", "version_label", "rule_set_sha256",
         "formula_rule_ids", "scenario_mode", "counterfactual_method",
         "scenario_input_scale",
     })
-    second = _data(_rpc(db, "create_ppl_formula_version", command(
-        formula_body() | {"version_label":"formula_allocation_b",
-                          "package_allocation_mode":"owner_mode_b"})), {
-        "formula_version_id", "version_label", "rule_set_sha256",
-        "formula_rule_ids", "scenario_mode", "counterfactual_method",
-        "scenario_input_scale",
-    })
-    assert first["rule_set_sha256"] != second["rule_set_sha256"]
+    assert created["rule_set_sha256"] == expected
+
+
+def test_formula_digest_sorts_only_rules_and_is_rule_order_invariant(db):
+    original = formula_body()
+    body = copy.deepcopy(original)
+    second = copy.deepcopy(body["rules"][0])
+    second.update({"rule_key": "rule_synthetic_second",
+                   "commission_model": "반특"})
+    body["rules"] = [second, body["rules"][0]]
+    reversed_body = copy.deepcopy(body)
+    reversed_body["rules"].reverse()
+    assert _formula_digest(db, body) != _formula_digest(db, original)
+    assert _formula_digest(db, body) == _formula_digest(db, reversed_body)
+    assert _formula_digest(db, body) == _independent_formula_digest(db, body)
+
+
+@pytest.mark.parametrize(("field", "replacement"), [
+    ("version_label", "formula_synthetic_changed"),
+    ("formula_doc_sha256", "b" * 64),
+    ("target_metric_code", "synthetic_metric_changed"),
+    ("scenario_input_net_of_returns", False),
+    ("package_allocation_mode", "owner_mode_changed"),
+    ("timing_basis", "owner_synthetic_timing_changed"),
+    ("scenario_mode", "direct_campaign_contribution"),
+    ("counterfactual_method", "matched_internal"),
+    ("scenario_input_scale", 5),
+    ("owner_ruling_ref", "synthetic://task3-gate-fixture-changed"),
+])
+def test_formula_digest_binds_every_non_rules_top_level_field(
+        db, field, replacement):
+    original = formula_body()
+    changed = copy.deepcopy(original)
+    changed[field] = replacement
+    assert _formula_digest(db, changed) != _formula_digest(db, original)
+
+
+@pytest.mark.parametrize(("field", "replacement"), [
+    ("rule_key", "rule_synthetic_changed"),
+    ("commission_model", "반특"),
+    ("formula_kind", "per_settled_unit"),
+    ("metric_code", "synthetic_metric_changed"),
+    ("unit_code", "synthetic_units"),
+    ("rate", "0.2"),
+    ("contribution_per_unit", "4"),
+    ("scale", 5),
+    ("rounding_mode", "half_even"),
+    ("rounding_point", "per_line"),
+    ("final_money_scale", 1),
+    ("threshold_basis", "pre_round"),
+    ("break_even_unit_rounding", "ceil"),
+])
+def test_formula_digest_binds_every_rule_field(db, field, replacement):
+    original = formula_body()
+    changed = copy.deepcopy(original)
+    changed["rules"][0][field] = replacement
+    assert _formula_digest(db, changed) != _formula_digest(db, original)
+
+
+def _per_unit_rule(*, key: str, model: str, rounding: str) -> dict:
+    return {
+        "rule_key": key, "commission_model": model,
+        "formula_kind": "per_settled_unit",
+        "metric_code": "synthetic_metric", "unit_code": "krw",
+        "rate": None, "contribution_per_unit": "4", "scale": 6,
+        "rounding_mode": "half_up", "rounding_point": "final_only",
+        "final_money_scale": 0, "threshold_basis": "post_round",
+        "break_even_unit_rounding": rounding,
+    }
+
+
+def test_break_even_unit_rounding_ignores_unused_formula_mappings(db):
+    case = dataclasses.replace(
+        GATE_B_CASES[0], name="unit_rounding_unused",
+        formula_patch={"rules": [
+            _per_unit_rule(
+                key="rule_a_participating", model="정률",
+                rounding="half_even"),
+            _per_unit_rule(
+                key="rule_b_unused", model="반특", rounding="ceil"),
+        ]},
+        offer_patch={"quoted_base_amount": "10", "source_quoted_amount": "10"},
+    )
+    seeded = _seed_state(
+        db, owner_ids=(OWNER, OWNER2), case=case,
+        suffix="unit_round_unused",
+    )
+    item = _item(_seal(db, seeded), seeded.offer["offer_revision_id"])
+    assert item["break_even_incremental_settled_units"] == "2"
+    assert "mixed_denominators" not in item["reason_codes"]
+    assert item["manual_policy_action"] == "TEST"
+
+
+def test_break_even_unit_rounding_disagreement_in_participating_rules_fails_closed(
+        db):
+    case = dataclasses.replace(
+        GATE_B_CASES[0], name="unit_rounding_disagreement",
+        formula_patch={"rules": [
+            _per_unit_rule(
+                key="rule_a_half_even", model="정률",
+                rounding="half_even"),
+            _per_unit_rule(
+                key="rule_b_ceil", model="반특", rounding="ceil"),
+        ]},
+        risk_patch={"action_truth_table": [
+            {"precedence": 1, "condition_code": "calculation_available",
+             "comparison": "is_false", "threshold_source": None,
+             "action": "NEEDS_INFO"},
+            {"precedence": 2, "condition_code": "calculation_available",
+             "comparison": "is_true", "threshold_source": None,
+             "action": "TEST"},
+        ]},
+        offer_patch={"quoted_base_amount": "10", "source_quoted_amount": "10"},
+    )
+    seeded = _seed_state(
+        db, owner_ids=(OWNER, OWNER2), case=case,
+        suffix="unit_round_disagree", target_count=2,
+        target_commission_models=("정률", "반특"),
+        baseline_rule_indexes=(0, 1),
+    )
+    item = _item(_seal(db, seeded), seeded.offer["offer_revision_id"])
+    assert item["break_even_incremental_settled_units"] is None
+    assert "mixed_denominators" in item["reason_codes"]
+    assert "missing_denominator" in {
+        field["code"] for field in item["missing_fields"]
+    }
+    assert item["manual_policy_action"] == "NEEDS_INFO"
 
 
 @pytest.mark.parametrize(
@@ -1309,7 +1467,7 @@ def test_seal_retry_replays_one_batch_and_one_receipt(db):
     ).fetchone()[0] == 1
 
 
-def test_measurement_uses_privileged_local_snapshot_read_and_member_rpc(db):
+def test_measurement_is_stable_across_later_owner_decision(db):
     from scripts.measure_ppl_offer_decision import measure
 
     assert GATE_B_CASES
@@ -1318,10 +1476,39 @@ def test_measurement_uses_privileged_local_snapshot_read_and_member_rpc(db):
     )
     sealed = _seal(db, seeded)["data"]
     reset(db)
-    output = measure(db, OWNER, sealed["evaluation_batch_id"])
-    assert output["snapshot_sha256"] == sealed["snapshot_sha256"]
-    assert output["persisted_result"]["evaluation_batch_id"] == \
-        sealed["evaluation_batch_id"]
+    first = measure(db, OWNER, sealed["evaluation_batch_id"])
+    assert first["snapshot_sha256"] == sealed["snapshot_sha256"]
+    assert first["persisted_results"] == sealed["items"]
+    first_bytes = json.dumps(
+        first, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+    ).encode("utf-8")
+
+    item = sealed["items"][0]
+    auth(db, OWNER)
+    decision = _data(_rpc(db, "record_ppl_owner_decision", command({
+        "evaluation_batch_id": sealed["evaluation_batch_id"],
+        "offer_evaluation_id": item["offer_evaluation_id"],
+        "offer_revision_id": item["offer_revision_id"],
+        "owner_action": "accept_test",
+        "reason": "합성 봉인 측정 안정성 확인",
+    }, head=sealed["evaluation_batch_id"])), {
+        "owner_decision_id", "evaluation_batch_id", "offer_evaluation_id",
+        "offer_revision_id", "owner_action", "booking", "lifecycle_status",
+    })
+    reset(db)
+    assert db.execute(
+        """select d.created_at>b.decision_cutoff_at
+             from biz.ppl_owner_decisions d
+             join decision.evaluation_batches b on b.id=d.evaluation_batch_id
+            where d.id=%s""",
+        (decision["owner_decision_id"],),
+    ).fetchone() == (True,)
+    second = measure(db, OWNER, sealed["evaluation_batch_id"])
+    second_bytes = json.dumps(
+        second, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+    ).encode("utf-8")
+    assert second_bytes == first_bytes
+
     db.execute("set role authenticated")
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
         db.execute(
@@ -3227,7 +3414,7 @@ for signature in private_expected:
     for mutation in details["mutations"]:
         assert mutation["verb"] == "insert into"
         assert mutation["columns"] is not None
-        assert not {"created_at", "confirmed_at"} & mutation["columns"]
+        assert not _PARTICIPATING_STAMPS & mutation["columns"]
 
 public_writers = (
     "biz.create_ppl_vendor(jsonb)", "biz.revise_ppl_vendor(jsonb)",
@@ -3243,6 +3430,1916 @@ public_writers = (
   active-owner → `ppl_begin_command` → replay guard/return → first domain effect
   ordering assertion. Do not weaken the exact map to a subset, omit the new
   signature, add a bespoke duplicate ordering test, or change production code.
+
+- [ ] Replace the path-insensitive Python SQL binding/call helpers and
+  `_production_python_participant_mutations` in
+  `db/tests/test_ppl_offer_domain.py` with the complete statement-order flow
+  scanner below. Keep the existing `allowed_dynamic_calls` tuples and the
+  production `expected` writer map byte-for-byte exact; no new exemption is
+  authorized. The walker carries separate normal, break, continue, return, and
+  raise channels; a handler joins every reachable expression/statement prefix,
+  and `finally` runs over every normal, terminating, and implicit-exception
+  channel before preserving or overriding its terminator. Loop headers reach a
+  finite monotone invariant; body calls and `while` tests are rescanned under
+  every back-edge state. Arbitrary context managers retain both suppressed and
+  unhandled body-exception paths, including exceptions while later managers or
+  their targets are being established. Comprehension assignment expressions
+  project only their walrus targets into the containing scope and include the
+  zero-iteration/lazy-generator state; ordinary loop targets stay local.
+  Container/member assignment invalidates the root binding. A source-parent
+  audit rejects every allowed or forbidden SQL-method `Attribute`
+  unless that exact node is a direct `Call.func`; the flow audit additionally
+  rejects any known alias in a non-direct callee or call argument. Direct and
+  chained calls such as `conn.execute(...).fetchone()` remain classifiable.
+  Mutable SQL-aggregate discovery is use-driven, never content-driven. For
+  every direct allowed method call, it mirrors the resolver over the complete
+  first positional SQL expression with an explicit aggregate-context bit. A
+  top-level name is not an obligation. Every subscript traverses only its
+  `.value` with aggregate context enabled and never traverses its `.slice`;
+  tuple/list/set elements, dictionary values, and `BinOp(Add)` operands are
+  traversed while preserving the current context. A name reached with aggregate
+  context enabled creates an audit obligation for that exact use in its
+  enclosing lexical scope. The
+  name must have exactly one direct `Assign` or
+  `AnnAssign` to a `List`/`Set`/`Dict` literal, and every other reference must
+  be the loaded base of that same direct first-argument lookup shape. Multiple
+  assignments, alias/non-literal definitions, global/nonlocal declarations,
+  alias assignment, member/subscript mutation, return/yield, closure capture,
+  whole-container arguments, and unknown-call subscript arguments all fail
+  closed. Discovery never examines SQL prefixes, comments, metadata values, or
+  empty-binding resolution. A scalar string or immutable-tuple binding reached
+  through this conservative aggregate context is deliberately rejected by the
+  literal-definition rule and is pinned as such; do not weaken mutable alias
+  protection to admit it. Function and async-function
+  parameter annotations are scanned for positional-only, positional,
+  keyword-only, variadic positional, and variadic keyword parameters, in
+  addition to defaults, decorators, and return annotations.
+  The resulting exception/loop joins intentionally allow
+  conservative false positives when reachability cannot be proved; simplify
+  that production control flow rather than adding a dynamic-call exemption.
+
+```python
+_SQL_METHODS = frozenset({"execute", "executemany", "copy", "copy_expert"})
+_FORBIDDEN_SQL_METHODS = frozenset({
+    "copy_from", "copy_records_to_table", "callproc",
+})
+_SQL_METHOD_ATTRIBUTES = _SQL_METHODS | _FORBIDDEN_SQL_METHODS
+_PARTICIPATING_STAMPS = frozenset({
+    "created_at", "confirmed_at", "approved_at", "activated_at", "booked_at",
+})
+
+
+def _resolve_sql_expression(node, bindings):
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return frozenset({node.value})
+    if isinstance(node, ast.Name):
+        return bindings.get(node.id)
+    if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+        resolved = [_resolve_sql_expression(item, bindings) for item in node.elts]
+    elif isinstance(node, ast.Dict):
+        resolved = [
+            _resolve_sql_expression(item, bindings) for item in node.values
+        ]
+    elif isinstance(node, ast.Subscript):
+        # The inventory needs the closed set of possible SQL strings, not the
+        # runtime key. A subscript of a closed binding/literal therefore keeps
+        # that finite set and remains conservative.
+        return _resolve_sql_expression(node.value, bindings)
+    elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left = _resolve_sql_expression(node.left, bindings)
+        right = _resolve_sql_expression(node.right, bindings)
+        if left is not None and right is not None:
+            return frozenset(a + b for a in left for b in right)
+        return None
+    else:
+        return None
+    if any(item is None for item in resolved):
+        return None
+    return frozenset().union(*resolved) if resolved else frozenset()
+
+
+def _resolve_sql_method_alias(node, aliases):
+    if node is None:
+        return None
+    possible = set()
+
+    class AliasVisitor(ast.NodeVisitor):
+        def visit_Attribute(self, part):
+            if part.attr in _SQL_METHOD_ATTRIBUTES:
+                possible.add(part.attr)
+            self.generic_visit(part)
+
+        def visit_Name(self, part):
+            possible.update(aliases.get(part.id, ()))
+
+        def visit_Call(self, part):
+            # An invoked method produces its result; it is not itself a method
+            # alias value. Its Call is independently inspected by the outer
+            # scanner. Arguments still matter because they may pass an alias.
+            for argument in part.args:
+                self.visit(argument)
+            for keyword in part.keywords:
+                self.visit(keyword.value)
+
+    AliasVisitor().visit(node)
+    return frozenset(possible) if possible else None
+
+
+def _flow_copy(state):
+    literals, aliases = state
+    return dict(literals), dict(aliases)
+
+
+def _flow_join(states):
+    assert states
+    literal_names = set.intersection(*(set(state[0]) for state in states))
+    literals = {
+        name: states[0][0][name]
+        for name in literal_names
+        if all(state[0][name] == states[0][0][name] for state in states[1:])
+    }
+    aliases = {}
+    for name in set().union(*(set(state[1]) for state in states)):
+        possible = frozenset().union(*(
+            state[1].get(name, frozenset()) for state in states
+        ))
+        if possible:
+            aliases[name] = possible
+    return literals, aliases
+
+
+def _target_names(target):
+    if isinstance(target, ast.Name):
+        return {target.id}
+    if isinstance(target, ast.Starred):
+        return _target_names(target.value)
+    if isinstance(target, (ast.Subscript, ast.Attribute)):
+        # A container/member write can invalidate a closed aggregate bound at
+        # its root (for example sqls[0] = build_sql()).
+        return _target_names(target.value)
+    if isinstance(target, (ast.Tuple, ast.List)):
+        return set().union(*(_target_names(item) for item in target.elts)) \
+            if target.elts else set()
+    return set()
+
+
+def _pattern_names(pattern):
+    names = set()
+    for node in ast.walk(pattern):
+        if isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
+            names.add(node.name)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            names.add(node.rest)
+    return names
+
+
+def _reject_indirect_sql_method_attributes(relative, tree):
+    parents = {}
+    for parent in ast.walk(tree):
+        for child in ast.iter_child_nodes(parent):
+            parents[child] = parent
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Attribute) or \
+                node.attr not in _SQL_METHOD_ATTRIBUTES:
+            continue
+        parent = parents.get(node)
+        if not (isinstance(parent, ast.Call) and parent.func is node):
+            raise AssertionError(
+                f"{relative}:{node.lineno}: "
+                "indirect SQL method alias reference is unclassified"
+            )
+
+
+def _reject_mutable_sql_aggregate_escapes(relative, tree):
+    parents = {}
+    for parent in ast.walk(tree):
+        for child in ast.iter_child_nodes(parent):
+            parents[child] = parent
+
+    def enclosing_scope(node):
+        current = node
+        while current in parents:
+            current = parents[current]
+            if isinstance(current, (
+                    ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda,
+                    ast.ClassDef, ast.Module)):
+                return current
+        return tree
+
+    def contributing_lookup_roots(node, aggregate_context=False):
+        if isinstance(node, ast.Constant):
+            return ()
+        if isinstance(node, ast.Name):
+            return (node,) if aggregate_context else ()
+        if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+            children = node.elts
+        elif isinstance(node, ast.Dict):
+            # Dict keys select metadata; only values contribute SQL to the
+            # resolver's closed set.
+            children = node.values
+        elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            children = (node.left, node.right)
+        elif isinstance(node, ast.Subscript):
+            # Match _resolve_sql_expression: a subscript contributes only its
+            # value expression. Its slice is never SQL and is not traversed.
+            return contributing_lookup_roots(
+                node.value, aggregate_context=True,
+            )
+        else:
+            return ()
+        return tuple(
+            root
+            for child in children
+            for root in contributing_lookup_roots(
+                child, aggregate_context=aggregate_context,
+            )
+        )
+
+    lookup_bases = {}
+    permitted_lookup_uses = set()
+    for call in ast.walk(tree):
+        if not isinstance(call, ast.Call) or not call.args or \
+                not isinstance(call.func, ast.Attribute) or \
+                call.func.attr not in _SQL_METHODS:
+            continue
+        for base in contributing_lookup_roots(call.args[0]):
+            scope = enclosing_scope(base)
+            lookup_bases.setdefault((scope, base.id), base)
+            permitted_lookup_uses.add(base)
+
+    for (scope, name), lookup_base in lookup_bases.items():
+        definitions = []
+        for node in ast.walk(scope):
+            if isinstance(node, ast.Assign):
+                matching_targets = [
+                    target for target in node.targets
+                    if isinstance(target, ast.Name)
+                    and target.id == name
+                    and enclosing_scope(target) is scope
+                ]
+                if matching_targets:
+                    definitions.append((node, matching_targets[0]))
+            elif isinstance(node, ast.AnnAssign) and \
+                    isinstance(node.target, ast.Name) and \
+                    node.target.id == name and \
+                    enclosing_scope(node.target) is scope:
+                definitions.append((node, node.target))
+
+        if len(definitions) != 1:
+            raise AssertionError(
+                f"{relative}:{lookup_base.lineno}: mutable SQL aggregate "
+                "lookup requires exactly one direct defining assignment"
+            )
+        assignment, target = definitions[0]
+        if isinstance(assignment, ast.Assign):
+            direct_target = len(assignment.targets) == 1 and \
+                assignment.targets[0] is target
+            value = assignment.value
+        else:
+            direct_target = assignment.target is target
+            value = assignment.value
+        if not direct_target or not isinstance(
+                value, (ast.List, ast.Set, ast.Dict)):
+            raise AssertionError(
+                f"{relative}:{assignment.lineno}: mutable SQL aggregate "
+                "must have one direct literal defining assignment"
+            )
+        for declaration in ast.walk(scope):
+            if isinstance(declaration, (ast.Global, ast.Nonlocal)) and \
+                    enclosing_scope(declaration) is scope and \
+                    name in declaration.names:
+                raise AssertionError(
+                    f"{relative}:{declaration.lineno}: mutable SQL aggregate "
+                    "cannot use global or nonlocal binding"
+                )
+        for use in ast.walk(scope):
+            if not isinstance(use, ast.Name) or use.id != name or \
+                    use is target:
+                continue
+            if enclosing_scope(use) is not scope:
+                raise AssertionError(
+                    f"{relative}:{use.lineno}: mutable SQL aggregate escapes "
+                    "through a nested lexical scope"
+                )
+            allowed_lookup = (
+                isinstance(use.ctx, ast.Load)
+                and use in permitted_lookup_uses
+            )
+            if not allowed_lookup:
+                raise AssertionError(
+                    f"{relative}:{use.lineno}: mutable SQL aggregate escapes "
+                    "closed first-argument lookup"
+                )
+
+
+def _invalidate_names(state, names):
+    literals, aliases = state
+    for name in names:
+        literals.pop(name, None)
+        aliases.pop(name, None)
+
+
+def _assign_value(state, targets, value):
+    literals, aliases = state
+    resolved = _resolve_sql_expression(value, literals)
+    alias_methods = _resolve_sql_method_alias(value, aliases)
+    names = set().union(*(_target_names(target) for target in targets)) \
+        if targets else set()
+    _invalidate_names(state, names)
+    # Unknown destructuring invalidates closed-literal knowledge. A closed
+    # value rebind is retained only for one or more plain-name assignment
+    # targets. If its RHS may contain a SQL method alias, every destructured
+    # name is conservatively marked as a possible alias so a later call fails
+    # closed.
+    if not targets or not all(isinstance(target, ast.Name) for target in targets):
+        if alias_methods is not None:
+            for name in names:
+                aliases[name] = alias_methods
+        return
+    for target in targets:
+        if resolved is not None:
+            literals[target.id] = resolved
+        if alias_methods is not None:
+            aliases[target.id] = alias_methods
+
+
+def _python_sql_flow(tree):
+    calls = []
+    channels = ("normal", "break", "continue", "return", "raise")
+
+    def empty_result():
+        return {**{channel: [] for channel in channels}, "exceptions": []}
+
+    def compact_states(states):
+        return [] if not states else [_flow_join(states)]
+
+    def compact(result):
+        for channel in (*channels, "exceptions"):
+            result[channel] = compact_states(result[channel])
+        return result
+
+    def merge(*results):
+        combined = empty_result()
+        for result in results:
+            for channel in (*channels, "exceptions"):
+                combined[channel].extend(result[channel])
+        return compact(combined)
+
+    def normal_result(state, exceptions=()):
+        result = empty_result()
+        result["normal"] = [_flow_copy(state)]
+        result["exceptions"] = list(exceptions)
+        return compact(result)
+
+    def terminating_result(channel, state, exceptions=()):
+        result = empty_result()
+        result[channel] = [_flow_copy(state)]
+        result["exceptions"] = list(exceptions)
+        return compact(result)
+
+    def checkpoint(state, exceptions):
+        exceptions.append(_flow_copy(state))
+
+    def projected_names(base, source, names):
+        projected = _flow_copy(base)
+        _invalidate_names(projected, names)
+        for name in names:
+            if name in source[0]:
+                projected[0][name] = source[0][name]
+            if name in source[1]:
+                projected[1][name] = source[1][name]
+        return projected
+
+    def visit_expression(
+            node, state, context, exceptions, walrus_targets=None):
+        if node is None:
+            return
+        checkpoint(state, exceptions)
+        if isinstance(node, ast.NamedExpr):
+            visit_expression(
+                node.value, state, context, exceptions, walrus_targets,
+            )
+            _assign_value(state, [node.target], node.value)
+            if walrus_targets is not None:
+                walrus_targets.update(_target_names(node.target))
+            checkpoint(state, exceptions)
+            return
+        if isinstance(node, ast.Lambda):
+            # The lambda body is an independent execution scope. Scan its calls,
+            # but do not leak its possible exceptions or bindings outward.
+            visit_expression(node.body, ({}, {}), context, [], set())
+            return
+        if isinstance(node, ast.Call):
+            visit_expression(
+                node.func, state, context, exceptions, walrus_targets,
+            )
+            for argument in node.args:
+                visit_expression(
+                    argument, state, context, exceptions, walrus_targets,
+                )
+            for keyword in node.keywords:
+                visit_expression(
+                    keyword.value, state, context, exceptions,
+                    walrus_targets,
+                )
+            calls.append((context, node, dict(state[0]), dict(state[1])))
+            checkpoint(state, exceptions)
+            return
+        if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp,
+                             ast.DictComp)):
+            outer = _flow_copy(state)
+            local = _flow_copy(state)
+            local_exceptions = []
+            comprehension_targets = set()
+            for generator in node.generators:
+                visit_expression(
+                    generator.iter, local, context, local_exceptions,
+                    comprehension_targets,
+                )
+                _invalidate_names(local, _target_names(generator.target))
+                for condition in generator.ifs:
+                    visit_expression(
+                        condition, local, context, local_exceptions,
+                        comprehension_targets,
+                    )
+            if isinstance(node, ast.DictComp):
+                visit_expression(
+                    node.key, local, context, local_exceptions,
+                    comprehension_targets,
+                )
+                visit_expression(
+                    node.value, local, context, local_exceptions,
+                    comprehension_targets,
+                )
+            else:
+                visit_expression(
+                    node.elt, local, context, local_exceptions,
+                    comprehension_targets,
+                )
+            # Comprehension loop targets stay local. Assignment-expression
+            # targets bind the containing scope, so project only those names
+            # back. Joining the zero-iteration state also handles lazy
+            # generators whose body may run only after this expression.
+            for local_exception in local_exceptions:
+                exceptions.append(projected_names(
+                    outer, local_exception, comprehension_targets,
+                ))
+            possible = _flow_join([outer, local])
+            updated = projected_names(
+                outer, possible, comprehension_targets,
+            )
+            state[0].clear(); state[0].update(updated[0])
+            state[1].clear(); state[1].update(updated[1])
+            if walrus_targets is not None:
+                walrus_targets.update(comprehension_targets)
+            checkpoint(state, exceptions)
+            return
+        for child in ast.iter_child_nodes(node):
+            visit_expression(
+                child, state, context, exceptions, walrus_targets,
+            )
+
+    def visit_statements(statements, state, context):
+        aggregate = empty_result()
+        current = [_flow_copy(state)]
+        for statement in statements:
+            if not current:
+                break
+            next_states = []
+            for incoming in current:
+                part = visit_statement(statement, incoming, context)
+                next_states.extend(part["normal"])
+                for channel in ("break", "continue", "return", "raise"):
+                    aggregate[channel].extend(part[channel])
+                aggregate["exceptions"].extend(part["exceptions"])
+            current = compact_states(next_states)
+        aggregate["normal"] = current
+        return compact(aggregate)
+
+    def apply_finally(result, statements, context):
+        if not statements:
+            return result
+        completed = empty_result()
+        completed["exceptions"].extend(result["exceptions"])
+        for original_channel in channels:
+            for state in result[original_channel]:
+                final = visit_statements(statements, state, context)
+                # A normally completed finally preserves the incoming control
+                # channel; a terminating finally overrides it.
+                completed[original_channel].extend(final["normal"])
+                for override in ("break", "continue", "return", "raise"):
+                    completed[override].extend(final[override])
+                completed["exceptions"].extend(final["exceptions"])
+        return compact(completed)
+
+    def visit_statement(statement, state, context):
+        state = _flow_copy(state)
+        exceptions = []
+        checkpoint(state, exceptions)
+
+        if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for decorator in statement.decorator_list:
+                visit_expression(decorator, state, context, exceptions)
+            parameters = [
+                *statement.args.posonlyargs,
+                *statement.args.args,
+                *statement.args.kwonlyargs,
+            ]
+            if statement.args.vararg is not None:
+                parameters.append(statement.args.vararg)
+            if statement.args.kwarg is not None:
+                parameters.append(statement.args.kwarg)
+            for parameter in parameters:
+                visit_expression(
+                    parameter.annotation, state, context, exceptions,
+                )
+            for default in (*statement.args.defaults,
+                            *statement.args.kw_defaults):
+                visit_expression(default, state, context, exceptions)
+            visit_expression(statement.returns, state, context, exceptions)
+            # Parameters and locals begin unknown; no outer literal or alias is
+            # inherited into a nested function.
+            visit_statements(statement.body, ({}, {}), statement.name)
+            _invalidate_names(state, {statement.name})
+            return normal_result(state, exceptions)
+
+        if isinstance(statement, ast.ClassDef):
+            for value in (*statement.decorator_list, *statement.bases,
+                          *(item.value for item in statement.keywords)):
+                visit_expression(value, state, context, exceptions)
+            visit_statements(statement.body, ({}, {}), context)
+            _invalidate_names(state, {statement.name})
+            return normal_result(state, exceptions)
+
+        if isinstance(statement, ast.Assign):
+            visit_expression(statement.value, state, context, exceptions)
+            for target in statement.targets:
+                visit_expression(target, state, context, exceptions)
+            _assign_value(state, statement.targets, statement.value)
+            checkpoint(state, exceptions)
+            return normal_result(state, exceptions)
+
+        if isinstance(statement, ast.AnnAssign):
+            visit_expression(statement.annotation, state, context, exceptions)
+            visit_expression(statement.target, state, context, exceptions)
+            if statement.value is None:
+                _invalidate_names(state, _target_names(statement.target))
+            else:
+                visit_expression(statement.value, state, context, exceptions)
+                _assign_value(state, [statement.target], statement.value)
+            checkpoint(state, exceptions)
+            return normal_result(state, exceptions)
+
+        if isinstance(statement, ast.AugAssign):
+            visit_expression(statement.target, state, context, exceptions)
+            visit_expression(statement.value, state, context, exceptions)
+            _assign_value(state, [statement.target], ast.BinOp(
+                left=statement.target, op=statement.op, right=statement.value,
+            ))
+            checkpoint(state, exceptions)
+            return normal_result(state, exceptions)
+
+        if isinstance(statement, ast.Delete):
+            for target in statement.targets:
+                visit_expression(target, state, context, exceptions)
+            _invalidate_names(state, set().union(*(
+                _target_names(target) for target in statement.targets
+            )))
+            checkpoint(state, exceptions)
+            return normal_result(state, exceptions)
+
+        if isinstance(statement, ast.If):
+            visit_expression(statement.test, state, context, exceptions)
+            body = visit_statements(statement.body, state, context)
+            other = visit_statements(statement.orelse, state, context) \
+                if statement.orelse else normal_result(state)
+            result = merge(body, other)
+            result["exceptions"].extend(exceptions)
+            return compact(result)
+
+        if isinstance(statement, ast.Match):
+            visit_expression(statement.subject, state, context, exceptions)
+            branches = [normal_result(state)]
+            for case in statement.cases:
+                branch = _flow_copy(state)
+                branch_exceptions = []
+                _invalidate_names(branch, _pattern_names(case.pattern))
+                visit_expression(
+                    case.guard, branch, context, branch_exceptions,
+                )
+                item = visit_statements(case.body, branch, context)
+                item["exceptions"].extend(branch_exceptions)
+                branches.append(compact(item))
+            result = merge(*branches)
+            result["exceptions"].extend(exceptions)
+            return compact(result)
+
+        if isinstance(statement, (ast.For, ast.AsyncFor, ast.While)):
+            if isinstance(statement, (ast.For, ast.AsyncFor)):
+                visit_expression(statement.iter, state, context, exceptions)
+            invariant = _flow_copy(state)
+            loop_effects = empty_result()
+            exit_states = []
+            names = {
+                node.id for node in ast.walk(statement)
+                if isinstance(node, ast.Name)
+            }
+            convergence_limit = 2 + len(names) * (len(_SQL_METHODS) + 2)
+            for _iteration in range(convergence_limit):
+                body_entry = _flow_copy(invariant)
+                iteration_exceptions = []
+                if isinstance(statement, (ast.For, ast.AsyncFor)):
+                    visit_expression(
+                        statement.target, body_entry, context,
+                        iteration_exceptions,
+                    )
+                    _invalidate_names(
+                        body_entry, _target_names(statement.target),
+                    )
+                else:
+                    # The while test executes at the zero-iteration exit and
+                    # on every back-edge, so calls and named-expression effects
+                    # must be rescanned under the evolving invariant.
+                    visit_expression(
+                        statement.test, body_entry, context,
+                        iteration_exceptions,
+                    )
+                    exit_states.append(_flow_copy(body_entry))
+                body = visit_statements(statement.body, body_entry, context)
+                for channel in ("break", "return", "raise"):
+                    loop_effects[channel].extend(body[channel])
+                loop_effects["exceptions"].extend(
+                    iteration_exceptions + body["exceptions"]
+                )
+                back_edges = body["normal"] + body["continue"]
+                candidate = _flow_join([invariant] + back_edges) \
+                    if back_edges else invariant
+                if candidate == invariant:
+                    break
+                invariant = candidate
+            else:
+                raise AssertionError("SQL flow loop invariant did not converge")
+
+            if isinstance(statement, (ast.For, ast.AsyncFor)):
+                exit_states.append(_flow_copy(invariant))
+            no_break = compact_states(exit_states)
+            if statement.orelse and no_break:
+                other = visit_statements(
+                    statement.orelse, no_break[0], context,
+                )
+            else:
+                other = normal_result(no_break[0]) if no_break else empty_result()
+            result = empty_result()
+            result["normal"] = other["normal"] + loop_effects["break"]
+            result["return"] = loop_effects["return"] + other["return"]
+            result["raise"] = loop_effects["raise"] + other["raise"]
+            result["exceptions"] = (
+                exceptions + loop_effects["exceptions"] + other["exceptions"]
+            )
+            return compact(result)
+
+        if isinstance(statement, (ast.With, ast.AsyncWith)):
+            active_manager = False
+            suppressed_setup = []
+            for item in statement.items:
+                context_exceptions = []
+                visit_expression(
+                    item.context_expr, state, context, context_exceptions,
+                )
+                exceptions.extend(context_exceptions)
+                if active_manager:
+                    # A prior active manager may suppress failure anywhere in
+                    # this later context expression, skipping every remaining
+                    # manager and the body.
+                    suppressed_setup.extend(context_exceptions)
+                # Normal completion of context expression + __enter__ makes
+                # this manager active before its optional target is bound.
+                active_manager = True
+                if item.optional_vars is not None:
+                    binding_exceptions = []
+                    visit_expression(
+                        item.optional_vars, state, context,
+                        binding_exceptions,
+                    )
+                    _invalidate_names(
+                        state, _target_names(item.optional_vars),
+                    )
+                    checkpoint(state, binding_exceptions)
+                    exceptions.extend(binding_exceptions)
+                    suppressed_setup.extend(binding_exceptions)
+            result = visit_statements(statement.body, state, context)
+            suppressible_body = compact_states(
+                result["exceptions"] + result["raise"]
+            )
+            suppressible_setup = compact_states(suppressed_setup)
+            # An arbitrary context manager may suppress either an implicit
+            # body/setup exception or an explicit raise. Preserve both the
+            # suppressed normal continuation and the possible unhandled raise.
+            result["normal"].extend(
+                suppressible_body + suppressible_setup
+            )
+            result["raise"].extend(
+                suppressible_body + suppressible_setup
+            )
+            result["exceptions"].extend(exceptions)
+            return compact(result)
+
+        if isinstance(statement, (ast.Try, ast.TryStar)):
+            body = visit_statements(statement.body, state, context)
+            if statement.orelse and body["normal"]:
+                normal_branch = visit_statements(
+                    statement.orelse, body["normal"][0], context,
+                )
+            else:
+                normal_branch = empty_result()
+                normal_branch["normal"] = body["normal"]
+
+            handler_states = compact_states(
+                body["exceptions"] + body["raise"]
+            )
+            handler_results = []
+            if handler_states:
+                for handler in statement.handlers:
+                    branch = _flow_copy(handler_states[0])
+                    handler_exceptions = []
+                    visit_expression(
+                        handler.type, branch, context, handler_exceptions,
+                    )
+                    if handler.name:
+                        _invalidate_names(branch, {handler.name})
+                    handled = visit_statements(handler.body, branch, context)
+                    if handler.name:
+                        for channel in channels:
+                            for handled_state in handled[channel]:
+                                _invalidate_names(
+                                    handled_state, {handler.name},
+                                )
+                    handled["exceptions"].extend(handler_exceptions)
+                    handler_results.append(compact(handled))
+
+            result = merge(normal_branch, *handler_results)
+            result["break"].extend(body["break"])
+            result["continue"].extend(body["continue"])
+            result["return"].extend(body["return"])
+            # Any implicit/explicit body exception may miss the listed
+            # handlers, so retain one conservative unhandled raise channel.
+            result["raise"].extend(handler_states)
+            result["exceptions"].extend(
+                exceptions + body["exceptions"]
+            )
+            result = compact(result)
+            # Implicit exceptions raised in the try body, else suite, or a
+            # handler also enter finally as unhandled raises. A normal finally
+            # preserves that raise; only its own terminator can override it.
+            result["raise"].extend(result["exceptions"])
+            return apply_finally(
+                compact(result), statement.finalbody, context,
+            )
+
+        if isinstance(statement, (ast.Import, ast.ImportFrom)):
+            _invalidate_names(state, {
+                alias.asname or alias.name.split(".", 1)[0]
+                for alias in statement.names
+            })
+            return normal_result(state, exceptions)
+
+        if isinstance(statement, (ast.Global, ast.Nonlocal)):
+            _invalidate_names(state, set(statement.names))
+            return normal_result(state, exceptions)
+
+        if isinstance(statement, ast.Return):
+            visit_expression(statement.value, state, context, exceptions)
+            return terminating_result("return", state, exceptions)
+
+        if isinstance(statement, ast.Raise):
+            visit_expression(statement.exc, state, context, exceptions)
+            visit_expression(statement.cause, state, context, exceptions)
+            checkpoint(state, exceptions)
+            return terminating_result("raise", state, exceptions)
+
+        if isinstance(statement, ast.Break):
+            return terminating_result("break", state, exceptions)
+
+        if isinstance(statement, ast.Continue):
+            return terminating_result("continue", state, exceptions)
+
+        if isinstance(statement, ast.Expr):
+            visit_expression(statement.value, state, context, exceptions)
+            return normal_result(state, exceptions)
+
+        if isinstance(statement, ast.Assert):
+            visit_expression(statement.test, state, context, exceptions)
+            visit_expression(statement.msg, state, context, exceptions)
+            return normal_result(state, exceptions)
+
+        for child in ast.iter_child_nodes(statement):
+            if isinstance(child, ast.expr):
+                visit_expression(child, state, context, exceptions)
+        return normal_result(state, exceptions)
+
+    visit_statements(tree.body, ({}, {}), None)
+    # A finally/body may be visited once per abstract control channel. Collapse
+    # those visits by AST identity and join their snapshots so each source call
+    # is classified exactly once, against every reachable state.
+    combined = {}
+    order = []
+    for context, node, literals, aliases in calls:
+        key = (context, id(node))
+        if key not in combined:
+            order.append(key)
+            combined[key] = (context, node, (literals, aliases))
+        else:
+            prior_context, prior_node, prior_state = combined[key]
+            combined[key] = (
+                prior_context, prior_node,
+                _flow_join([prior_state, (literals, aliases)]),
+            )
+    return [
+        (combined[key][0], combined[key][1],
+         combined[key][2][0], combined[key][2][1])
+        for key in order
+    ]
+
+
+def _production_python_participant_mutations(root, participants):
+    allowed_dynamic_calls = {
+        (
+            "import/measure_cross_source_reconciliation.py", "_fetch_one",
+            "conn.execute(sql)",
+        ),
+        (
+            "import/measure_cross_source_reconciliation.py", "_fetch_all",
+            "conn.execute(sql)",
+        ),
+        (
+            "import/measure_manual_example.py", "main",
+            "admin.execute(f'CREATE DATABASE {db_name}')",
+        ),
+        (
+            "import/measure_manual_example.py", "main",
+            "conn.execute(m.read_text())",
+        ),
+        (
+            "import/measure_manual_example.py", "main",
+            "admin.execute(f'DROP DATABASE {db_name} WITH (FORCE)')",
+        ),
+    }
+    seen_dynamic_calls = {}
+    discovered = {}
+    trusted_calls = set()
+    production_files = sorted({
+        path for base in (root / "import", root / "scripts")
+        for path in base.rglob("*.py")
+        if "tests" not in path.relative_to(root).parts
+        and "__pycache__" not in path.parts
+    })
+    present_relatives = {
+        path.relative_to(root).as_posix() for path in production_files
+    }
+
+    def record_mutations(relative, lineno, mutations):
+        for mutation in mutations:
+            if mutation["relation"] not in participants:
+                continue
+            if mutation["verb"] != "insert into" or \
+                    mutation["columns"] is None:
+                raise AssertionError(
+                    f"{relative}:{lineno}: "
+                    "participating Python writes must be closed INSERTs"
+                )
+            if _PARTICIPATING_STAMPS & mutation["columns"]:
+                raise AssertionError(f"{relative}:{lineno}: explicit stamp")
+            discovered.setdefault(relative, set()).add(mutation["relation"])
+
+    for path in production_files:
+        relative = path.relative_to(root).as_posix()
+        source = path.read_text(encoding="utf-8")
+        tree = ast.parse(source, filename=relative)
+        _reject_indirect_sql_method_attributes(relative, tree)
+        _reject_mutable_sql_aggregate_escapes(relative, tree)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                if "_record_slot_trusted(" in node.value:
+                    trusted_calls.add(relative)
+
+        for context, node, bindings, aliases in _python_sql_flow(tree):
+            direct_method_reference = (
+                isinstance(node.func, ast.Attribute)
+                and node.func.attr in _SQL_METHOD_ATTRIBUTES
+            )
+            callee_aliases = _resolve_sql_method_alias(node.func, aliases)
+            argument_aliases = [
+                _resolve_sql_method_alias(argument, aliases)
+                for argument in node.args
+            ] + [
+                _resolve_sql_method_alias(keyword.value, aliases)
+                for keyword in node.keywords
+            ]
+            if callee_aliases is not None and not direct_method_reference:
+                raise AssertionError(
+                    f"{relative}:{node.lineno}: "
+                    "non-direct SQL method alias is unclassified"
+                )
+            if any(item is not None for item in argument_aliases):
+                raise AssertionError(
+                    f"{relative}:{node.lineno}: "
+                    "passed SQL method alias is unclassified"
+                )
+            if isinstance(node.func, ast.Name) and node.func.id in {
+                "_fetch_one", "_fetch_all",
+            }:
+                if relative != "import/measure_cross_source_reconciliation.py" or \
+                        len(node.args) < 2:
+                    raise AssertionError(
+                        f"{relative}:{node.lineno}: SQL wrapper call is unclassified"
+                    )
+                wrapper_sql = _resolve_sql_expression(node.args[1], bindings)
+                if wrapper_sql is None:
+                    raise AssertionError(
+                        f"{relative}:{node.lineno}: dynamic wrapper SQL is unclassified"
+                    )
+                wrapper_mutations = []
+                for sql in wrapper_sql:
+                    wrapper_mutations.extend(_scan_sql_mutations(
+                        sql, f"{relative}:{node.lineno}"
+                    ))
+                record_mutations(relative, node.lineno, wrapper_mutations)
+                continue
+
+            if not isinstance(node.func, ast.Attribute):
+                continue
+            method = node.func.attr
+            if method in _FORBIDDEN_SQL_METHODS:
+                raise AssertionError(
+                    f"{relative}:{node.lineno}: {method} write path is unclassified"
+                )
+            if method not in _SQL_METHODS:
+                continue
+            if not node.args:
+                raise AssertionError(
+                    f"{relative}:{node.lineno}: {method} call has no SQL argument"
+                )
+            resolved = _resolve_sql_expression(node.args[0], bindings)
+            if resolved is None:
+                dynamic_key = (relative, context, ast.unparse(node))
+                if dynamic_key not in allowed_dynamic_calls:
+                    raise AssertionError(
+                        f"{relative}:{node.lineno}: dynamic SQL call is unclassified"
+                    )
+                seen_dynamic_calls[dynamic_key] = \
+                    seen_dynamic_calls.get(dynamic_key, 0) + 1
+                continue
+            classified = []
+            for sql in resolved:
+                classified.extend(_scan_sql_mutations(
+                    sql, f"{relative}:{node.lineno}"
+                ))
+            if method in {"copy", "copy_expert"} and not classified:
+                raise AssertionError(
+                    f"{relative}:{node.lineno}: copy SQL is unclassified"
+                )
+            record_mutations(relative, node.lineno, classified)
+
+    expected_dynamic_calls = {
+        key: 1 for key in allowed_dynamic_calls if key[0] in present_relatives
+    }
+    if seen_dynamic_calls != expected_dynamic_calls:
+        raise AssertionError(
+            "dynamic SQL exemption inventory changed: "
+            f"expected={expected_dynamic_calls!r} actual={seen_dynamic_calls!r}"
+        )
+    return discovered, trusted_calls
+```
+
+- [ ] Append these complete adversarial flow pins beside the existing Python
+  writer-inventory tests. They prove annotation/container invalidation; literal
+  and dynamic calls in every sync/async parameter-annotation form; branch and
+  exception-prefix joins through finally/context suppression; terminating
+  control flow; loop fixpoint/back-edge rescans; comprehension walrus scope;
+  multi-manager setup suppression; final closed rebinding; the exact permitted
+  loader-shaped mutable SQL map lookups through both `Assign` and `AnnAssign`,
+  multiple-definition and alias-RHS rejection, plus name-derived elements,
+  concatenated elements, mixed SQL/metadata dictionaries, comment-prefixed
+  SQL, concatenation-wrapped and nested lookups, alias mutation,
+  whole-container, and unknown-call-subscript escape rejection; a key-only
+  container in a lookup slice creates no false SQL-source obligation. They also
+  pin `(left+right)[0]`, `(sqls,)[0][0]`, and
+  `{'wrapped':sqls}['wrapped'][0]`, plus the documented conservative scalar
+  wrapper rejection;
+  direct/propagated/container/
+  passed/nested allowed-method aliases; alias and passed-reference rejection
+  for `copy_from`, `copy_records_to_table`, and `callproc`; and all five
+  participating stamps.
+
+```python
+def _write_synthetic_python(tmp_path, source):
+    (tmp_path / "import").mkdir()
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "import" / "synthetic_writer.py").write_text(
+        source, encoding="utf-8",
+    )
+
+
+def test_python_writer_literal_binding_then_dynamic_reassignment_fails_closed(
+        tmp_path):
+    _write_synthetic_python(tmp_path, """
+def run(conn, build_sql):
+    sql = "insert into biz.products(name_ko) values ('synthetic')"
+    sql = build_sql()
+    conn.execute(sql)
+""")
+    with pytest.raises(AssertionError, match="dynamic SQL call"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+def test_python_writer_one_dynamic_branch_invalidates_literal_after_join(tmp_path):
+    _write_synthetic_python(tmp_path, """
+def run(conn, build_sql, flag):
+    sql = "insert into biz.products(name_ko) values ('synthetic')"
+    if flag:
+        sql = build_sql()
+    conn.execute(sql)
+""")
+    with pytest.raises(AssertionError, match="dynamic SQL call"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+def test_python_writer_annotation_only_invalidates_without_crashing(tmp_path):
+    _write_synthetic_python(tmp_path, """
+def run(conn):
+    sql = "insert into biz.products(name_ko) values ('synthetic')"
+    sql: str
+    conn.execute(sql)
+""")
+    with pytest.raises(AssertionError, match="dynamic SQL call"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+def test_python_writer_subscript_mutation_invalidates_root_binding(tmp_path):
+    _write_synthetic_python(tmp_path, """
+def run(conn, build_sql):
+    sqls = ["insert into biz.products(name_ko) values ('synthetic')"]
+    sqls[0] = build_sql()
+    conn.execute(sqls[0])
+""")
+    with pytest.raises(AssertionError, match="mutable SQL aggregate"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+def test_python_writer_list_comprehension_walrus_binds_outer_scope(tmp_path):
+    _write_synthetic_python(tmp_path, """
+def run(conn, build_sql, values):
+    sql = "insert into biz.products(name_ko) values ('synthetic')"
+    [(sql := build_sql()) for _value in values]
+    conn.execute(sql)
+""")
+    with pytest.raises(AssertionError, match="dynamic SQL call"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+def test_python_writer_dict_comprehension_walrus_binds_outer_scope(tmp_path):
+    _write_synthetic_python(tmp_path, """
+def run(conn, build_sql, values):
+    sql = "insert into biz.products(name_ko) values ('synthetic')"
+    {_value: (sql := build_sql()) for _value in values}
+    conn.execute(sql)
+""")
+    with pytest.raises(AssertionError, match="dynamic SQL call"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+def test_python_writer_lazy_generator_walrus_is_conservative(tmp_path):
+    _write_synthetic_python(tmp_path, """
+def run(conn, build_sql, values):
+    sql = "insert into biz.products(name_ko) values ('synthetic')"
+    _generator = ((sql := build_sql()) for _value in values)
+    conn.execute(sql)
+""")
+    with pytest.raises(AssertionError, match="dynamic SQL call"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+def test_python_writer_comprehension_loop_target_does_not_leak(tmp_path):
+    _write_synthetic_python(tmp_path, """
+def run(conn, values):
+    sql = "insert into biz.products(name_ko) values ('synthetic')"
+    [sql for sql in values]
+    conn.execute(sql)
+""")
+    discovered, trusted = _production_python_participant_mutations(
+        tmp_path, {("biz", "products")}
+    )
+    assert discovered == {
+        "import/synthetic_writer.py": {("biz", "products")},
+    }
+    assert trusted == set()
+
+
+@pytest.mark.parametrize("source", [
+    """
+def run(conn, build_sql, might_raise):
+    sql = "insert into biz.products(name_ko) values ('synthetic')"
+    try:
+        sql = build_sql()
+        might_raise()
+    except RuntimeError:
+        pass
+    conn.execute(sql)
+""",
+    """
+def run(conn, build_sql, might_raise, flag):
+    sql = "insert into biz.products(name_ko) values ('synthetic')"
+    try:
+        if flag:
+            sql = build_sql()
+        might_raise()
+    except RuntimeError:
+        pass
+    conn.execute(sql)
+""",
+])
+def test_python_writer_try_handler_joins_every_exception_prefix(
+        tmp_path, source):
+    _write_synthetic_python(tmp_path, source)
+    with pytest.raises(AssertionError, match="dynamic SQL call"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+@pytest.mark.parametrize("source", [
+    """
+def run(conn, build_sql, might_raise):
+    sql = "insert into biz.products(name_ko) values ('synthetic')"
+    try:
+        pass
+    except RuntimeError:
+        pass
+    else:
+        sql = build_sql()
+        might_raise()
+        sql = "insert into biz.products(name_ko) values ('synthetic')"
+    finally:
+        conn.execute(sql)
+""",
+    """
+def run(conn, build_sql, might_raise):
+    sql = "insert into biz.products(name_ko) values ('synthetic')"
+    try:
+        raise RuntimeError()
+    except RuntimeError:
+        sql = build_sql()
+        might_raise()
+        sql = "insert into biz.products(name_ko) values ('synthetic')"
+    finally:
+        conn.execute(sql)
+""",
+])
+def test_python_writer_finally_sees_else_and_handler_implicit_exceptions(
+        tmp_path, source):
+    _write_synthetic_python(tmp_path, source)
+    with pytest.raises(AssertionError, match="dynamic SQL call"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+@pytest.mark.parametrize("source", [
+    """
+def run(conn, build_sql, values):
+    sql = "insert into biz.products(name_ko) values ('synthetic')"
+    for _value in values:
+        sql = build_sql()
+        break
+        sql = "insert into biz.products(name_ko) values ('synthetic')"
+    conn.execute(sql)
+""",
+    """
+def run(conn, build_sql, values, flag):
+    sql = "insert into biz.products(name_ko) values ('synthetic')"
+    for _value in values:
+        if flag:
+            sql = build_sql()
+            break
+        sql = "insert into biz.products(name_ko) values ('synthetic')"
+    conn.execute(sql)
+""",
+])
+def test_python_writer_break_state_is_not_overwritten_by_unreachable_literal(
+        tmp_path, source):
+    _write_synthetic_python(tmp_path, source)
+    with pytest.raises(AssertionError, match="dynamic SQL call"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+@pytest.mark.parametrize("source", [
+    """
+def run(conn, build_sql, values):
+    sql = "insert into biz.products(name_ko) values ('synthetic')"
+    for _value in values:
+        sql = build_sql()
+        continue
+        sql = "insert into biz.products(name_ko) values ('synthetic')"
+    conn.execute(sql)
+""",
+    """
+def run(conn, build_sql, values, flag):
+    sql = "insert into biz.products(name_ko) values ('synthetic')"
+    for _value in values:
+        if flag:
+            sql = build_sql()
+            continue
+        sql = "insert into biz.products(name_ko) values ('synthetic')"
+    conn.execute(sql)
+""",
+])
+def test_python_writer_continue_state_reaches_loop_exit_conservatively(
+        tmp_path, source):
+    _write_synthetic_python(tmp_path, source)
+    with pytest.raises(AssertionError, match="dynamic SQL call"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+@pytest.mark.parametrize("source", [
+    """
+def run(conn, build_sql, values):
+    sql = "insert into biz.products(name_ko) values ('synthetic')"
+    for _value in values:
+        conn.execute(sql)
+        sql = build_sql()
+""",
+    """
+def run(conn, build_sql, values):
+    sql = "insert into biz.products(name_ko) values ('synthetic')"
+    for _value in values:
+        conn.execute(sql)
+        sql = build_sql()
+        continue
+""",
+    """
+def run(conn, build_sql, flag):
+    sql = "insert into biz.products(name_ko) values ('synthetic')"
+    while flag:
+        conn.execute(sql)
+        sql = build_sql()
+""",
+    """
+def run(conn, build_sql, flag):
+    sql = "insert into biz.products(name_ko) values ('synthetic')"
+    while flag:
+        conn.execute(sql)
+        sql = build_sql()
+        continue
+""",
+])
+def test_python_writer_loop_back_edge_rescans_second_iteration(
+        tmp_path, source):
+    _write_synthetic_python(tmp_path, source)
+    with pytest.raises(AssertionError, match="dynamic SQL call"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+def test_python_writer_while_test_is_reevaluated_at_loop_fixpoint(tmp_path):
+    _write_synthetic_python(tmp_path, """
+def run(conn, build_sql):
+    sql = "select 1"
+    while conn.execute(sql):
+        sql = build_sql()
+""")
+    with pytest.raises(AssertionError, match="dynamic SQL call"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+@pytest.mark.parametrize("body", [
+    """
+        sql = build_sql()
+        might_raise()
+        sql = "insert into biz.products(name_ko) values ('synthetic')"
+""",
+    """
+        sql = build_sql()
+        raise RuntimeError()
+        sql = "insert into biz.products(name_ko) values ('synthetic')"
+""",
+])
+def test_python_writer_with_suppression_keeps_exception_state_reachable(
+        tmp_path, body):
+    _write_synthetic_python(tmp_path, f"""
+from contextlib import suppress
+
+def run(conn, build_sql, might_raise):
+    sql = "insert into biz.products(name_ko) values ('synthetic')"
+    with suppress(RuntimeError):
+{body}
+    conn.execute(sql)
+""")
+    with pytest.raises(AssertionError, match="dynamic SQL call"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+@pytest.mark.parametrize("source", [
+    """
+def run(conn, build_sql, outer_suppressor, make_context, reset_context):
+    sql = "insert into biz.products(name_ko) values ('synthetic')"
+    with outer_suppressor(), \
+            make_context(sql := build_sql()), \
+            reset_context(sql := "insert into biz.products(name_ko) values ('synthetic')"):
+        pass
+    conn.execute(sql)
+""",
+    """
+async def run(conn, build_sql, outer_suppressor, make_context, reset_context):
+    sql = "insert into biz.products(name_ko) values ('synthetic')"
+    async with outer_suppressor(), \
+            make_context(sql := build_sql()), \
+            reset_context(sql := "insert into biz.products(name_ko) values ('synthetic')"):
+        pass
+    conn.execute(sql)
+""",
+    """
+def run(conn, build_sql, outer_suppressor, make_context, reset_context,
+        holders):
+    sql = "insert into biz.products(name_ko) values ('synthetic')"
+    with outer_suppressor(), \
+            make_context() as holders[(sql := build_sql())], \
+            reset_context(sql := "insert into biz.products(name_ko) values ('synthetic')"):
+        pass
+    conn.execute(sql)
+""",
+])
+def test_python_writer_later_manager_setup_can_be_suppressed(
+        tmp_path, source):
+    _write_synthetic_python(tmp_path, source)
+    with pytest.raises(AssertionError, match="dynamic SQL call"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+@pytest.mark.parametrize("terminator", ["return", "raise RuntimeError()"])
+def test_python_writer_finally_observes_return_and_raise_states(
+        tmp_path, terminator):
+    _write_synthetic_python(tmp_path, f"""
+def run(conn, build_sql):
+    sql = "insert into biz.products(name_ko) values ('synthetic')"
+    try:
+        sql = build_sql()
+        {terminator}
+        sql = "insert into biz.products(name_ko) values ('synthetic')"
+    finally:
+        conn.execute(sql)
+""")
+    with pytest.raises(AssertionError, match="dynamic SQL call"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+def test_python_writer_unconditional_final_literal_rebind_is_classified(tmp_path):
+    _write_synthetic_python(tmp_path, """
+def run(conn, build_sql):
+    sql = build_sql()
+    sql = "insert into biz.products(name_ko) values ('synthetic')"
+    conn.execute(sql)
+""")
+    discovered, trusted = _production_python_participant_mutations(
+        tmp_path, {("biz", "products")}
+    )
+    assert discovered == {
+        "import/synthetic_writer.py": {("biz", "products")},
+    }
+    assert trusted == set()
+
+
+@pytest.mark.parametrize("method", [
+    "execute", "executemany", "copy", "copy_expert",
+])
+def test_python_writer_named_sql_method_aliases_fail_closed(tmp_path, method):
+    _write_synthetic_python(tmp_path, f"""
+def run(conn):
+    writer = conn.{method}
+    writer("insert into biz.products(name_ko) values ('synthetic')")
+""")
+    with pytest.raises(AssertionError, match="SQL method"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+@pytest.mark.parametrize("source", [
+    """
+def run(conn):
+    writers = [conn.execute]
+    writers[0]("insert into biz.products(name_ko) values ('synthetic')")
+""",
+    """
+def run(conn):
+    [conn.execute][0](
+        "insert into biz.products(name_ko) values ('synthetic')"
+    )
+""",
+    """
+def run(conn):
+    writer = conn.execute
+    propagated = writer
+    propagated("insert into biz.products(name_ko) values ('synthetic')")
+""",
+])
+def test_python_writer_non_direct_method_alias_shapes_fail_closed(
+        tmp_path, source):
+    _write_synthetic_python(tmp_path, source)
+    with pytest.raises(AssertionError, match="SQL method"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+@pytest.mark.parametrize("source", [
+    """
+def invoke(writer, sql):
+    writer(sql)
+
+def run(conn):
+    invoke(
+        conn.execute,
+        "insert into biz.products(name_ko) values ('synthetic')",
+    )
+""",
+    """
+def invoke(*, writer, sql):
+    writer(sql)
+
+def run(conn):
+    invoke(
+        writer=conn.execute,
+        sql="insert into biz.products(name_ko) values ('synthetic')",
+    )
+""",
+])
+def test_python_writer_method_alias_passed_to_wrapper_fails_closed(
+        tmp_path, source):
+    _write_synthetic_python(tmp_path, source)
+    with pytest.raises(AssertionError, match="SQL method"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+@pytest.mark.parametrize("source", [
+    """
+def run(conn):
+    writer = conn.execute
+    def nested():
+        writer("insert into biz.products(name_ko) values ('synthetic')")
+    nested()
+""",
+    """
+def run(conn):
+    def nested(writer=conn.execute):
+        writer("insert into biz.products(name_ko) values ('synthetic')")
+    nested()
+""",
+    """
+def run(conn):
+    class Holder:
+        writer = conn.execute
+    Holder.writer("insert into biz.products(name_ko) values ('synthetic')")
+""",
+])
+def test_python_writer_source_parent_audit_rejects_nested_aliases(
+        tmp_path, source):
+    _write_synthetic_python(tmp_path, source)
+    with pytest.raises(
+            AssertionError, match="indirect SQL method alias reference"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+def test_python_writer_source_parent_audit_allows_direct_chained_call(tmp_path):
+    _write_synthetic_python(tmp_path, """
+def run(conn):
+    conn.execute(
+        "insert into biz.products(name_ko) values ('synthetic')"
+    ).fetchone()
+""")
+    discovered, trusted = _production_python_participant_mutations(
+        tmp_path, {("biz", "products")}
+    )
+    assert discovered == {
+        "import/synthetic_writer.py": {("biz", "products")},
+    }
+    assert trusted == set()
+
+
+def test_python_writer_name_derived_sql_element_alias_mutation_fails_closed(
+        tmp_path):
+    _write_synthetic_python(tmp_path, """
+def run(conn, build_sql):
+    statement = "insert into biz.products(name_ko) values ('synthetic')"
+    sqls = [statement]
+    alias = sqls
+    alias[0] = build_sql()
+    conn.execute(sqls[0])
+""")
+    with pytest.raises(AssertionError, match="mutable SQL aggregate"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+def test_python_writer_concatenated_sql_element_alias_mutation_fails_closed(
+        tmp_path):
+    _write_synthetic_python(tmp_path, """
+def run(conn, build_sql):
+    prefix = "insert into biz.products"
+    sqls = [prefix + "(name_ko) values ('synthetic')"]
+    alias = sqls
+    alias[0] = build_sql()
+    conn.execute(sqls[0])
+""")
+    with pytest.raises(AssertionError, match="mutable SQL aggregate"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+def test_python_writer_mixed_sql_metadata_dict_alias_mutation_fails_closed(
+        tmp_path):
+    _write_synthetic_python(tmp_path, """
+def run(conn, build_sql):
+    sql_by_key = {
+        "product": "insert into biz.products(name_ko) values ('synthetic')",
+        "metadata": "synthetic-label",
+    }
+    alias = sql_by_key
+    alias["product"] = build_sql()
+    conn.execute(sql_by_key["product"])
+""")
+    with pytest.raises(AssertionError, match="mutable SQL aggregate"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+def test_python_writer_comment_prefixed_sql_alias_mutation_fails_closed(
+        tmp_path):
+    _write_synthetic_python(tmp_path, """
+def run(conn, build_sql):
+    sqls = [
+        "/* synthetic */ "
+        "insert into biz.products(name_ko) values ('synthetic')"
+    ]
+    alias = sqls
+    alias[0] = build_sql()
+    conn.execute(sqls[0])
+""")
+    with pytest.raises(AssertionError, match="mutable SQL aggregate"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+def test_python_writer_concatenation_wrapped_lookup_alias_mutation_fails_closed(
+        tmp_path):
+    _write_synthetic_python(tmp_path, """
+def run(conn, build_sql):
+    sqls = ["insert into biz.products(name_ko) values ('synthetic')"]
+    alias = sqls
+    alias[0] = build_sql()
+    conn.execute(sqls[0] + "")
+""")
+    with pytest.raises(AssertionError, match="mutable SQL aggregate"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+def test_python_writer_nested_lookup_alias_mutation_fails_closed(tmp_path):
+    _write_synthetic_python(tmp_path, """
+def run(conn, build_sql):
+    sqls = {
+        "outer": {
+            "inner": "insert into biz.products(name_ko) values ('synthetic')",
+        },
+    }
+    alias = sqls
+    alias["outer"] = build_sql()
+    conn.execute(sqls["outer"]["inner"])
+""")
+    with pytest.raises(AssertionError, match="mutable SQL aggregate"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+def test_python_writer_key_only_container_creates_no_sql_lookup_obligation(
+        tmp_path):
+    _write_synthetic_python(tmp_path, """
+def run(conn, consume):
+    mapping = {
+        "product": "insert into biz.products(name_ko) values ('synthetic')",
+    }
+    keys = ["product"]
+    consume(keys)
+    conn.execute(mapping[keys[0]])
+""")
+    discovered, trusted = _production_python_participant_mutations(
+        tmp_path, {("biz", "products")}
+    )
+    assert discovered == {
+        "import/synthetic_writer.py": {("biz", "products")},
+    }
+    assert trusted == set()
+
+
+def test_python_writer_binop_then_subscript_alias_mutation_fails_closed(
+        tmp_path):
+    _write_synthetic_python(tmp_path, """
+def run(conn, build_sql):
+    left = ["insert into biz.products(name_ko) values ('synthetic')"]
+    right = [""]
+    alias = left
+    alias[0] = build_sql()
+    conn.execute((left + right)[0])
+""")
+    with pytest.raises(AssertionError, match="mutable SQL aggregate"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+def test_python_writer_tuple_then_nested_subscript_alias_fails_closed(
+        tmp_path):
+    _write_synthetic_python(tmp_path, """
+def run(conn, build_sql):
+    sqls = ["insert into biz.products(name_ko) values ('synthetic')"]
+    alias = sqls
+    alias[0] = build_sql()
+    conn.execute((sqls,)[0][0])
+""")
+    with pytest.raises(AssertionError, match="mutable SQL aggregate"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+def test_python_writer_dict_then_nested_subscript_alias_fails_closed(
+        tmp_path):
+    _write_synthetic_python(tmp_path, """
+def run(conn, build_sql):
+    sqls = ["insert into biz.products(name_ko) values ('synthetic')"]
+    alias = sqls
+    alias[0] = build_sql()
+    conn.execute({"wrapped": sqls}["wrapped"][0])
+""")
+    with pytest.raises(AssertionError, match="mutable SQL aggregate"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+def test_python_writer_scalar_immutable_wrapper_is_conservatively_rejected(
+        tmp_path):
+    _write_synthetic_python(tmp_path, """
+def run(conn):
+    sql = "insert into biz.products(name_ko) values ('synthetic')"
+    conn.execute((sql,)[0])
+""")
+    with pytest.raises(AssertionError, match="mutable SQL aggregate"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+def test_python_writer_mutable_sql_alias_then_mutation_fails_closed(tmp_path):
+    _write_synthetic_python(tmp_path, """
+def run(conn, build_sql):
+    sqls = ["insert into biz.products(name_ko) values ('synthetic')"]
+    alias = sqls
+    alias[0] = build_sql()
+    conn.execute(sqls[0])
+""")
+    with pytest.raises(AssertionError, match="mutable SQL aggregate"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+def test_python_writer_mutable_sql_container_argument_fails_closed(tmp_path):
+    _write_synthetic_python(tmp_path, """
+def run(conn, mutate):
+    sqls = ["insert into biz.products(name_ko) values ('synthetic')"]
+    mutate(sqls)
+    conn.execute(sqls[0])
+""")
+    with pytest.raises(AssertionError, match="mutable SQL aggregate"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+def test_python_writer_mutable_sql_unknown_call_subscript_fails_closed(
+        tmp_path):
+    _write_synthetic_python(tmp_path, """
+def run(conn, mutate):
+    sqls = ["insert into biz.products(name_ko) values ('synthetic')"]
+    mutate(sqls[0])
+    conn.execute(sqls[0])
+""")
+    with pytest.raises(AssertionError, match="mutable SQL aggregate"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+def test_python_writer_mutable_sql_multiple_definitions_fail_closed(tmp_path):
+    _write_synthetic_python(tmp_path, """
+def run(conn):
+    sqls = ["insert into biz.products(name_ko) values ('synthetic')"]
+    sqls = ["insert into biz.products(name_ko) values ('synthetic-2')"]
+    conn.execute(sqls[0])
+""")
+    with pytest.raises(AssertionError, match="mutable SQL aggregate"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+def test_python_writer_mutable_sql_alias_rhs_definition_fails_closed(tmp_path):
+    _write_synthetic_python(tmp_path, """
+def run(conn):
+    source = {
+        "product": "insert into biz.products(name_ko) values ('synthetic')",
+    }
+    sql_by_key = source
+    conn.execute(sql_by_key["product"])
+""")
+    with pytest.raises(AssertionError, match="mutable SQL aggregate"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+def test_python_writer_loader_shaped_mutable_sql_map_lookup_is_closed(
+        tmp_path):
+    _write_synthetic_python(tmp_path, """
+def run(conn, entity_type):
+    sql_by_entity = {
+        "product": "insert into biz.products(name_ko) values ('synthetic')",
+        "lookup": "select id from biz.products where name_ko='synthetic'",
+    }
+    conn.execute(sql_by_entity[entity_type])
+""")
+    discovered, trusted = _production_python_participant_mutations(
+        tmp_path, {("biz", "products")}
+    )
+    assert discovered == {
+        "import/synthetic_writer.py": {("biz", "products")},
+    }
+    assert trusted == set()
+
+
+def test_python_writer_annotated_mutable_sql_map_lookup_is_closed(tmp_path):
+    _write_synthetic_python(tmp_path, """
+def run(conn, entity_type):
+    sql_by_entity: dict[str, str] = {
+        "product": "insert into biz.products(name_ko) values ('synthetic')",
+        "lookup": "select id from biz.products where name_ko='synthetic'",
+    }
+    conn.execute(sql_by_entity[entity_type])
+""")
+    discovered, trusted = _production_python_participant_mutations(
+        tmp_path, {("biz", "products")}
+    )
+    assert discovered == {
+        "import/synthetic_writer.py": {("biz", "products")},
+    }
+    assert trusted == set()
+
+
+@pytest.mark.parametrize("declaration", ["def", "async def"])
+def test_python_writer_all_parameter_annotation_kinds_are_scanned(
+        tmp_path, declaration):
+    _write_synthetic_python(tmp_path, f"""
+def run(conn):
+    {declaration} annotated(
+        positional_only: conn.execute(
+            "insert into biz.products(name_ko) values ('synthetic')"
+        ), /,
+        positional: conn.execute(
+            "insert into biz.products(name_ko) values ('synthetic')"
+        ),
+        *args: conn.execute(
+            "insert into biz.products(name_ko) values ('synthetic')"
+        ),
+        keyword_only: conn.execute(
+            "insert into biz.products(name_ko) values ('synthetic')"
+        ),
+        **kwargs: conn.execute(
+            "insert into biz.products(name_ko) values ('synthetic')"
+        )
+    ):
+        pass
+""")
+    discovered, trusted = _production_python_participant_mutations(
+        tmp_path, {("biz", "products")}
+    )
+    assert discovered == {
+        "import/synthetic_writer.py": {("biz", "products")},
+    }
+    assert trusted == set()
+
+
+@pytest.mark.parametrize("declaration", ["def", "async def"])
+def test_python_writer_dynamic_parameter_annotation_fails_closed(
+        tmp_path, declaration):
+    _write_synthetic_python(tmp_path, f"""
+def run(conn, build_sql):
+    sql = build_sql()
+    {declaration} annotated(value: conn.execute(sql)):
+        pass
+""")
+    with pytest.raises(AssertionError, match="dynamic SQL call"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+@pytest.mark.parametrize("method", sorted(_FORBIDDEN_SQL_METHODS))
+def test_python_writer_forbidden_method_aliases_fail_closed(tmp_path, method):
+    _write_synthetic_python(tmp_path, f"""
+def run(conn):
+    writer = conn.{method}
+    writer("synthetic")
+""")
+    with pytest.raises(
+            AssertionError, match="indirect SQL method alias reference"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+@pytest.mark.parametrize("method", sorted(_FORBIDDEN_SQL_METHODS))
+def test_python_writer_forbidden_method_arguments_fail_closed(tmp_path, method):
+    _write_synthetic_python(tmp_path, f"""
+def invoke(writer):
+    writer("synthetic")
+
+def run(conn):
+    invoke(conn.{method})
+""")
+    with pytest.raises(
+            AssertionError, match="indirect SQL method alias reference"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+
+
+@pytest.mark.parametrize("stamp", sorted(_PARTICIPATING_STAMPS))
+def test_python_writer_rejects_every_explicit_participating_stamp(
+        tmp_path, stamp):
+    _write_synthetic_python(tmp_path, f"""
+def run(conn):
+    conn.execute(
+        "insert into biz.products(name_ko,{stamp}) "
+        "values ('synthetic', transaction_timestamp())"
+    )
+""")
+    with pytest.raises(AssertionError, match="explicit stamp"):
+        _production_python_participant_mutations(
+            tmp_path, {("biz", "products")}
+        )
+```
+
+  Retain `test_python_dynamic_sql_exemptions_are_exact_not_file_wide`,
+  `test_all_production_python_reference_writers_are_inventoried`, and its exact
+  expected production map unchanged. Run these new tests RED before replacing
+  the old scanner; a syntax/fixture failure is not the expected RED.
 
 - [ ] Run the red set:
 
@@ -3642,20 +5739,25 @@ These bodies are independent of the owner-selected values. Append them to
 migration 005 exactly; Gate B/C supplies rows through these closed functions,
 not edits to their validation or privilege behavior:
 
+The legacy wire/table names `rule_set_sha256` and
+`formula_rule_set_sha256` mean SHA-256 of UTF-8
+`canonical_formula_body::jsonb::text` under `pg-jsonb-text-v1`. The canonical
+body retains all eleven validated `create_ppl_formula_version.body` fields—
+`version_label`, `formula_doc_sha256`, `target_metric_code`,
+`scenario_input_net_of_returns`, `package_allocation_mode`, `timing_basis`,
+`scenario_mode`, `counterfactual_method`, `scenario_input_scale`, complete
+`rules`, and `owner_ruling_ref`—and only reorders `rules` by `rule_key ASC`.
+There is no exclusion list and no other array/object normalization.
+
 ```sql
 create function decision._formula_contract_digest(p_body jsonb) returns text
 language sql immutable strict
 set search_path=pg_catalog,pg_temp as $$
   select encode(public.digest(convert_to(
-    jsonb_build_object(
-      'scenario_mode',p_body->'scenario_mode',
-      'package_allocation_mode',p_body->'package_allocation_mode',
-      'counterfactual_method',p_body->'counterfactual_method',
-      'scenario_input_scale',p_body->'scenario_input_scale',
-      'rules',coalesce((select jsonb_agg(rule order by rule->>'rule_key')
-                          from jsonb_array_elements(p_body->'rules') rule),
-                       '[]'::jsonb)
-    )::text,'UTF8'),'sha256'),'hex')
+    jsonb_set(p_body,'{rules}',coalesce((
+      select jsonb_agg(rule order by rule->>'rule_key')
+      from jsonb_array_elements(p_body->'rules') rule
+    ),'[]'::jsonb),false)::text,'UTF8'),'sha256'),'hex')
 $$;
 
 create function decision._risk_policy_digest(p_body jsonb) returns text
@@ -5326,6 +7428,7 @@ declare c biz.ppl_choice_set_revisions%rowtype;
         effective_choice_cap numeric; effective_downside_cap numeric;
         denominator_count integer; denominator_kind text;
         denominator_rate numeric; denominator_units numeric;
+        denominator_rounding text;
         baseline_count integer; target_count integer; value_count integer;
         hard_failed boolean; hard_unknown boolean; calculation_available boolean;
         choice_exceeded boolean; month_exceeded boolean;
@@ -5545,9 +7648,13 @@ begin
   end if;
 
   if s.id is not null then
-    select count(distinct (r.formula_kind,r.rate,r.contribution_per_unit)),
-           min(r.formula_kind),min(r.rate),min(r.contribution_per_unit)
-      into denominator_count,denominator_kind,denominator_rate,denominator_units
+    select count(distinct (
+             r.formula_kind,r.rate,r.contribution_per_unit,
+             r.break_even_unit_rounding)),
+           min(r.formula_kind),min(r.rate),min(r.contribution_per_unit),
+           min(r.break_even_unit_rounding)
+      into denominator_count,denominator_kind,denominator_rate,
+           denominator_units,denominator_rounding
       from decision.manual_scenario_baselines b
       join decision.formula_commission_rules r on
         (r.id=b.formula_rule_id or
@@ -5559,16 +7666,13 @@ begin
        denominator_kind='linear_rate' and denominator_rate>0 then
       break_even_sales:=all_in/denominator_rate;
     elsif all_in is not null and denominator_count=1 and
-          denominator_kind='per_settled_unit' and denominator_units>0 then
+          denominator_kind='per_settled_unit' and denominator_units>0 and
+          denominator_rounding in
+            ('ceil','half_up','half_even','truncate') then
       break_even_units:=case
-        when (select min(break_even_unit_rounding)
-                from decision.formula_commission_rules
-               where formula_version_id=f.id)='ceil'
-          then ceil(all_in/denominator_units)
+        when denominator_rounding='ceil' then ceil(all_in/denominator_units)
         else decision._ppl_round(all_in/denominator_units,0,
-          (select min(break_even_unit_rounding)
-             from decision.formula_commission_rules
-            where formula_version_id=f.id)) end;
+          denominator_rounding) end;
     elsif denominator_count>1 then
       reason_codes:=array_append(reason_codes,'mixed_denominators');
       missing_fields:=missing_fields||jsonb_build_array(jsonb_build_object(
@@ -5617,7 +7721,8 @@ begin
     and not ('missing_critical_term'=any(reason_codes))
     and not ('unsupported_objective'=any(reason_codes))
     and not ('offer_expired'=any(reason_codes))
-    and not ('offer_withdrawn'=any(reason_codes));
+    and not ('offer_withdrawn'=any(reason_codes))
+    and not ('mixed_denominators'=any(reason_codes));
   if calculation_available then reason_codes:=array_append(reason_codes,'calculation_available'); end if;
   facts:=jsonb_build_object(
     'calculation_available',calculation_available,
@@ -6525,7 +8630,8 @@ grant execute on function biz.record_ppl_owner_decision(jsonb) to authenticated;
 
 - [ ] Create `supabase/migrations/20260717000600_offer_evaluation.sql` with
   `decision._ppl_cursor_encode`, `decision._ppl_cursor_decode`, and the six
-  public read bodies from the literal patch in
+  public read bodies—one authenticated capability probe plus five active-member
+  paged reads—from the literal patch in
   **Appendix A — Task-3 read RPC patch** at the end of this plan. That appendix
   is part of this step, not advisory prose. It defines every request key check,
   static query/projection, canonical decimal conversion, `limit+1` boundary,
@@ -6534,20 +8640,42 @@ grant execute on function biz.record_ppl_owner_decision(jsonb) to authenticated;
 
 ### Complete operations client
 
-- [ ] Create `scripts/configure_ppl_decision_policy.py` from **Appendix B —
-  policy operations client** at the end of this plan. Its only arguments are
-  `--input` and `--supabase-url`; the token is read only from
-  `PPL_OWNER_ACCESS_TOKEN` or a hidden prompt. The literal HTTP adapter invokes
-  create, approve, and conditional activate RPCs, verifies all returned hashes,
-  and prints only IDs/hashes. The paired unit body in Appendix B pins missing
-  token, digest mismatch, distinct-owner two-run sequence, no direct DB import,
-  and no token/identity/path output.
+- [ ] TDD order is binding: create
+  `tests/unit/test_configure_ppl_decision_policy.py` from Appendix B's second
+  block first and run it RED. Then create
+  `scripts/configure_ppl_decision_policy.py` from Appendix B's first block and
+  rerun GREEN. Its only arguments are `--input` and `--supabase-url`; the token
+  is read only from `PPL_OWNER_ACCESS_TOKEN` or a hidden prompt.
+- [ ] The client requires independently reviewed expected formula/risk digests
+  in create mode, validates both before any RPC, compares both create responses
+  before the first approval, and rechecks every approval response. Its origin
+  validation runs before opener construction; HTTPS is mandatory except literal
+  loopback IP HTTP; explicit-empty ports, embedded whitespace, and Unicode
+  control/format characters are invalid. Environment/platform proxies are
+  disabled, and every redirect is rejected before a second request. The paired
+  unit body pins the two-server
+  no-leak proof, dirty origins, malformed expected hashes with zero RPCs, create
+  digest mismatch before approval, distinct-owner sequencing, no direct DB
+  import, and no body/digest/token/identity/path output. Both digest values stay
+  internal to request construction and response comparison: `run()` returns
+  only its mode, formula/risk IDs, and the activation ID when activated.
+  The proxy-construction test intercepts `build_opener` and inspects its exact
+  arguments: CPython does not retain an empty `ProxyHandler({})` in the returned
+  opener's `handlers` list even though passing it is what suppresses environment
+  and platform proxy discovery.
 
 ## Task 3A — Step 7: Measurement instrument
 
-- [ ] Create `scripts/measure_ppl_offer_decision.py` with this complete body.
-  It reads persisted values and calls the sealed comparison RPC; it performs no
-  arithmetic or formula/action selection:
+- [ ] TDD order is binding: first create
+  `tests/unit/test_ppl_offer_measurement.py` from the second complete block in
+  this step and run it. Expected RED is the missing measurement module or the
+  absent persisted projection, never a test syntax/fixture failure. Then create
+  `scripts/measure_ppl_offer_decision.py` from the first complete block and
+  rerun the unit test GREEN.
+- [ ] The measurement script performs one privileged local SELECT over the
+  immutable sealed batch/evaluation rows. It never sets JWT claims, calls a
+  read RPC, obtains current time, recomputes formula/action output, or projects
+  a later owner decision:
 
 ```python
 from __future__ import annotations
@@ -6602,41 +8730,29 @@ def _binding(args: argparse.Namespace, conn) -> tuple[str, int]:
 
 
 def measure(conn, member_id: str, batch_id: int) -> dict:
-    # The local DSN is a privileged operator connection. Only JWT claims are
-    # set so the security-definer read RPC evaluates the named member; private
-    # snapshot tables remain ungranted to the authenticated client role.
-    conn.execute("select set_config('request.jwt.claim.sub',%s,false)", (member_id,))
-    conn.execute(
-        "select set_config('request.jwt.claims',%s,false)",
-        (json.dumps({"sub": member_id, "email": "measurement@synthetic.test"}),),
-    )
     row = conn.execute(
-        """select contract_version,id,formula_version_id,risk_policy_id,
-                  policy_activation_id,decision._ppl_utc(decision_cutoff_at),
-                  snapshot_hash_contract,snapshot_sha256,input_snapshot
-             from decision.evaluation_batches
-            where id=%s and created_by=%s""",
+        """select b.contract_version,b.id,b.formula_version_id,b.risk_policy_id,
+                  b.policy_activation_id,decision._ppl_utc(b.decision_cutoff_at),
+                  b.snapshot_hash_contract,b.snapshot_sha256,b.input_snapshot,
+                  coalesce((
+                    select jsonb_agg(decision._ppl_offer_item(e.id)
+                                     order by o.option_key,e.offer_revision_id)
+                      from decision.offer_evaluations e
+                      join biz.ppl_offer_options o on o.id=e.option_id
+                     where e.evaluation_batch_id=b.id
+                  ),'[]'::jsonb)
+             from decision.evaluation_batches b
+            where b.id=%s and b.created_by=%s""",
         (batch_id, member_id),
     ).fetchone()
     if row is None:
         raise SystemExit("evaluation batch not found")
-    response = conn.execute(
-        "select biz.get_ppl_offer_comparison(%s::jsonb)",
-        (json.dumps({
-            "schema_version": 1, "evaluation_batch_id": batch_id,
-            "limit": 50, "after": None,
-        }, separators=(",", ":")),),
-    ).fetchone()[0]
-    if not isinstance(response, dict) or set(response) != {
-            "schema_version", "data", "warnings"} or \
-            response["schema_version"] != 1 or response["warnings"] != []:
-        raise SystemExit("invalid comparison response")
     return {
         "contract_version": row[0], "evaluation_batch_id": row[1],
         "formula_version_id": row[2], "risk_policy_id": row[3],
         "policy_activation_id": row[4], "decision_cutoff_at": row[5],
         "snapshot_hash_contract": row[6], "snapshot_sha256": row[7],
-        "exact_inputs": row[8], "persisted_result": response["data"],
+        "exact_inputs": row[8], "persisted_results": row[9],
     }
 
 
@@ -6687,6 +8803,9 @@ class Result:
 
 
 class FakeConnection:
+    def __init__(self):
+        self.statements = []
+
     def __enter__(self):
         return self
 
@@ -6694,27 +8813,26 @@ class FakeConnection:
         return False
 
     def execute(self, sql, params=()):
+        self.statements.append((sql, params))
         if "select id from decision.evaluation_batches" in sql:
             return Result((77,))
-        if "select contract_version,id" in sql:
+        if "select b.contract_version,b.id" in sql:
             return Result((
                 "ppl-offer-api-v1", 77, 11, 12, 13,
                 "2026-12-01T00:00:00.000000Z", "pg-jsonb-text-v1", "a" * 64,
                 {"choice_set": {"choice_set_id": 21}, "results": [{"action": "TEST"}]},
+                [{"offer_evaluation_id": 31, "manual_policy_action": "TEST"}],
             ))
-        if "get_ppl_offer_comparison" in sql:
-            return Result(({"schema_version": 1, "data": {
-                "evaluation_batch_id": 77, "items": [{"manual_policy_action": "TEST"}],
-            }, "warnings": []},))
         return Result()
 
 
 def test_synthetic_measurement_stdout_is_byte_exact_and_secret_free(capsys, tmp_path):
     module = _load()
     dsn = "postgresql://synthetic-secret@127.0.0.1/synthetic"
+    connection = FakeConnection()
     assert module.main(
         ["--dsn", dsn, "--synthetic-fixture"],
-        connect=lambda *args, **kwargs: FakeConnection(),
+        connect=lambda *args, **kwargs: connection,
     ) == 0
     expected = {
         "contract_version": "ppl-offer-api-v1",
@@ -6725,10 +8843,10 @@ def test_synthetic_measurement_stdout_is_byte_exact_and_secret_free(capsys, tmp_
             "results": [{"action": "TEST"}],
         },
         "formula_version_id": 11,
-        "persisted_result": {
-            "evaluation_batch_id": 77,
-            "items": [{"manual_policy_action": "TEST"}],
-        },
+        "persisted_results": [{
+            "offer_evaluation_id": 31,
+            "manual_policy_action": "TEST",
+        }],
         "policy_activation_id": 13,
         "risk_policy_id": 12,
         "snapshot_hash_contract": "pg-jsonb-text-v1",
@@ -6740,6 +8858,12 @@ def test_synthetic_measurement_stdout_is_byte_exact_and_secret_free(capsys, tmp_
     assert output.err == ""
     for secret in (dsn, module.SYNTHETIC_MEMBER_ID, str(tmp_path)):
         assert secret not in output.out + output.err
+    sql = "\n".join(statement for statement, _ in connection.statements).lower()
+    for forbidden in (
+        "get_ppl_offer_comparison", "set_config(", "clock_timestamp(",
+        "transaction_timestamp(", "current_timestamp", "now()",
+    ):
+        assert forbidden not in sql
 ```
 
 ## Task 3A — Step 8: Infrastructure verification and bounded commit
@@ -6769,12 +8893,41 @@ scripts/db_test.sh
   db/tests/test_rls_grants.py \
   tests/unit/test_configure_ppl_decision_policy.py \
   tests/unit/test_ppl_offer_measurement.py -q
+/Users/hyungkoookkim/evidence-ledger/.venv/bin/python -m pytest \
+  tests/unit -q
 /Users/hyungkoookkim/evidence-ledger/.venv/bin/python scripts/ci_smoke.py
 env -u GIT_INDEX_FILE git diff --check
 ```
 
-- [ ] Prove the snapshot barrier, volatility, bounded HTTP fake, and all four
-  approval-digest checks from the implemented sources:
+- [ ] Run the audit-correction probes explicitly before the complete suites:
+
+```bash
+/Users/hyungkoookkim/evidence-ledger/.venv/bin/python -m pytest \
+  db/tests/test_ppl_offer_evaluation.py \
+  -k 'formula_digest or break_even_unit_rounding or measurement_is_stable' -q
+/Users/hyungkoookkim/evidence-ledger/.venv/bin/python -m pytest \
+  db/tests/test_ppl_offer_domain.py \
+  -k 'python_writer or dynamic_sql_exemptions' -q
+/Users/hyungkoookkim/evidence-ledger/.venv/bin/python -m pytest \
+  tests/unit/test_configure_ppl_decision_policy.py \
+  -k 'origin or opener or redirect or digest' -q
+/Users/hyungkoookkim/evidence-ledger/.venv/bin/python -m pytest \
+  tests/unit/test_ppl_offer_measurement.py -q
+```
+
+  Expected: the full-body digest/order/mutation probes, both participating-rule
+  rounding probes, all annotation/container/exception/finally/context,
+  loop-fixpoint, comprehension-scope, multi-manager, content-independent
+  resolver-shape-complete use-driven mutable-SQL-aggregate escape (including
+  context-propagated composite/nested lookups, key-slice exclusion, and the
+  conservative scalar-wrapper result), sync/async
+  parameter-annotation, allowed/forbidden nested-alias, and
+  stamp scanner probes, strict origin and two-server redirect no-leak
+  probes, owner-output privacy probes, and deterministic persisted-results
+  golden all pass.
+- [ ] Prove the snapshot barrier, volatility, bounded credential transport,
+  deterministic measurement, and all six production approval-digest checks
+  from the implemented sources:
 
 ```bash
 rg -n 'transaction_timestamp\(\)|clock_timestamp\(\)|ppl_reference_(snapshot_lock|created_at)' \
@@ -6787,15 +8940,28 @@ rg -n -U 'create function biz\.(get_ppl_scenario_requirements|list_ppl_choice_se
 rg -n 'def read\(self, size=-1\)|read\(1_048_577\)|read_size.*1_048_577|_expect_hash\(' \
   scripts/configure_ppl_decision_policy.py \
   tests/unit/test_configure_ppl_decision_policy.py
+rg -n '_validated_origin|ProxyHandler\(\{\}\)|_RejectRedirects|_http_opener' \
+  scripts/configure_ppl_decision_policy.py \
+  tests/unit/test_configure_ppl_decision_policy.py
+rg -n 'urllib\.request\.urlopen' scripts/configure_ppl_decision_policy.py
+rg -n 'persisted_results|_ppl_offer_item|evaluation_batches|offer_evaluations' \
+  scripts/measure_ppl_offer_decision.py \
+  tests/unit/test_ppl_offer_measurement.py
+rg -n 'get_ppl_offer_comparison|set_config\(|clock_timestamp\(|transaction_timestamp\(|current_timestamp|now\(\)' \
+  scripts/measure_ppl_offer_decision.py
 ```
 
   Expected: no `_ppl_page_context` `transaction_timestamp()` match and no
   STABLE match for any of the five named paged wrappers; the broader timestamp
   output may retain non-pagination transaction cutoffs and must be reviewed by
   purpose. The client output must show the bounded production read, a fake that
-  accepts/captures its size, one `_expect_hash` definition, and four call sites
-  (formula+risk in each owner mode). Derive suite totals from the fresh runs;
-  do not paste a precomputed pass count into the plan or truth docs.
+  accepts/captures its size, one `_expect_hash` definition, and six production
+  call sites (formula+risk create responses plus formula+risk approvals in both
+  owner modes). The production client has no global `urlopen` match. The origin
+  safety symbols are present. The measurement positive grep shows the sealed
+  projection; its forbidden live-RPC/current-time grep has zero matches. Derive
+  database and complete-unit collection totals from the fresh runs; do not
+  preserve or paste a precomputed pass count into the plan or truth docs.
 - [ ] Grep every Task-3 INSERT into a table with a participating default and
   verify production column lists omit `created_at`, `approved_at`,
   `activated_at`, and `booked_at`. Confirmed participant evidence also omits
@@ -6839,7 +9005,31 @@ rg -n -U 'create function decision\.(_record_ppl_manual_scenarios|_seal_ppl_offe
 
 - [ ] Independently review money math, every action branch, approval digest,
   cutoff selectors, snapshot/hash, budget concurrency, RLS/ACL, and R-DATA.
-- [ ] Update `ARCHITECTURE.md` with command-backed facts and stamp.
+- [ ] Update `ARCHITECTURE.md` with command-backed facts and the actual Task-3A
+  verification stamp. Make all of these truth corrections in the same change:
+
+  1. Point the evidence-chain function symbol, hash-chain fence, and
+     `trust.evidence` write-site row to the currently executed
+     `create or replace trust.evidence_chain` body in
+     `20260717000600_offer_evaluation.sql`; cite the original trigger install at
+     `20260702000600_trust_evidence.sql` separately, never as the current body.
+  2. Call the Task-3 cursor a **canonical SHA-256-digest-bound cursor (not an
+     authenticated signature)**. State that it binds the surface/filter digest,
+     validates canonical base64url/JSON/timestamps, and reuses the first-page
+     stamp on later pages; cite the implemented encode/decode/page-context body.
+  3. Replace every “six active-member/member reads” claim with **one
+     authenticated capability probe plus five active-member paged reads**.
+     `get_ppl_decision_capabilities` intentionally reports closed
+     `nonmember`/`revoked` state without `require_active_member`; the role grant
+     still covers all six read signatures. Correct the slice summary, symbol
+     row, read fence, and public-interface inventory.
+  4. Describe `measure_ppl_offer_decision.py` as a **privileged persisted
+     batch/result measurement** over immutable sealed batch/evaluation sources,
+     not a read-RPC measurement. Refresh the performance section to count both
+     committed measurement instruments after this task lands.
+  5. Re-derive database and full-unit totals from the fresh commands above and
+     update both Last-verified stamps to the actual reviewed Task-3A commit/worktree
+     truth. Use `rg -n` on the final migrations to refresh every line anchor.
 - [ ] Stage only the named Task-3A files. The formula document, `data/`, owner
   private values, approval receipts, and activation data MUST be absent:
 
@@ -6906,6 +9096,26 @@ env -u GIT_INDEX_FILE git commit \
   `data/ppl-decision-policy-owner2.json` (`approve_and_activate`). Confirm both
   are ignored and absent from the index:
 
+  In a disposable local database at the exact reviewed migrations, load each
+  ignored JSON without printing it and execute these bound-parameter queries:
+
+```python
+formula_digest = conn.execute(
+    "select decision._formula_contract_digest(%s::jsonb)",
+    (json.dumps(owner1["formula"], ensure_ascii=False,
+                separators=(",", ":")),),
+).fetchone()[0]
+risk_digest = conn.execute(
+    "select decision._risk_policy_digest(%s::jsonb)",
+    (json.dumps(owner1["risk"], ensure_ascii=False,
+                separators=(",", ":")),),
+).fetchone()[0]
+```
+
+  Record both only in approved private evidence and place the same independently
+  reviewed values in each packet's `formula_rule_set_sha256` and
+  `risk_policy_sha256`. Never print or commit the body or either private digest.
+
 ```bash
 env -u GIT_INDEX_FILE git check-ignore -v \
   data/ppl-decision-policy-owner1.json \
@@ -6918,9 +9128,12 @@ env -u GIT_INDEX_FILE git diff --cached --exit-code -- data
   private evidence. This permits only the exact reviewed digests; it does not
   permit SQL edits or activation.
 - [ ] Obtain separate explicit owner authorization for operations. With the
-  first owner's token, run `create_and_approve`; bind the returned IDs/digests
-  byte-for-byte into the second private input. With the second distinct active
-  owner's token, run `approve_and_activate`. Load `PPL_SUPABASE_URL` and
+  first owner's token, run `create_and_approve`. Bind only the returned version
+  IDs into the second private input; both packets must already contain the
+  same independently reviewed expected formula/risk digests, and owner 2 must
+  compare rather than copy server values. A mismatch in either create response
+  stops before the first approval. With the second distinct active owner's
+  token, run `approve_and_activate`. Load `PPL_SUPABASE_URL` and
   `PPL_SUPABASE_ANON_KEY` through the approved private operator environment;
   let the script prompt separately for each owner's access token so no token is
   present in shell history:
@@ -6956,8 +9169,8 @@ PPL 계산·위험 판단의 현재 사용 가능 여부는 `get_ppl_decision_ca
   Update Promise 4 and the decision digest in place so they retain the two
   legacy owner writes, five Task-2 owner writes, and two Task-2 member reads,
   then add the exact 15 Task-3 fixed RPCs from `PUBLIC_TASK3_DEFINERS`, grouped
-  as owner-only policy/scenario/seal/decision operations and active-member
-  capability/card/comparison/evidence/history reads. Do not describe any
+  as owner-only policy/scenario/seal/decision operations, one authenticated
+  capability probe, and five active-member paged reads. Do not describe any
   Task-3 private helper or table as a client surface. Remove all stale matches
   that say the Task-3 database engine itself is unavailable; retain the clear
   statement that UI/chat/recommendation remains unavailable.
@@ -7735,15 +9948,22 @@ grant execute on function biz.get_ppl_decision_capabilities(),
 
 ## Appendix B — policy operations client
 
+Implementation order is part of the contract: copy the second (unit-test)
+block first and run it RED, then copy the production block and rerun GREEN.
+Do not run either owner operation while implementing Task 3A.
+
 ```python
 # scripts/configure_ppl_decision_policy.py
 from __future__ import annotations
 
 import argparse
 import getpass
+import ipaddress
 import json
 import os
+import unicodedata
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
@@ -7772,23 +9992,73 @@ def _command(body: dict, expected_head_id: int | None) -> dict:
             "expected_head_id": expected_head_id, "body": body}
 
 
+def _validated_origin(base: str) -> str:
+    if (not isinstance(base, str) or not base or base != base.strip() or
+            "\\" in base or "?" in base or "#" in base or
+            any(character.isspace() or
+                unicodedata.category(character) in {"Cc", "Cf"}
+                for character in base)):
+        raise SystemExit("invalid Supabase origin")
+    try:
+        parts = urllib.parse.urlsplit(base)
+        port = parts.port
+        hostname = parts.hostname
+        username = parts.username
+        password = parts.password
+    except (TypeError, ValueError):
+        raise SystemExit("invalid Supabase origin") from None
+    if (parts.scheme not in {"http", "https"} or not parts.netloc or
+            parts.netloc.endswith(":") or
+            not hostname or username is not None or password is not None or
+            parts.path not in {"", "/"} or parts.query or parts.fragment):
+        raise SystemExit("invalid Supabase origin")
+    if port is not None and not 1 <= port <= 65535:
+        raise SystemExit("invalid Supabase origin")
+    if parts.scheme == "http":
+        try:
+            address = ipaddress.ip_address(hostname)
+        except ValueError:
+            raise SystemExit("invalid Supabase origin") from None
+        if not address.is_loopback:
+            raise SystemExit("invalid Supabase origin")
+    return f"{parts.scheme}://{parts.netloc}"
+
+
+class _RedirectRejected(Exception):
+    pass
+
+
+class _RejectRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise _RedirectRejected
+
+
+def _http_opener():
+    return urllib.request.build_opener(
+        urllib.request.ProxyHandler({}), _RejectRedirects(),
+    )
+
+
 def _rpc(base: str, token: str, operation: str, command: dict) -> dict:
+    origin = _validated_origin(base)
     anon_key = os.environ.get("PPL_SUPABASE_ANON_KEY")
     if not anon_key:
         raise SystemExit("PPL_SUPABASE_ANON_KEY is required")
     request = urllib.request.Request(
-        base.rstrip("/") + "/rest/v1/rpc/" + operation,
+        origin + "/rest/v1/rpc/" + operation,
         data=json.dumps({"p_command": command}, ensure_ascii=False,
                         sort_keys=True, separators=(",", ":")).encode("utf-8"),
         method="POST",
         headers={"Authorization": "Bearer " + token, "apikey": anon_key,
                  "Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with _http_opener().open(request, timeout=30) as response:
             raw = response.read(1_048_577)
             if len(raw) > 1_048_576:
                 raise SystemExit("policy RPC response is too large")
             envelope = json.loads(raw.decode("utf-8"))
+    except _RedirectRejected:
+        raise SystemExit("policy RPC redirect is forbidden") from None
     except urllib.error.HTTPError as exc:
         raise SystemExit(f"policy RPC failed: HTTP {exc.code}") from None
     except (urllib.error.URLError, UnicodeDecodeError, json.JSONDecodeError):
@@ -7864,22 +10134,28 @@ def run(value: dict, base: str, token: str) -> dict:
         if value["formula"] is None or value["risk"] is None or any(
                 value[key] is not None for key in (
                     "formula_version_id","risk_policy_id",
-                    "formula_rule_set_sha256","risk_policy_sha256",
                     "expected_activation_id")):
             raise SystemExit("create mode fields are inconsistent")
+        # Both owner packets independently pin these reviewed expected
+        # digests. Validate them before any RPC, then compare both server
+        # create responses before the first approval mutation.
+        formula_hash = _sha(value, "formula_rule_set_sha256")
+        risk_hash = _sha(value, "risk_policy_sha256")
         expected_scenario = _formula_scenario_contract(value["formula"])
         formula = _rpc(base, token, "create_ppl_formula_version",
                        _command(value["formula"], None))
         _formula_result(formula, expected_scenario)
+        _expect_hash(
+            formula, "rule_set_sha256", formula_hash, "formula create",
+        )
         risk = _rpc(base, token, "create_ppl_risk_policy",
                     _command(value["risk"], None))
         _exact_result(risk, {
             "risk_policy_id", "version_label", "policy_sha256"
         }, "risk create")
+        _expect_hash(risk, "policy_sha256", risk_hash, "risk create")
         formula_id = formula["formula_version_id"]
         risk_id = risk["risk_policy_id"]
-        formula_hash = _sha(formula, "rule_set_sha256")
-        risk_hash = _sha(risk, "policy_sha256")
         formula_approval = _rpc(base, token, "approve_ppl_formula_version", _command({
             "formula_version_id": formula_id, "rule_set_sha256": formula_hash,
             "approval_reason": value["approval_reason"]}, formula_id))
@@ -7902,8 +10178,7 @@ def run(value: dict, base: str, token: str) -> dict:
             risk_approval, "policy_sha256", risk_hash, "risk approval",
         )
         return {"mode":"first_owner_complete","formula_version_id":formula_id,
-                "risk_policy_id":risk_id,"formula_rule_set_sha256":formula_hash,
-                "risk_policy_sha256":risk_hash}
+                "risk_policy_id":risk_id}
     if value["formula"] is not None or value["risk"] is not None or any(
             value[key] is None for key in (
                 "formula_version_id","risk_policy_id",
@@ -7943,8 +10218,7 @@ def run(value: dict, base: str, token: str) -> dict:
         "formula_version_id", "risk_policy_id", "activated_at"
     }, "activation")
     return {"mode":"activated","formula_version_id":formula_id,
-            "risk_policy_id":risk_id,"formula_rule_set_sha256":formula_hash,
-            "risk_policy_sha256":risk_hash,
+            "risk_policy_id":risk_id,
             "policy_activation_id":activation["policy_activation_id"]}
 
 
@@ -7969,9 +10243,10 @@ if __name__ == "__main__":
 
 ```python
 # tests/unit/test_configure_ppl_decision_policy.py
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
-import io
 import json
+import threading
 from pathlib import Path
 
 import pytest
@@ -7990,10 +10265,27 @@ def value(mode="create_and_approve"):
             "risk":{} if mode.startswith("create") else None,
             "formula_version_id":None if mode.startswith("create") else 1,
             "risk_policy_id":None if mode.startswith("create") else 2,
-            "formula_rule_set_sha256":None if mode.startswith("create") else "a"*64,
-            "risk_policy_sha256":None if mode.startswith("create") else "b"*64,
+            "formula_rule_set_sha256":"a"*64,
+            "risk_policy_sha256":"b"*64,
             "expected_activation_id":None,"approval_reason":"synthetic approval",
             "activation_reason":"synthetic activation"}
+
+
+def test_main_rejects_missing_owner_token_before_operation(
+        monkeypatch, tmp_path):
+    path = tmp_path / "private-policy.json"
+    path.write_text(json.dumps(value()), encoding="utf-8")
+    monkeypatch.delenv("PPL_OWNER_ACCESS_TOKEN", raising=False)
+    monkeypatch.setattr(MODULE.getpass, "getpass", lambda _prompt: "")
+    monkeypatch.setattr(
+        MODULE, "run",
+        lambda *_args, **_kwargs: pytest.fail("operation must not start"),
+    )
+    with pytest.raises(SystemExit, match="owner access token is required"):
+        MODULE.main([
+            "--input", str(path),
+            "--supabase-url", "https://example.invalid",
+        ])
 
 
 def test_first_owner_sequence_and_no_secret_in_payload(monkeypatch):
@@ -8017,7 +10309,102 @@ def test_first_owner_sequence_and_no_secret_in_payload(monkeypatch):
     assert [c[0] for c in calls]==["create_ppl_formula_version",
         "create_ppl_risk_policy","approve_ppl_formula_version",
         "approve_ppl_risk_policy"]
-    assert "SECRET" not in json.dumps(calls) and result["mode"]=="first_owner_complete"
+    assert "SECRET" not in json.dumps(calls)
+    assert result == {
+        "mode": "first_owner_complete",
+        "formula_version_id": 1,
+        "risk_policy_id": 2,
+    }
+    rendered = json.dumps(result, sort_keys=True)
+    assert "a" * 64 not in rendered and "b" * 64 not in rendered
+
+
+def test_main_stdout_omits_body_digests_token_and_input_path(
+        monkeypatch, tmp_path, capsys):
+    payload = value()
+    payload["approval_reason"] = "PRIVATE_BODY_MARKER"
+    path = tmp_path / "private-owner-policy.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    replies = [
+        {"formula_version_id":1,"version_label":"formula_synthetic",
+         "scenario_mode":"target_lines",
+         "counterfactual_method":"owner_manual_without_ppl",
+         "scenario_input_scale":6,"rule_set_sha256":"a"*64,
+         "formula_rule_ids":[10]},
+        {"risk_policy_id":2,"version_label":"risk_synthetic",
+         "policy_sha256":"b"*64},
+        {"formula_version_id":1,"formula_approval_id":11,
+         "rule_set_sha256":"a"*64,
+         "distinct_active_owner_approval_count":1},
+        {"risk_policy_id":2,"risk_policy_approval_id":12,
+         "policy_sha256":"b"*64,
+         "distinct_active_owner_approval_count":1},
+    ]
+    monkeypatch.setenv("PPL_OWNER_ACCESS_TOKEN", "PRIVATE_TOKEN")
+    monkeypatch.setattr(
+        MODULE, "_rpc", lambda *_args, **_kwargs: replies.pop(0),
+    )
+    assert MODULE.main([
+        "--input", str(path),
+        "--supabase-url", "https://example.invalid",
+    ]) == 0
+    output = capsys.readouterr()
+    assert json.loads(output.out) == {
+        "mode": "first_owner_complete",
+        "formula_version_id": 1,
+        "risk_policy_id": 2,
+    }
+    assert output.err == ""
+    for private in (
+            "a" * 64, "b" * 64, "PRIVATE_BODY_MARKER",
+            "PRIVATE_TOKEN", str(path)):
+        assert private not in output.out + output.err
+
+
+@pytest.mark.parametrize(("bad_side", "expected_calls"), [
+    ("formula", ["create_ppl_formula_version"]),
+    ("risk", ["create_ppl_formula_version", "create_ppl_risk_policy"]),
+])
+def test_create_response_digest_mismatch_stops_before_first_approval(
+        monkeypatch, bad_side, expected_calls):
+    calls = []
+    replies = [
+        {"formula_version_id":1,"version_label":"formula_synthetic",
+         "scenario_mode":"target_lines",
+         "counterfactual_method":"owner_manual_without_ppl",
+         "scenario_input_scale":6,
+         "rule_set_sha256":("c" if bad_side == "formula" else "a")*64,
+         "formula_rule_ids":[10]},
+        {"risk_policy_id":2,"version_label":"risk_synthetic",
+         "policy_sha256":("c" if bad_side == "risk" else "b")*64},
+    ]
+
+    def fake_rpc(_base, _token, operation, _command):
+        calls.append(operation)
+        return replies.pop(0)
+
+    monkeypatch.setattr(MODULE, "_rpc", fake_rpc)
+    with pytest.raises(SystemExit, match="digest mismatch"):
+        MODULE.run(value(), "https://example.invalid", "SECRET")
+    assert calls == expected_calls
+    assert not any(operation.startswith("approve_") for operation in calls)
+
+
+@pytest.mark.parametrize("digest_key", [
+    "formula_rule_set_sha256", "risk_policy_sha256",
+])
+def test_malformed_expected_create_digest_makes_zero_rpcs(
+        monkeypatch, digest_key):
+    calls = []
+    bad = value()
+    bad[digest_key] = "bad"
+    monkeypatch.setattr(
+        MODULE, "_rpc",
+        lambda *_args, **_kwargs: calls.append("unexpected"),
+    )
+    with pytest.raises(SystemExit, match="invalid policy digest"):
+        MODULE.run(bad, "https://example.invalid", "SECRET")
+    assert calls == []
 
 
 def test_rpc_uses_exact_named_p_command_argument(monkeypatch):
@@ -8036,15 +10423,16 @@ def test_rpc_uses_exact_named_p_command_argument(monkeypatch):
             }).encode()
             return payload if size < 0 else payload[:size]
 
-    def open_request(request, timeout):
-        captured["url"] = request.full_url
-        captured["body"] = json.loads(request.data)
-        captured["timeout"] = timeout
-        captured["authorization"] = request.headers["Authorization"]
-        captured["apikey"] = request.headers["Apikey"]
-        return Response()
+    class Opener:
+        def open(self, request, timeout):
+            captured["url"] = request.full_url
+            captured["body"] = json.loads(request.data)
+            captured["timeout"] = timeout
+            captured["authorization"] = request.headers["Authorization"]
+            captured["apikey"] = request.headers["Apikey"]
+            return Response()
 
-    monkeypatch.setattr(MODULE.urllib.request, "urlopen", open_request)
+    monkeypatch.setattr(MODULE, "_http_opener", lambda: Opener())
     monkeypatch.setenv("PPL_SUPABASE_ANON_KEY", "ANON")
     command = {"schema_version":1,"request_id":"11111111-1111-4111-8111-111111111111",
                "expected_head_id":None,"body":{}}
@@ -8058,6 +10446,135 @@ def test_rpc_uses_exact_named_p_command_argument(monkeypatch):
     }
 
 
+@pytest.mark.parametrize("origin", [
+    None,
+    "",
+    "https:///missing-authority",
+    "https://example.invalid:",
+    "http://127.0.0.1:",
+    "https://[::1]:",
+    "http://example.invalid",
+    "http://localhost:54321",
+    "https://owner:secret@example.invalid",
+    "https://example.invalid/project",
+    "https://example.invalid?token=leak",
+    "https://example.invalid?",
+    "https://example.invalid#fragment",
+    "https://example.invalid#",
+    r"https:\example.invalid",
+    "https://example.invalid:bad",
+    "https://exa mple.invalid",
+    "https://example\u200b.invalid",
+    "https://example\u0085.invalid",
+    " https://example.invalid",
+    "https://example.invalid\n",
+])
+def test_dirty_origin_is_rejected_before_opener_construction(
+        monkeypatch, origin):
+    built = []
+    monkeypatch.setenv("PPL_SUPABASE_ANON_KEY", "ANON")
+    monkeypatch.setattr(
+        MODULE, "_http_opener", lambda: built.append(True),
+    )
+    command = {
+        "schema_version": 1,
+        "request_id": "11111111-1111-4111-8111-111111111111",
+        "expected_head_id": None,
+        "body": {},
+    }
+    with pytest.raises(SystemExit, match="invalid Supabase origin"):
+        MODULE._rpc(origin, "SECRET", "create_ppl_formula_version", command)
+    assert built == []
+
+
+@pytest.mark.parametrize(("origin", "expected"), [
+    ("https://example.invalid/", "https://example.invalid"),
+    ("http://127.0.0.1:54321/", "http://127.0.0.1:54321"),
+    ("http://[::1]:54321", "http://[::1]:54321"),
+])
+def test_validated_origin_accepts_https_and_literal_loopback(origin, expected):
+    assert MODULE._validated_origin(origin) == expected
+
+
+def test_http_opener_disables_proxies_and_installs_redirect_rejection(
+        monkeypatch):
+    captured = []
+    sentinel = object()
+
+    def fake_build_opener(*handlers):
+        captured.extend(handlers)
+        return sentinel
+
+    monkeypatch.setattr(
+        MODULE.urllib.request, "build_opener", fake_build_opener,
+    )
+    assert MODULE._http_opener() is sentinel
+    assert len(captured) == 2
+    assert isinstance(captured[0], MODULE.urllib.request.ProxyHandler)
+    assert captured[0].proxies == {}
+    assert isinstance(captured[1], MODULE._RejectRedirects)
+
+
+def test_cross_origin_redirect_sends_no_second_credentialed_request(monkeypatch):
+    counts = {"source": 0, "sink": 0}
+    source_headers = {}
+
+    class Sink(BaseHTTPRequestHandler):
+        def do_POST(self):
+            counts["sink"] += 1
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *_args):
+            pass
+
+    sink = ThreadingHTTPServer(("127.0.0.1", 0), Sink)
+    sink_url = f"http://127.0.0.1:{sink.server_port}/sink"
+
+    class Source(BaseHTTPRequestHandler):
+        def do_POST(self):
+            counts["source"] += 1
+            source_headers["authorization"] = self.headers.get("Authorization")
+            source_headers["apikey"] = self.headers.get("apikey")
+            self.send_response(302)
+            self.send_header("Location", sink_url)
+            self.end_headers()
+
+        def log_message(self, *_args):
+            pass
+
+    source = ThreadingHTTPServer(("127.0.0.1", 0), Source)
+    threads = [
+        threading.Thread(target=server.serve_forever, daemon=True)
+        for server in (source, sink)
+    ]
+    for thread in threads:
+        thread.start()
+    monkeypatch.setenv("PPL_SUPABASE_ANON_KEY", "ANON")
+    command = {
+        "schema_version": 1,
+        "request_id": "11111111-1111-4111-8111-111111111111",
+        "expected_head_id": None,
+        "body": {},
+    }
+    try:
+        with pytest.raises(SystemExit, match="redirect is forbidden"):
+            MODULE._rpc(
+                f"http://127.0.0.1:{source.server_port}", "SECRET",
+                "create_ppl_formula_version", command,
+            )
+        assert counts == {"source": 1, "sink": 0}
+        assert source_headers == {
+            "authorization": "Bearer SECRET", "apikey": "ANON",
+        }
+    finally:
+        for server in (source, sink):
+            server.shutdown()
+            server.server_close()
+        for thread in threads:
+            thread.join(timeout=5)
+
+
 def test_second_owner_requires_two_approvals_before_activation(monkeypatch):
     calls=[]; replies=[
         {"formula_version_id":1,"formula_approval_id":11,
@@ -8069,8 +10586,17 @@ def test_second_owner_requires_two_approvals_before_activation(monkeypatch):
          "activated_at":"2026-01-01T00:00:00.000000Z"}]
     monkeypatch.setattr(MODULE,"_rpc",lambda base,token,op,command:
                         (calls.append(op) or replies.pop(0)))
-    assert MODULE.run(value("approve_and_activate"),"https://example.invalid","T")[
-        "policy_activation_id"]==3
+    result = MODULE.run(
+        value("approve_and_activate"), "https://example.invalid",
+        "PRIVATE_TOKEN",
+    )
+    assert result == {
+        "mode": "activated", "formula_version_id": 1,
+        "risk_policy_id": 2, "policy_activation_id": 3,
+    }
+    rendered = json.dumps(result, sort_keys=True)
+    assert "a" * 64 not in rendered and "b" * 64 not in rendered
+    assert "PRIVATE_TOKEN" not in rendered
     assert calls[-1]=="activate_ppl_policy_pair"
 
 
@@ -8145,4 +10671,6 @@ def test_module_has_no_database_client_or_secret_output(capsys):
     source=SCRIPT.read_text(encoding="utf-8")
     assert "psycopg" not in source and "service_role" not in source
     assert "PPL_OWNER_ACCESS_TOKEN" in source
+    assert "urllib.request.urlopen" not in source
+    assert "ProxyHandler({})" in source and "_RejectRedirects" in source
 ```
