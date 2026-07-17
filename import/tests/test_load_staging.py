@@ -220,3 +220,17 @@ def test_blank_channel_cell_rejects_cleanly_not_keyerror(fresh_conn):
     assert any(ref == "blankch" for (ref, _msg) in rep.rejects)
     # nothing partially inserted for the rejected row
     assert fresh_conn.execute("SELECT count(*) FROM biz.broadcast_slots").fetchone()[0] == 0
+
+
+def test_trusted_loader_uses_private_helpers_and_preserves_import_source(fresh_conn):
+    row = _row("trusted-helper")
+    row.gross_amount = 1000
+    row.net_amount = 900
+    rep = load(fresh_conn, [row], [], checklist=[], entered_by="합성가져오기")
+    assert rep.rejects == []
+    assert fresh_conn.execute(
+        "select source,entered_by from biz.broadcast_slots"
+    ).fetchone() == ("excel_import", "합성가져오기")
+    assert fresh_conn.execute(
+        "select source,entered_by from biz.broadcast_results"
+    ).fetchone() == ("excel_import", "합성가져오기")

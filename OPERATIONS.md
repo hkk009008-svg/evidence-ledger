@@ -53,17 +53,34 @@ cd ios/EvidenceLedger && xcodegen generate && open EvidenceLedger.xcodeproj
 ```
 
 Notes on step 5 (`scripts/seed_users.sh` — documented, deliberately NOT run while the
-stack is shared infra: it mutates the default database's `auth.users`):
+stack is shared infra: it mutates the default database's `auth.users` and
+`app.members`):
 
-- Usage: `scripts/seed_users.sh` takes exactly two positional arguments, password1
-  then password2 (`scripts/seed_users.sh:3`).
-- It pulls SERVICE_ROLE_KEY from `supabase status --output json` (`scripts/seed_users.sh:5`)
-  and POSTs `user1@evidence-ledger.local` / `user2@evidence-ledger.local` with
-  `email_confirm: true` to the GoTrue admin API at
-  `http://127.0.0.1:54321/auth/v1/admin/users` (`scripts/seed_users.sh:9-13`).
-- Admin-API creation is the ONLY way accounts come to exist: self-signup is off
-  (§4). Local dev passwords on the verified machine: `test-password-1/2`
-  (`docs/HANDOFF-phase1-2026-07-02.md:105-106` — LOCAL DEV ONLY).
+- Usage: `scripts/seed_users.sh` takes exactly two non-empty positional password
+  arguments (`scripts/seed_users.sh:3-10`). Passwords are supplied at invocation;
+  no password is committed or printed.
+- The script is local-only by construction: the API and Postgres URLs plus the two
+  fixed local email addresses are constants (`scripts/seed_users.sh:13-18`). Never
+  adapt or run it against a remote project.
+- It reads the local service-role key from `supabase status --output json`
+  (`scripts/seed_users.sh:28-38`), follows full Admin API pages for each fixed
+  account, and creates only an absent account (`scripts/seed_users.sh:94-172`).
+  Existing accounts are reused; a concurrent create collision is resolved by
+  re-listing server state, so reruns and concurrent invocations converge.
+- Both curl calls start with `--disable --noproxy '*'`, and service-role headers
+  are read from a private file rather than exposed in curl's argument vector
+  (`scripts/seed_users.sh:101-104`, `:152-160`). Admin API UUIDs are canonicalized
+  and held only in shell variables; response and header files are mode 0600 under
+  a private temporary directory and are removed on exit
+  (`scripts/seed_users.sh:6`, `:20-25`, `:36-91`, `:175-180`).
+- One local Postgres transaction upserts those exact UUIDs as the two active
+  `owner` rows and verifies the active-owner count (`scripts/seed_users.sh:182-211`).
+  The only success output is `local owners ready: 2` (`scripts/seed_users.sh:213`);
+  it never prints a UUID, password, or service-role key.
+
+Production membership is different: an owner supplies the production auth UUIDs
+and provisions `app.members` out of band through the controlled database channel.
+No production email, UUID, credential, or other production identifier is committed.
 
 Note on step 6: the app hard-crashes at launch with
 `Config.plist 누락 — Config.sample.plist를 복사해 채우세요` when Config.plist is
@@ -196,11 +213,11 @@ design — the signed agency load is `run_import.py`'s `--agency-workbook` lane
 | Key | Value | Where | Why it matters |
 |-----|-------|-------|----------------|
 | `[api]` port | 54321 | `supabase/config.toml:10` | REST/GoTrue endpoint the iOS app and seed script hit |
-| `[api]` schemas | includes `biz`, `trust` | `supabase/config.toml:13` | Removing either 404s every iOS PostgREST query against `biz.slot_pnl` / `biz.ppl_monthly` |
+| `[api]` schemas | includes `biz`, `trust`; excludes `app` | `supabase/config.toml:13` | Removing biz/trust 404s iOS queries; exposing app would break the private membership boundary |
 | `[api]` max_rows | 1000 | `supabase/config.toml:18` | Hard cap on EVERY PostgREST response — larger result sets silently truncate; clients must paginate |
 | `[db]` port | 54322 | `supabase/config.toml:35` | Postgres; the hardcoded DSN in run_import and all test conftests |
 | `[db]` major_version | 17 | `supabase/config.toml:42` | Must match any remote; pinned |
-| `[auth]` enable_signup | **false** | `supabase/config.toml:176` | **The real 2-user fence** — blocks all self-signup (GOTRUE_DISABLE_SIGNUP) |
+| `[auth]` enable_signup | **false** | `supabase/config.toml:176` | Blocks self-signup (GOTRUE_DISABLE_SIGNUP); it is an account-creation fence, not the database authorization fence |
 | `[auth]` enable_anonymous_sign_ins | false | `supabase/config.toml:178` | No anonymous sessions |
 | `[auth]` jwt_expiry | 3600 | `supabase/config.toml:165` | 1h tokens |
 | `[auth]` enable_refresh_token_rotation | true | `supabase/config.toml:171` | Refresh tokens rotate |
@@ -217,7 +234,11 @@ top-level `[auth] enable_signup = false`. This pins the regression fixed in
 commit 2a78ec4, where setting the email key false locked both users out. The
 posture is regression-pinned twice: `db/tests/test_auth_posture.py:53`
 (password login reachable) and `db/tests/test_auth_posture.py:81` (self-signup
-disabled), plus a ci_smoke HALF A check. Do not "fix" this asymmetry.
+disabled), plus a ci_smoke HALF A check. Do not "fix" this asymmetry. Separately,
+database reads require an active `app.members` row and public write RPCs require
+an active owner (`supabase/migrations/20260717000100_app_membership.sql:68-118`,
+`:120-141`, `:268-295`). Authentication alone grants neither business-row
+visibility nor owner mutation authority.
 
 ### `ios/EvidenceLedger/Sources/Config.plist` (iOS app config, not committed)
 
@@ -253,29 +274,30 @@ explicit interpreter instead.
 
 | Suite | Command | Expected | Status this session |
 |-------|---------|----------|---------------------|
-| db (live stack) | `.venv/bin/python -m pytest db/tests -q` (or `scripts/db_test.sh`) | 56 passed | **RAN** — `56 passed in 4.31s` |
-| import (live stack; 78 hermetic + 31 live-DB) | `.venv/bin/python -m pytest import/tests -q` (or `scripts/import_test.sh`) | 109 passed | **RAN** — `109 passed in 6.02s` (ADR-006 seams + checklist-coverage guard grew the suite from 92) |
+| db (live stack) | `.venv/bin/python -m pytest db/tests -q` (or `scripts/db_test.sh`) | 93 passed | **RAN** — `93 passed in 11.35s` |
+| import (live stack; 91 hermetic + 34 live-DB) | `.venv/bin/python -m pytest import/tests -q` (or `scripts/import_test.sh`) | 125 passed | **RAN** — `125 passed in 7.26s` |
 | governance unit | `.venv/bin/python -m pytest tests/unit -q` | 49 passed | **RAN** — `49 passed in 0.24s` |
 | import hermetic only (no stack; same 4 files as the CI import-hermetic job) | `.venv/bin/python -m pytest import/tests/test_parse_workbook.py import/tests/test_parse_agency_schedule.py import/tests/test_propose_merges.py import/tests/test_load_agency_unit.py -q` | 78 passed | **RAN** — `78 passed in 0.15s` |
 | iOS (7 XCTest) | `SIM_DEVICE="iPhone 17 Pro" scripts/ci_local.sh` (runs db + import first, then xcodebuild) | 7/7 | **RAN in the T14 task-B worktree session** (commit e388576 evidence body); earlier baseline: `docs/HANDOFF-phase1-2026-07-02.md:16-17` and CI run 28669957605 for the Python lanes |
 | governance smoke (all-in-one) | `.venv/bin/python scripts/ci_smoke.py` | exit 0, final line `OK` | **RAN** — HALF A OK, gates PASS, `OK`, exit 0 |
 
-(The Python RAN rows above were executed 2026-07-08 from a follow-up git
-worktree with a worktree-local `.venv` (§2 step 3 bootstrap); the iOS row is
-from the earlier T14 task-B worktree session.)
+(The full db/import rows were executed 2026-07-17 from the Task 1 worktree with
+the main checkout's explicit interpreter, as described by the worktree caveat.
+The governance-unit and four-file hermetic rows are the 2026-07-08 follow-up
+worktree evidence; the iOS row is from the earlier T14 task-B worktree session.)
 
 The live-DB tests are hermetic w.r.t. the default database: each test creates
 its own scratch database, applies all `supabase/migrations/*.sql`, and drops it
 WITH (FORCE) in teardown. Four fixtures, four name prefixes — when hunting
 for scratch databases leaked by a crashed run, grep pg for ALL four:
 
-- `test_<12hex>` — db suite (fixture `db/tests/conftest.py:14-31`; name `:16`)
-- `load_<12hex>` — the 8 loader-dedup live tests (fixture
-  `import/tests/test_load_staging.py:19-35`; name `:21`)
-- `import_<12hex>` — the 5 end-to-end import tests (fixture
-  `import/tests/test_import_end_to_end.py:20-31`; name `:22`)
-- `agency_<12hex>` — the 18 agency-load live tests (fixture
-  `import/tests/test_agency_load.py:30-40`; name `:31`)
+- `test_<12hex>` — db suite (fixture `db/tests/conftest.py:38-56`; name `:40`)
+- `load_<12hex>` — the 9 loader live tests (fixture
+  `import/tests/test_load_staging.py:20-37`; name `:22`)
+- `import_<12hex>` — the 6 end-to-end import tests (fixture
+  `import/tests/test_import_end_to_end.py:21-33`; name `:23`)
+- `agency_<12hex>` — the 19 agency-load live tests (fixture
+  `import/tests/test_agency_load.py:30-42`; name `:32`)
 
 They need the stack up and superuser postgres/postgres on 54322 — nothing else.
 
@@ -317,7 +339,7 @@ hand and bump the footer yourself:
 SIM_DEVICE="iPhone 17 Pro" scripts/ci_local.sh
 ```
 
-Expected: db 54 passed, import 92 passed, then xcodebuild runs the 7 iOS tests
+Expected: db 93 passed, import 125 passed, then xcodebuild runs the 7 iOS tests
 (`scripts/ci_local.sh:4-10`; skips iOS with a message if the project is not
 generated). Requires repo-root `.venv`, Docker/stack, Xcode. (Not run in this
 session — xcodebuild unavailable; Python lanes verified directly, see §5.)
@@ -386,7 +408,7 @@ first commit that lands the real file must self-police its stamp.
 | Symptom | Likely cause | Fix |
 |---------|-------------|-----|
 | Login returns 422 `email_provider_disabled` | `[auth.email] enable_signup` was set to false — this kills the whole email provider including password login (`supabase/config.toml:219-224`) | Restore `enable_signup = true` at `supabase/config.toml:225`, restart the stack. Self-signup stays blocked by `[auth] enable_signup = false` |
-| Both users suddenly cannot log in ("invalid credentials") | `supabase db reset` silently wipes `auth.users` (`docs/HANDOFF-phase1-2026-07-02.md:106-107`) | Re-seed: `scripts/seed_users.sh PASSWORD1 PASSWORD2`. Avoid `db reset` entirely while the stack is shared infra |
+| Both users suddenly cannot log in ("invalid credentials") or see no business rows after a reset | `supabase db reset` wipes the seeded `auth.users` accounts and leaves the re-created `app.members` table empty | Re-seed both layers with `scripts/seed_users.sh PASSWORD1 PASSWORD2`. Avoid `db reset` entirely while the stack is shared infra |
 | config.toml edit has no effect | Stack config is read at start | `supabase stop && supabase start` (owner-gated on the shared stack — the harness safety classifier can block restarts, `docs/HANDOFF-phase1-2026-07-02.md:125-126`) |
 | CI db-tests job fails installing the supabase CLI | setup-cli `latest` resolves via unauthenticated GitHub API — rate-limited on the maiden run | Keep the version pin `2.109.0` AND the GITHUB_TOKEN env (`.github/workflows/ci.yml:153-161`) |
 | iOS Simulator login fails with correct password | Simulator typing drops characters | Paste credentials with cmd+V (`docs/HANDOFF-phase1-2026-07-02.md:122-124`); if xcodebuild booted a duplicate simulator, grep Booted in `xcrun simctl list devices` output and shut extras down |
@@ -463,18 +485,24 @@ first commit that lands the real file must self-police its stamp.
   Supabase local demo keys, read live from `supabase status`. The iOS
   `Config.plist` (which holds the anon key) is not committed; only
   `Config.sample.plist` with a placeholder is (`ios/EvidenceLedger/Sources/Config.sample.plist:5-6`).
-  Seed passwords are CLI arguments, never files; the verified-machine dev
-  passwords are LOCAL DEV ONLY (`docs/HANDOFF-phase1-2026-07-02.md:105-106`).
-- **2-user fence**: self-signup and anonymous sign-ins are off
-  (`supabase/config.toml:176`, `:178`); accounts exist only via the GoTrue admin
-  API (`scripts/seed_users.sh:9-13`). Keep the dual enable_signup posture (§4).
-- **Least privilege, DB-enforced**: the iOS client is SELECT-only — role
-  `authenticated` gets usage + SELECT and an explicit revoke of
-  INSERT/UPDATE/DELETE on both schemas
-  (`supabase/migrations/20260702000800_rls_grants.sql:31-38`); `anon` gets
-  nothing; EXECUTE on the write RPCs is revoked from public
-  (`supabase/migrations/20260702000700_biz_rpcs.sql:97-100`); the pre-staged AI
-  roles are nologin with zero grants until Phase 3
+  Seed passwords are CLI arguments only; fixed passwords are not recorded here.
+- **Two-layer account and authorization fence**: self-signup and anonymous
+  sign-ins are off (`supabase/config.toml:176`, `:178`), while the private,
+  unexposed `app.members` registry independently limits active membership to at
+  most two rows (`supabase/migrations/20260717000100_app_membership.sql:1-45`).
+  Active members may read; only active owners may call the public write wrappers
+  (`:68-141`, `:268-295`). Production auth UUIDs are owner-provisioned out of
+  band, and no production identifier is committed.
+- **Least privilege, DB-enforced**: authenticated base-table
+  INSERT/UPDATE/DELETE remains revoked
+  (`supabase/migrations/20260702000800_rls_grants.sql:31-38`). The `app` schema is
+  absent from the PostgREST schema list and `app.members` has no client table
+  grant; the two terminal trusted write helpers are ungranted, while only the
+  owner-authorizing wrappers are executable by `authenticated`
+  (`supabase/config.toml:13`;
+  `supabase/migrations/20260717000100_app_membership.sql:1-20`, `:290-295`).
+  `anon` gets no business access; the pre-staged AI roles remain nologin with
+  zero grants until Phase 3
   (`supabase/migrations/20260702000100_schemas_roles.sql:10-17`).
 - **Real data never leaves the machine**: `data/` and `*.xlsx` are gitignored;
   never commit the real workbook (`docs/HANDOFF-phase1-2026-07-02.md:128-129`).
@@ -484,4 +512,4 @@ first commit that lands the real file must self-police its stamp.
   `ios/EvidenceLedger/Sources/Info.plist:5-9`).
 
 ---
-*Last verified: 2026-07-08 @ 987ce61 (claude/nifty-wilson-17e35f)*
+*Last verified: 2026-07-17 @ b9547db + Task 1 working tree*
