@@ -602,7 +602,7 @@ GATE_B_CASES: tuple[EngineCase, ...] = (
         },
     ),
     EngineCase(
-        name="synthetic_zero_ceiling_is_not_curable",
+        name="synthetic_zero_not_curable",
         formula_patch={},
         risk_patch={"action_truth_table":[
             {"precedence":1,"condition_code":"no_quote_curable_path",
@@ -616,7 +616,7 @@ GATE_B_CASES: tuple[EngineCase, ...] = (
         },
     ),
     EngineCase(
-        name="synthetic_direct_campaign_unweighted",
+        name="synthetic_direct_unweighted",
         formula_patch={
             "package_allocation_mode":"direct_campaign_total",
             "scenario_mode":"direct_campaign_contribution",
@@ -1173,7 +1173,7 @@ def test_target_lines_reject_all_null_weights_before_any_scenario_write(db):
 
 def test_direct_campaign_allows_multi_target_all_null_weights(db):
     case = next(c for c in GATE_B_CASES
-                if c.name == "synthetic_direct_campaign_unweighted")
+                if c.name == "synthetic_direct_unweighted")
     seeded = _seed_state(
         db, owner_ids=(OWNER, OWNER2), case=case,
         suffix="direct_unweighted", target_count=2,
@@ -1186,7 +1186,7 @@ def test_direct_campaign_allows_multi_target_all_null_weights(db):
 
 def test_direct_campaign_rejects_target_weights_before_scenario_write(db):
     case = next(c for c in GATE_B_CASES
-                if c.name == "synthetic_direct_campaign_unweighted")
+                if c.name == "synthetic_direct_unweighted")
     with pytest.raises(psycopg.errors.RaiseException) as error:
         _seed_state(
             db, owner_ids=(OWNER, OWNER2), case=case,
