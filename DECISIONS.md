@@ -445,3 +445,68 @@ protocol and concurrency proof.
   silently treated as an approved prospective-offer formula input.
 - The API contract hash changes and every dependent task plan must pin the new
   hash before implementation or acceptance work continues.
+
+---
+
+## ADR-010: Deliver the PPL workflow as an internet-required Windows PWA (2026-07-17)
+
+**Status:** Accepted for local implementation; production activation remains a
+separate owner-authorized external effect
+
+**Context:**
+ADR-008 selected the existing SwiftUI client before the owner clarified that
+the complete program should be usable from one Windows laptop. The PPL workflow
+needs laptop-sized comparison, evidence, revision, and recovery surfaces. Its
+authoritative calculation, authorization, receipt, RLS, and evidence boundaries
+already live in Postgres/Supabase and do not require a second application
+backend. The existing iOS client remains useful for its current read-only
+broadcast and monthly-PPL screens.
+
+**Decision:**
+Supersede only ADR-008's Milestone-1 client selection. The only new PPL product
+client is a static React/TypeScript/Vite PWA installed through Microsoft Edge
+on the Windows laptop. It uses the managed Supabase Auth/PostgREST service over
+HTTPS and the closed eight-read/eight-command RPC allowlist. It has no Node
+application server and no direct PPL table/view access. The existing iOS client
+remains present and supported but receives no new PPL workflow in this
+milestone.
+
+The PWA requires internet. Its service worker caches only reviewed static
+assets and a nonbusiness offline shell; authenticated responses, business DTOs,
+drafts, command bodies, and evidence never enter Cache Storage, IndexedDB, or
+persistent Web Storage. Supabase auth uses session storage. Only actor-scoped
+`{operation, request_id, created_at}` recovery metadata may survive reload or
+logout; the exact command envelope remains memory-only, and body loss requires
+locked recovery plus explicit retirement before a new UUID is issued.
+
+Local implementation GO covers source, tests, a production preview, and
+installability prerequisites only. Host selection, deployment, managed Auth
+changes, user provisioning, managed-project tests, and a physical Edge install
+are a later activation task requiring explicit owner authority.
+
+Alternatives considered:
+
+- **Continue the SwiftUI PPL slice:** rejected because it would not meet the
+  clarified single-Windows-laptop operating goal.
+- **Native Windows desktop application:** rejected for this milestone because
+  it adds platform-specific packaging and update machinery without improving
+  the server authority boundary.
+- **Run the full database locally on the laptop:** rejected because it creates
+  backup, patching, secret, and multi-user synchronization duties and conflicts
+  with the approved managed-Supabase choice.
+- **Internet-required static PWA (selected):** meets the Windows installability
+  goal while preserving one backend and one frozen wire contract.
+
+**Consequences:**
+
+- Task 5 is split into four sequential, independently reviewed local commits:
+  foundation/wire, session/recovery, workflow/UI, and PWA/security/CI.
+- Task 6 uses Vitest and Playwright against the production preview instead of a
+  Swift fixture bridge, simulator, or Xcode acceptance lane.
+- Existing iOS code must be unchanged by the PWA implementation task; its
+  historical documentation remains valid outside the PPL client choice.
+- Offline mode is an explicit unavailable state, not a local business-data
+  mode.
+- A green local build cannot change this manual to `[사용 가능]` and cannot be
+  described as deployed or physically installed.
+- Push and merge remain separately authorized actions.

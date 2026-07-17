@@ -15,12 +15,15 @@ leaving the final commercial decision with an authenticated owner.
 **Architecture:** Keep the existing Postgres/Supabase ledger as the system of
 record, add revisioned offer facts in `biz`, sealed calculations in a private
 `decision` schema, and expose only authenticated RPCs plus read-only presentation
-views to the existing SwiftUI app. Build a useful manual-scenario slice before
-external providers. Treat licensed market data as context, never as internal
-outcome truth.
+RPCs to an installable, internet-required Windows PWA. The existing SwiftUI
+client remains supported but frozen for new PPL work. Build a useful manual-
+scenario slice before external providers. Treat licensed market data as
+context, never as internal outcome truth.
 
 **Tech Stack:** Postgres/Supabase migrations and RLS, Python 3.14 import and
-measurement tooling, pytest, SwiftUI iOS 17+, supabase-swift, XcodeGen.
+measurement tooling, pytest, and a static React/TypeScript/Vite PWA using the
+Supabase JavaScript client, Vitest, Testing Library, and Playwright on Node
+22.12+.
 
 ---
 
@@ -83,7 +86,7 @@ above is an analysis snapshot, not a forever-pinned base.
 | Existing PPL tables are accounting records: placements, payments, allocations. | `supabase/migrations/20260702000400_biz_ppl.sql` | Offers, quotes, and market observations need separate tables. |
 | Internal P&L is protected from the agency reconciliation lane by a negative source filter. | `rg -n "source <> 'agency_excel_import'" supabase/migrations` found `20260704001000_source_aware_ppl_views.sql:30,99`. | Harden to an explicit positive internal-source allowlist before adding new PPL-adjacent sources. Never put market facts into `ppl_allocations`. |
 | Any authenticated account can currently read business rows. | `20260702000800_rls_grants.sql:27` creates `USING (true)`. | Enforce active membership before adding commercial offers or decisions. |
-| The app has two read-only tabs and no mutation call. | `rg` found `TabView` with 방송/PPL and no `.rpc`, `.insert`, `.update`, `.delete`, or `.upsert` call under `ios/EvidenceLedger/Sources`. | Add one SwiftUI workflow; do not create a second full web client. |
+| The iOS app has two read-only tabs and no mutation call. | `rg` found `TabView` with 방송/PPL and no `.rpc`, `.insert`, `.update`, `.delete`, or `.upsert` call under `ios/EvidenceLedger/Sources`. | Preserve that client unchanged for this milestone; add the owner-approved PPL workflow only in the Windows PWA. |
 | Current P&L formulas still contain owner-unconfirmed hypotheses. | `docs/MANUAL.md` §3.5. | Do not reuse `biz.slot_pnl` as the new offer calculator. Formula approval is a hard activation gate. |
 | A separate worktree contains a strong retrospective recommendation kernel, but its results are explicitly non-actionable. | `recommendation/contracts.py` and the evaluation plan at `8eaed44`; `env -u GIT_INDEX_FILE PYTHONDONTWRITEBYTECODE=1 /Users/hyungkoookkim/evidence-ledger/.venv/bin/python -m pytest recommendation/tests -q -p no:cacheprovider` in that worktree returned `396 passed in 3.02s`. | Selectively port its canonicalization/cohort ideas only in a later comparable/shadow milestone; do not merge that branch wholesale or feed its output to iOS now. |
 
@@ -114,8 +117,8 @@ observations whose captured/created timestamp is at or before
 
 | Approach | Assessment |
 |---|---|
-| **A. Postgres engine + existing SwiftUI client, vertical slice first** | **Selected.** It preserves one system of record, one business calculation engine, one write client, current auth, and the repo's Korean-native product direction. |
-| B. New web/PWA comparison app | Better for large desktop tables and uploads, but creates a second product/client and contradicts the current native-iOS commitment. Reconsider only after owners explicitly reverse the client decision. |
+| A. Postgres engine + existing SwiftUI client | Superseded for the PPL milestone by ADR-010. The existing iOS client remains supported and unchanged, but laptop-wide use is the current owner priority. |
+| **B. Static Windows PWA + existing Postgres engine** | **Selected.** It keeps one authoritative backend and closed RPC contract while making the complete PPL workflow installable on the single Windows laptop. It requires internet and deliberately caches no business data or authenticated response. |
 | C. Merge the dormant recommendation branch and adapt it in place | Rejected. The branch is large, based on different authority and metric assumptions, retrospective, and non-actionable. Port reviewed components by path later. |
 | D. Build providers and a broad market lake before the calculator | Rejected. It spends permission and integration effort before proving the core owner workflow. |
 
@@ -135,12 +138,12 @@ observations whose captured/created timestamp is at or before
   contextual observations.
 
 Keep `decision`, `market`, and `app` out of the PostgREST exposed schema list.
-The iOS app may read security-invoker `biz` views that depend only on RLS-
-protected `biz` tables. Cross-schema decision presentations use fixed,
-member-checking `SECURITY DEFINER` read RPCs instead; an invoker view could not
-read private `decision` tables without granting clients the underlying tables.
-The app keeps only the existing Supabase URL and anonymous key; no service-role,
-provider, model, or AI secret belongs on-device.
+The PWA performs no direct PPL table/view read: all ordinary workflow reads and
+commands use the fixed, member-checking `SECURITY DEFINER` RPC allowlist.
+The existing iOS client may continue its legacy security-invoker `biz` views but
+gains no PPL surface. The PWA receives only a validated Supabase URL and current
+publishable key; no service-role, provider, model, or AI secret belongs in
+either client.
 
 ### 5.2 Revision shape
 
@@ -263,8 +266,9 @@ action truth table. Sensitive amounts stay out of git.
 
 ### Gate D — initial offer formats
 
-Roadmap default: manual SwiftUI form plus authorized CSV/XLSX. PDF, email,
-image/KakaoTalk, and AI extraction are deferred.
+There is no roadmap default for the optional file lane. Gate D chooses either
+the manual Windows-PWA form alone or that form plus the exact authorized
+CSV/XLSX contract. PDF, email, image/KakaoTalk, and AI extraction are deferred.
 
 ### Gate E — 라방바 acquisition
 
@@ -305,8 +309,9 @@ writes remain denied; existing import, DB, smoke, and iOS suites remain green.
   decisions;
 - approved formula/risk versions with two-owner approval events;
 - deterministic manual-scenario calculator and server-sealed evaluations;
-- manual form plus signed CSV/XLSX import;
-- Korean SwiftUI offer comparison and evidence screens; and
+- manual Windows-PWA form, plus signed CSV/XLSX import only if Gate D selects
+  `manual_csv_xlsx`;
+- Korean Windows-PWA offer comparison and evidence screens; and
 - no probability, provider, AI, or market claims.
 
 **Acceptance:** two synthetic offers can be entered, sealed, compared, and

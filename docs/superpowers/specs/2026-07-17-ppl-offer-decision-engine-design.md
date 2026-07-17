@@ -66,18 +66,24 @@ is therefore planned, never described as available.
 
 ## 3. Product surface
 
-The existing SwiftUI app is the only Milestone-1 product client. After backend
-capability detection, it may gain a Korean `PPL 판단` tab for bounded reference
-selection with explicit cursor-backed continuation, manual offer/scenario entry,
-sealed comparison, evidence/history,
-and a distinct owner-decision action. If the deployed capability RPC is absent
-or unsupported, the existing two-tab app remains unchanged.
+The only new Milestone-1 product client is the installable, internet-required
+Windows PWA bound by
+`docs/superpowers/specs/2026-07-17-ppl-offer-windows-pwa-design.md`. After
+backend capability detection, it may expose Korean bounded reference selection,
+manual offer/scenario entry, sealed comparison, evidence/history, and a distinct
+owner-decision action. It performs no direct PPL table/view read and uses only
+the frozen ordinary-workflow RPC allowlist. If the capability RPC is absent or
+unsupported, it exposes no partial PPL workflow.
+
+The existing SwiftUI app retains its current broadcast and monthly-PPL screens
+but receives no new PPL decision work in this milestone. This client pivot does
+not change the frozen server wire or its documented legacy Swift transport
+profile.
 
 CSV/XLSX is a trusted administration lane, not a second product and not a client
 write API. Whether that lane is activated is an owner Gate-D decision. The
-ordinary Swift app receives no table mutation grant, service-role credential,
-provider credential, model secret, formula implementation, or business-
-calculation code.
+ordinary PWA receives no table/view access, service-role credential, provider
+credential, model secret, formula implementation, or business-calculation code.
 
 Milestone 1 has no provider, network-acquisition, public collection, authenticated
 scraping, cookie replay, CAPTCHA bypass, paywall bypass, AI extraction, PDF,
@@ -205,8 +211,13 @@ Command replay is separate but uses the same labeled representation. The server
 serializes actor/operation/request UUID, compares the semantic JSONB digest,
 executes once, and stores the complete success envelope in the same transaction.
 Identical retry changes only `replayed`; changed semantic payload conflicts;
-failure leaves no success receipt. Swift persists and retries the exact envelope
-and resolves ambiguity through the actor-scoped recovery RPC.
+failure leaves no success receipt. Each client follows its reviewed transport
+profile. The Windows PWA keeps the exact envelope in memory only, persists only
+actor-scoped operation/request/time metadata, and resolves ambiguity through
+the recovery RPC; it never reuses a UUID after the body is lost unless recovery
+first proves the original was absent and the owner explicitly retires it. The
+legacy Swift profile remains documented in the frozen API but is not implemented
+as part of this PWA milestone.
 
 ## 7. Financial and risk boundary
 
@@ -282,7 +293,7 @@ stay out of git.
 
 ### Gate D — initial formats
 
-7. Choose the initial input surface: manual form only or manual form plus the
+7. Choose the initial input surface: Windows-PWA manual form only or that form plus the
    exact CSV/XLSX contract in the Task-4 child plan. PDF, email, image,
    KakaoTalk, and AI extraction remain excluded either way.
 
@@ -300,10 +311,11 @@ plan.
 
 ## 10. Fail-closed dispatch state
 
-- Task 1 and Task 2 are complete enough to seek spec and executability review;
-  they remain undispatched until both reviews return GO.
-- Task 3A generic fail-closed infrastructure is dispatchable only after Tasks 1
-  and 2 each receive independent spec and executability GO. It may receive one
+- Task 1 is reviewed GO at local commit `9a50d8e`. Task 2 has independent plan
+  GO and is the next dispatchable implementation task; its production result is
+  not GO until its own tests and reviews complete.
+- Task 3A generic fail-closed infrastructure is dispatchable only after Task 2
+  receives reviewed implementation GO. It may receive one
   reviewed local infrastructure commit, with no formula document, private owner
   values, approval receipts, or activation. Task 3B remains dispatch-blocked on
   Gate B and Gate C; those rulings separately authorize the formula document,
@@ -314,11 +326,11 @@ plan.
   `SKIPPED-NOT-APPLICABLE` outcome with no Task-4 commit. `manual_csv_xlsx`
   dispatches it only after the formula/scenario fields required by the file lane
   are frozen, and that branch must obtain committed GO.
-- Task 5 is blocked on Task 3 GO and a terminal Gate-D disposition. Under
+- Task 5A foundation/wire is dispatchable after Task 2 reviewed GO. Tasks
+  5B–5D remain blocked on Task 3 GO and a terminal Gate-D disposition. Under
   `manual_only`, the recorded Task-4 skip satisfies the format dependency;
-  under `manual_csv_xlsx`, Task 4 committed GO is additionally required. DTO
-  and recovery boundaries may be reviewed earlier, but no active workflow is
-  claimed.
+  under `manual_csv_xlsx`, Task 4 committed GO is additionally required. No
+  active workflow is claimed before those gates.
 - Task 6 is blocked on Tasks 1, 2, 3, and 5 committed GO plus the terminal
   Gate-D disposition. Its `manual_only` branch requires the recorded Task-4
   skip and proves every file-import production surface absent; its
@@ -330,8 +342,11 @@ followed by independent spec and executability/code-quality review and the
 repo's required fresh verification. Task 3 is explicitly two slices: one
 Task-3A infrastructure commit and one separately authorized Task-3B formula-doc
 commit when Gates B/C permit it; private values, approval receipts, and live
-activation remain untracked operations data. Task 0 itself creates no
-production SQL, Python, Swift, provider, or real-data path.
+activation remain untracked operations data. Task 5 is explicitly four
+sequential reviewed slices (5A foundation/wire, 5B session/recovery, 5C
+workflow/UI, and 5D installability/security/CI), each with its own local commit.
+Task 0 itself creates no production SQL, Python, product-client, provider, or
+real-data path.
 
 ## 11. Non-goals
 
@@ -341,7 +356,8 @@ production SQL, Python, Swift, provider, or real-data path.
 - provider, scraping, market lake, trend, competitor-sales, or licensed-feed
   acquisition;
 - PDF/email/image/chat extraction or model-written financial fields;
-- a web/PWA client or a second write product;
+- a second PPL product client, an iOS PPL workflow, or an offline business-data
+  mode;
 - accounting placement/allocation creation from a quote or booking;
 - delivery/outcome attribution, comparables, or learning-loop activation; and
 - deleting the parent design's chat/learning phases.

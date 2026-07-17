@@ -6,14 +6,15 @@
 > this file disagree about a fact, this file wins. Fix staleness in the same
 > commit that exposes it.
 
-*Last verified: 2026-07-17 @ b9547db + Task 1 working tree*
+*Last verified: 2026-07-17 @ b2081e5 + PWA plan reconciliation*
 
 ---
 
 ## §1 Purpose
 
-evidence-ledger (증거원장) is a private two-user iOS app for Korean home-shopping
-P&L decisions. The two owners record broadcast slots and results, PPL contracts,
+evidence-ledger (증거원장) is a private two-user home-shopping decision system
+with an existing read-only iOS client and a planned Windows PWA for the bounded
+PPL-offer workflow. The two owners record broadcast slots and results, PPL contracts,
 payments, and allocations; the database derives every P&L metric in exactly one
 place (two SQL views). The design is trust-first: business truth lives in an
 append-only Postgres store behind RLS/grant fences, every import run is bound
@@ -27,12 +28,13 @@ fail-closed gates, hooks, and CI (commits `fee5207`..`dd23c2b`, ADR-001).
 
 ### Additive PPL-offer slice — authorization runtime only
 
-ADR-008 and
-`docs/superpowers/specs/2026-07-17-ppl-offer-decision-engine-design.md`
+ADR-008 through ADR-010 and
+`docs/superpowers/specs/2026-07-17-ppl-offer-decision-engine-design.md` plus
+`docs/superpowers/specs/2026-07-17-ppl-offer-windows-pwa-design.md`
 approve a planned `direct_sales` PPL offer comparison vertical slice. Its frozen
 wire is `docs/domain/ppl-offer-api-v1.md`; six child plans split authorization,
 revisioned domain, gated deterministic engine, optional signed file import,
-SwiftUI, and acceptance. Task 1 adds only the private active-membership boundary,
+four sequential Windows-PWA slices, and acceptance. Task 1 adds only the private active-membership boundary,
 view/RLS closure, owner-only write wrappers, and ungranted trusted-import helpers
 (`supabase/migrations/20260717000100_app_membership.sql`). Offer, receipt,
 formula, risk, and evaluation tables/functions remain absent; verified via
@@ -41,6 +43,11 @@ formula, risk, and evaluation tables/functions remain absent; verified via
 Formula/risk/action/format behavior remains owner-gated; provider/network/
 scraping work is absent from this milestone. Broad chat and learning phases are
 deferred, not removed.
+
+The planned Windows client does not exist yet. Task 5 creates `web/` in four
+reviewed commits. Until then there is no runnable or deployable Windows client,
+and local implementation GO will not imply managed deployment or physical Edge
+activation.
 
 ---
 
@@ -62,7 +69,8 @@ Excel sources (gitignored; NEVER committed)
                └─ trust.evidence   append-only, server-side hash chain
                                                 │ active-member SELECT + active-owner entry RPCs
                                                 ▼
-                     ios/EvidenceLedger — SwiftUI app (방송 / PPL tabs)
+                     ios/EvidenceLedger — existing SwiftUI app (방송 / PPL tabs)
+                     planned web/ — Windows PWA (absent until Task 5)
 
   scripts/ + tests/unit/ + .github/workflows/ci.yml + .claude/hooks/ = governance harness
 ```

@@ -100,11 +100,17 @@ server-side rendering layer, or duplicate application backend. Vite is only the
 development/build tool. Production artifacts are static files suitable for an
 HTTPS static host.
 
-The implementation baseline is current supported Vite with Node.js 20.19 or
-newer, React, TypeScript, `@supabase/supabase-js`, Vitest, Testing Library, and
-Playwright. Exact dependency versions are committed in `web/package-lock.json`.
-Dependencies use supported stable releases at implementation time; pre-release
-versions are forbidden.
+The implementation baseline is Node.js 22.12 or newer. Task 5 pins the reviewed
+stable package set exactly: React 19.2.7, React DOM 19.2.7,
+`@supabase/supabase-js` 2.110.7, Vite 8.1.5, `@vitejs/plugin-react` 6.0.3,
+TypeScript 7.0.2, Vitest 4.1.10, jsdom 29.1.1, Testing Library React 16.3.2,
+Testing Library DOM 10.4.1, Testing Library jest-dom 6.9.1, Testing Library
+user-event 14.6.1, Playwright 1.61.1, `@types/node` 26.1.1,
+`@types/react` 19.2.17, and `@types/react-dom` 19.2.3. Exact dependency versions
+and the generated integrity graph are
+committed in `web/package-lock.json`; version ranges and pre-release versions
+are forbidden. Node 22.12 is the combined floor of this Vite release and the
+current Supabase JavaScript client.
 
 ## 5. Component boundaries
 
@@ -249,7 +255,9 @@ The web manifest uses standalone display, a Korean name, a root start URL, and
 maskable/standard icons. The production service worker has these exact limits:
 
 - cache hashed JavaScript, CSS, fonts packaged in the repository, icons, and a
-  non-sensitive offline shell;
+  non-sensitive offline shell; a Vite build plugin emits the exact generated
+  static-asset manifest consumed by the hand-authored worker, so no hashed
+  filename is guessed or hard-coded;
 - use network-first navigation so a newly deployed shell is preferred;
 - never intercept or cache the Supabase origin, `/rest/`, `/auth/`, `/rpc/`, or
   any cross-origin request;
@@ -261,14 +269,21 @@ maskable/standard icons. The production service worker has these exact limits:
   and `인터넷 연결이 필요합니다`;
 - present an update action when a new worker is waiting; do not activate it in
   the middle of an in-flight command.
+- on `pageshow`, revalidate session, actor, capabilities, and connectivity before
+  revealing business state, so browser back/forward cache cannot restore a
+  stale authorized screen.
 
 The PWA is not an offline application. Installability is a Windows delivery
 mechanism, not permission to maintain a second local business database.
 
 ## 8. Browser security
 
-- Content Security Policy allows scripts and styles only from the application
-  origin and connections only to the configured Supabase HTTPS/WSS origin.
+- The build emits a meta Content Security Policy with `default-src 'self'`,
+  `base-uri 'none'`, `object-src 'none'`, self-only script/style/image/font/
+  manifest/worker sources, and `connect-src 'self'` plus only the configured
+  Supabase HTTPS/WSS origin. The later selected host must also set equivalent
+  response headers, including `frame-ancestors`; local build success is not
+  evidence of those host controls.
 - No third-party analytics, tag manager, remote font, or runtime script is
   loaded.
 - React text rendering is used; `dangerouslySetInnerHTML` is forbidden.
@@ -367,7 +382,9 @@ green local implementation build.
 
 ## 12. Migration and plan impact
 
-The next reconciliation task must:
+The reconciled plan set must preserve all of the following; the companion
+Task-5/Task-6 and master-plan commit fulfills this design boundary before
+production dispatch:
 
 1. amend the main PPL design from `iOS`/`SwiftUI` to the closed Windows PWA
    where client-specific, while leaving the frozen API bytes and its legacy

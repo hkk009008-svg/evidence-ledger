@@ -21,6 +21,24 @@ One-time macOS install (from the quickstart, `README.md:19-23`):
 brew install supabase/tap/supabase xcodegen && brew install --cask docker
 ```
 
+### Planned Windows PWA lane — not runnable yet
+
+The approved PPL client pivot is an internet-required Windows PWA backed by
+managed Supabase. The `web/` directory does not exist yet, so there is currently
+no web install, development, build, preview, deployment, or Edge-install command
+to run. Task 5 will require Node.js 22.12 or newer, exact dependencies and a
+committed lockfile, then add `npm ci`, typecheck, Vitest, production Vite build,
+static-artifact inspection, preview, and Playwright Chromium commands.
+
+The production worker will cache only generated static assets, icons, and a
+nonbusiness offline shell. Offline operation, authenticated-response caching,
+business DTO/draft persistence, and command-body persistence are prohibited.
+Existing iOS setup below remains valid and is not part of the PWA task.
+
+Even after local web tests pass, do not choose a host, deploy, alter managed
+Supabase Auth/redirect settings, provision managed users, or claim a physical
+Windows/Edge install. Those are a separate owner-authorized activation task.
+
 ---
 
 ## §2 Installation
