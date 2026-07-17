@@ -7,7 +7,7 @@
 > checkbox (`- [ ]`) syntax for tracking.
 
 **Contract:** `ppl-offer-api-v1`, SHA-256
-`d94a603fde617ea1ad700f2c94a6b5102b5ecc98e1b2af05aa6a68026e555445`.
+`1c0f4f58632e14243f373c36abb3a78b08807cdd9dccd54eeb3cc8a16d5503a6`.
 Before editing, recompute
 `shasum -a 256 docs/domain/ppl-offer-api-v1.md`; any mismatch blocks dispatch
 until Task 0 deliberately updates this plan and all sibling plans.

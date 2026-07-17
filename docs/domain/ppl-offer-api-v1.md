@@ -1084,13 +1084,20 @@ Success data is exactly:
 {"formula_version_id":501,"version_label":"formula_owner_version","scenario_mode":"target_lines","counterfactual_method":"owner_manual_without_ppl","scenario_input_scale":6,"rule_set_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","formula_rule_ids":[502]}
 ```
 
-Rules are stored sorted by `rule_key ASC`. The approval digest binds the three
-scenario-contract values and the sorted rules as the exact JSONB object
-`{"counterfactual_method":<string>,"rules":<sorted rule array>,
-"scenario_input_scale":<integer>,"scenario_mode":<string>}`. Its bytes are
-that object's `::jsonb::text` encoded as UTF-8 and `rule_set_sha256` is their
-SHA-256 under `pg-jsonb-text-v1`. Approval therefore cannot be replayed over a
-formula version with a different scenario mode, method, or input scale.
+Rules are stored sorted by `rule_key ASC`. The legacy wire name
+`rule_set_sha256` is retained, but its normative meaning is the approval digest
+of the complete validated 11-field `create_ppl_formula_version.body`. After the
+closed body has been validated, `canonical_formula_body` is formed by replacing
+only its `rules` array with the same complete rule objects sorted by
+`rule_key ASC`; no top-level field or rule field is excluded or otherwise
+transformed. It therefore contains exactly `version_label`,
+`formula_doc_sha256`, `target_metric_code`, `scenario_input_net_of_returns`,
+`package_allocation_mode`, `timing_basis`, `scenario_mode`,
+`counterfactual_method`, `scenario_input_scale`, the sorted `rules`, and
+`owner_ruling_ref`. The digest bytes are
+`canonical_formula_body::jsonb::text` encoded as UTF-8, and
+`rule_set_sha256` is their SHA-256 under `pg-jsonb-text-v1`. Approval therefore
+binds every immutable, owner-supplied Gate-B create-body field.
 
 `approve_ppl_formula_version.body` has exactly `formula_version_id`,
 `rule_set_sha256`, and `approval_reason`. Success data has exactly
@@ -1288,7 +1295,7 @@ A baseline-ID mapping has exactly `client_ref` (key string, non-null) and
 | `scenario_mode` | `target_lines \| direct_campaign_contribution` | no | stored owner-supplied Gate-B value |
 | `counterfactual_method` | `owner_manual_without_ppl \| matched_internal \| pre_post_window \| other_owner_approved` | no | stored owner-supplied Gate-B value |
 | `scenario_input_scale` | integer 0..12 | no | stored owner-supplied Gate-B value |
-| `rule_set_sha256` | SHA-256 string | no | §5.5 scenario-contract-plus-rules digest |
+| `rule_set_sha256` | SHA-256 string | no | §5.5 complete canonical formula-body approval digest |
 | `formula_rule_ids` | array of int64 | no | 1..20, rule-key order |
 
 `approve_ppl_formula_version` has exactly `formula_version_id` (int64),
@@ -1439,3 +1446,14 @@ behavior appends a dated note here and retains schema version 1. Any wire,
 canonicalization, cursor, error, decimal, operation, or DTO change creates a new
 contract identifier and schema version; old receipts and sealed batches retain
 their original contract/hash labels.
+
+**2026-07-17 pre-release erratum.** Sections 5.5 and 6 correct the formula
+approval digest from a scenario/rules subset to the complete canonical 11-field
+formula create body while retaining the legacy `rule_set_sha256` and
+`formula_rule_set_sha256` wire names. Retaining contract identifier
+`ppl-offer-api-v1` and schema version 1 is permitted only because the affected
+Task 3 implementation is local and uncommitted: no formula endpoint has been
+deployed, and no formula receipt, formula approval, policy activation, or sealed
+evaluation batch exists under the former canonicalization. This bounded
+pre-release exception ends with this correction; the immutability rule above
+resumes immediately afterward.

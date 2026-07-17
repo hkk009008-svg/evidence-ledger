@@ -7,7 +7,7 @@
 > syntax for tracking.
 
 **Contract:** `ppl-offer-api-v1`, SHA-256
-`d94a603fde617ea1ad700f2c94a6b5102b5ecc98e1b2af05aa6a68026e555445`.
+`1c0f4f58632e14243f373c36abb3a78b08807cdd9dccd54eeb3cc8a16d5503a6`.
 
 **Status:** **DISPATCH BLOCKED on reviewed local GO for Tasks 1, 2, 3, and all
 four Task-5 commits, plus one accepted Gate-D disposition.** If Gate D is
@@ -140,7 +140,7 @@ import pathlib
 import re
 import sys
 
-API_SHA256 = "d94a603fde617ea1ad700f2c94a6b5102b5ecc98e1b2af05aa6a68026e555445"
+API_SHA256 = "1c0f4f58632e14243f373c36abb3a78b08807cdd9dccd54eeb3cc8a16d5503a6"
 SECTIONS = {
     "6.1 Normal command request and response": (
         "normal-command.json",

@@ -28,7 +28,7 @@ caches only static assets and a nonbusiness offline shell. The existing iOS
 client remains present and supported but receives no new PPL workflow.
 
 **Frozen contract:** `docs/domain/ppl-offer-api-v1.md`, SHA-256
-`d94a603fde617ea1ad700f2c94a6b5102b5ecc98e1b2af05aa6a68026e555445`.
+`1c0f4f58632e14243f373c36abb3a78b08807cdd9dccd54eeb3cc8a16d5503a6`.
 Every Task 1–6 plan pins that value. A mismatch blocks dispatch until the API
 and all dependent plans are deliberately reviewed together.
 

@@ -6,7 +6,7 @@
 > syntax for tracking.
 
 **Contract:** `ppl-offer-api-v1`, SHA-256
-`d94a603fde617ea1ad700f2c94a6b5102b5ecc98e1b2af05aa6a68026e555445`.
+`1c0f4f58632e14243f373c36abb3a78b08807cdd9dccd54eeb3cc8a16d5503a6`.
 
 **Status:** **AWAITING THE SINGLE GATE-D OUTCOME.** Exactly one of these terminal
 routes is lawful; no worker may choose between them:
