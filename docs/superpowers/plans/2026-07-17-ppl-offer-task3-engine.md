@@ -6,7 +6,7 @@
 > syntax for tracking.
 
 **Contract:** `ppl-offer-api-v1`, SHA-256
-`7393fdca4cb1a957c5a6ec5b1ff277a09666d42c5ee470f6535dd0c5e0e8dc34`.
+`d94a603fde617ea1ad700f2c94a6b5102b5ecc98e1b2af05aa6a68026e555445`.
 
 **Status:** **Task 3A — generic fail-closed infrastructure — is DISPATCHABLE only
 after Task 1 and Task 2 each have a reviewed GO. Task 3B — the owner-approved
@@ -14,8 +14,9 @@ formula document, private policy configuration, two-owner approvals, and pair
 activation — is BLOCKED on both Gate B and Gate C.** Task 3A ends in one
 independently reviewed local commit and MUST exclude
 `docs/domain/ppl-financial-formula-v1.md`, every owner private value/configuration,
-and every approval/activation operation. Task 3B requires a separate review,
-separate local documentation commit, and separate explicit owner authorization
+and every approval/activation operation. Task 3B requires separate reviews,
+one local formula-document commit, one immediate post-operation manual-truth
+commit, and separate explicit owner authorization
 before any private operation. Neither slice authorizes push or merge.
 
 The closed engine, concurrency controls, serializers, and synthetic tests are
@@ -31,14 +32,59 @@ that amendment changes Task 3A, authorize a separate focused plan, commit, and
 independent review; never mutate reviewed Task-3A infrastructure under Task-3B
 authority.
 
+**Task-2 pagination dependency:** Task 3A consumes the exact private functions
+`app.ppl_reference_snapshot_lock() returns void` and
+`app.ppl_reference_created_at() returns timestamptz`. Both must be VOLATILE,
+SECURITY DEFINER, fixed-path, and ungranted to `authenticated`/`anon` after the
+reviewed Task-2 migration. Task 3 must fail migration preflight if either
+signature, property, or closed ACL is absent; it must not create a substitute
+lock key or timestamp helper.
+
+Task 3A's import-vs-seal proof also consumes Task 2's production
+`import/run_import.py::_lock_ppl_reference_snapshot(conn)` order: both import
+transaction blocks call it immediately after connect and before their
+lane/root advisory lock, evidence insert, or domain work. Task 3 modifies no
+import production file; it imports those reviewed helpers only from the
+Task-3A concurrency test.
+
+**Universal writer lock order:** Task 2's `app.ppl_begin_command` acquires its
+receipt/idempotency advisory lock, resolves replay, and only for a non-replay
+command takes `app.ppl_reference_snapshot_lock()` before returning. Therefore
+every Task-3 public command has the exact order active-owner auth → receipt
+lock/replay → global reference lock → any domain row, policy, choice, or month
+lock. Task-3 private writer entry points repeat the global lock as their first
+stateful action so direct privileged synthetic/cutoff tests cannot invert the
+order. Re-acquisition in a public-wrapper transaction is intentional and
+reentrant.
+
+Writer coverage is derived from structure rather than trusted inventory prose.
+Tests derive every participating relation from the
+`app.ppl_reference_created_at()` default, scan every production SQL function
+and Python SQL source for INSERT VALUES, INSERT SELECT, CTE, UPDATE, DELETE, and
+TRUNCATE targets, and reject dynamic, unqualified, or otherwise unparseable
+mutation candidates. They then apply the auth/receipt/global/private ordering
+rules to every discovered direct or delegating writer and require the combined
+SQL/Python target set to cover the catalog-derived participant set.
+
+The fixed transaction advisory lock deliberately serializes every participating
+write and remains held until the enclosing RPC/transaction ends. This M1 cost
+is acceptable for the two-user product. Every first page is also a write to
+Task 2's private monotonic wall-clock singleton, and fails closed if a bounded
+real-clock wait cannot advance beyond its watermark; later pages take no global
+lock and retain the cursor future check against `transaction_timestamp()`.
+Singleton update bloat and serialization require revisiting the snapshot design
+before high-throughput ingestion; no later optimization may shorten or shard
+the lock/watermark without equivalent concurrency proofs and plan review.
+
 **Goal:** Store owner-approved versioned formula/risk policy, bind manual
 scenarios to exact rules, calculate only after activation, seal every input and
 result before display, and keep human decisions/bookings distinct.
 
 **Architecture:** Private `decision` tables carry immutable policy, scenario,
-and evaluation rows. Fixed definer RPCs are the only bridge to clients. Public
-sealing stamps a server cutoff and delegates to one ungranted cutoff-taking
-function. Every as-of surface has a table-specific selector. The calculation
+and evaluation rows. Fixed definer RPCs are the only bridge to clients. After
+the receipt boundary has acquired the global barrier, public sealing stamps a
+monotonic server cutoff through `app.ppl_reference_created_at()` and delegates
+to one ungranted cutoff-taking function. Every as-of surface has a table-specific selector. The calculation
 engine is fixed code that interprets only closed, immutable, versioned
 formula/risk/action rows. Owner values are operations data, never SQL
 substitutions. The engine contains no fallback formula, inferred rate, or
@@ -52,7 +98,7 @@ approve, and activate private rows.
 | Slice | Entry condition | Durable tracked result | Forbidden in this slice |
 |---|---|---|---|
 | Task 3A | Reviewed GO for both Task 1 and Task 2 | One reviewed local infrastructure commit | Formula document, owner private config/values, approval or activation calls, push/merge |
-| Task 3B | Both Gate B and Gate C recorded; Task 3A reviewed commit available | One separately reviewed local formula-document commit, followed only after separate authorization by private operations | SQL regeneration/change, private config in git, implicit activation, push/merge |
+| Task 3B | Both Gate B and Gate C recorded; Task 3A reviewed commit available | One reviewed formula-document commit; separately authorized private operations; then one immediate reviewed `docs/MANUAL.md` truth commit | SQL regeneration/change, private config in git, implicit activation, push/merge |
 
 Completing or committing Task 3A does not dispatch Task 3B. Committing Task 3B's
 formula document does not authorize private policy writes or activation. The
@@ -95,6 +141,8 @@ operation during implementation or verification.
 
 - Create and commit only after both Gates B/C:
   `docs/domain/ppl-financial-formula-v1.md`
+- Modify and commit as a separate reviewed task immediately after successful
+  private activation verification: `docs/MANUAL.md`
 - Create only under gitignored `data/`, never stage or commit:
   `data/ppl-decision-policy-owner1.json` and
   `data/ppl-decision-policy-owner2.json`
@@ -102,7 +150,10 @@ operation during implementation or verification.
   do not paste owner values, digests tied to private values, tokens, or receipts
   into tracked docs, tests, logs, or commit messages.
 
-No migration, source, test, or `ARCHITECTURE.md` edit belongs to Task 3B. If an
+No migration, source, test, or `ARCHITECTURE.md` edit belongs to Task 3B. The
+formula document and post-operation manual truth update are two distinct local
+docs commits because the latter cannot truthfully land before runtime
+activation is verified. If an
 owner ruling requires such a change, stop and return to design/API/plan review
 instead of widening Task 3B.
 
@@ -446,7 +497,9 @@ import copy
 import dataclasses
 import hashlib
 import json
+import threading
 import re
+import sys
 import time
 import uuid
 from pathlib import Path
@@ -454,8 +507,17 @@ from pathlib import Path
 import psycopg
 import pytest
 
+IMPORT_DIR = Path(__file__).resolve().parents[2] / "import"
+if str(IMPORT_DIR) not in sys.path:
+    sys.path.insert(0, str(IMPORT_DIR))
+import run_import  # noqa: E402
+
 from test_ppl_decision_policy import OWNER2, formula_body, risk_body
-from test_ppl_offer_api_contract import OWNER, add_member, auth, command, reset
+from test_ppl_offer_api_contract import (
+    OWNER, _db_dsn, _wait_for_advisory_wait,
+    add_member, auth, command, reset,
+)
+from test_ppl_offer_write_path import _choice_body, _create_vendor, _seed_refs
 
 FIXED_CONSTRAINTS = (
     "inventory_available", "timing_operationally_usable", "regulatory_approved",
@@ -646,6 +708,10 @@ def _seed_state(
     assert target_count in (1, 2)
     if target_weights is not None:
         assert len(target_weights) == target_count
+    # A previous seed deliberately returns as an authenticated owner so its
+    # caller can exercise a public RPC. Re-enter trusted fixture setup before
+    # any direct admin read/write when this helper is called again.
+    reset(db)
     channel_code = "S" + hashlib.sha256(suffix.encode("ascii")).hexdigest()[:10].upper()
     for owner in owner_ids:
         _ensure_owner(db, owner)
@@ -663,11 +729,11 @@ def _seed_state(
     ).fetchone()[0]
     slot = db.execute(
         """insert into biz.broadcast_slots(
-             broadcast_date,start_time,channel_id,product_id,tv_show_id,
+             broadcast_date,start_time,channel_id,product_id,
              commission_model,source,source_ref,entered_by)
-           values('2026-12-01','03:00',%s,%s,%s,'정률','form',%s,'합성 소유자')
+           values('2026-12-01','03:00',%s,%s,'정률','form',%s,'합성 소유자')
            returning id""",
-        (channel, product, show, f"synthetic://slot/{suffix}"),
+        (channel, product, f"synthetic://slot/{suffix}"),
     ).fetchone()[0]
     reset(db); auth(db, owner_ids[0])
     vendor = _data(_rpc(db, "create_ppl_vendor", command({
@@ -861,6 +927,139 @@ def test_synthetic_generic_engine_matrix_is_exact(db, case):
     assert {key: item[key] for key in case.expected_item} == case.expected_item
 
 
+SELECTED_OUTPUT_ACTIONS = ("TEST", "SKIP", "NEEDS_INFO", "NEGOTIATE", "BUY")
+
+
+def _selected_output_case(action: str) -> EngineCase:
+    assert action in SELECTED_OUTPUT_ACTIONS
+    return dataclasses.replace(
+        GATE_B_CASES[0],
+        name=f"selected_output_{action.lower()}",
+        risk_patch={
+            "manual_buy_allowed": action == "BUY",
+            "action_truth_table": [{
+                "precedence": 1,
+                "condition_code": "calculation_available",
+                "comparison": "is_true",
+                "threshold_source": None,
+                "action": action,
+            }],
+        },
+        expected_item={"manual_policy_action": action},
+    )
+
+
+@pytest.mark.parametrize("action", SELECTED_OUTPUT_ACTIONS)
+def test_selected_output_policy_baseline_covers_every_closed_action(db, action):
+    case = _selected_output_case(action)
+    seeded = _seed_state(
+        db, owner_ids=(OWNER, OWNER2), case=case, suffix=case.name,
+    )
+    item = _item(_seal(db, seeded), seeded.offer["offer_revision_id"])
+    assert item["manual_policy_action"] == action
+
+
+def _buy_decision_command(sealed: dict, item: dict, *, request_id=None) -> dict:
+    return command({
+        "evaluation_batch_id": sealed["evaluation_batch_id"],
+        "offer_evaluation_id": item["offer_evaluation_id"],
+        "offer_revision_id": item["offer_revision_id"],
+        "owner_action": "accept_buy",
+        "reason": "합성 BUY 전체 예약 확인",
+    }, head=sealed["evaluation_batch_id"], request_id=request_id)
+
+
+def test_allowed_buy_creates_full_booking_decision_and_event_atomically(db):
+    case = _selected_output_case("BUY")
+    seeded = _seed_state(
+        db, owner_ids=(OWNER, OWNER2), case=case, suffix="buy_full_success",
+    )
+    sealed = _seal(db, seeded)["data"]
+    item = _item({"data": sealed}, seeded.offer["offer_revision_id"])
+    assert item["manual_policy_action"] == "BUY"
+    result = _data(_rpc(
+        db, "record_ppl_owner_decision", _buy_decision_command(sealed, item),
+    ), {
+        "owner_decision_id", "evaluation_batch_id", "offer_evaluation_id",
+        "offer_revision_id", "owner_action", "booking", "lifecycle_status",
+    })
+    assert result["owner_action"] == "accept_buy"
+    assert result["booking"]["booking_mode"] == "full"
+    assert result["lifecycle_status"] == "booked"
+    reset(db)
+    assert db.execute(
+        """select d.owner_action,b.booking_mode,b.committed_amount::text,e.event_type
+             from biz.ppl_owner_decisions d
+             join biz.ppl_bookings b on b.owner_decision_id=d.id
+             join biz.ppl_choice_set_events e
+               on e.choice_set_id=b.choice_set_id
+              and e.related_offer_revision_id=d.offer_revision_id
+              and e.event_type='booked'
+            where d.id=%s""",
+        (result["owner_decision_id"],),
+    ).fetchone() == ("accept_buy", "full", item["all_in_cost"], "booked")
+
+
+def test_full_buy_booking_rolls_back_decision_booking_event_and_receipt(db):
+    case = _selected_output_case("BUY")
+    seeded = _seed_state(
+        db, owner_ids=(OWNER, OWNER2), case=case, suffix="buy_full_rollback",
+    )
+    sealed = _seal(db, seeded)["data"]
+    item = _item({"data": sealed}, seeded.offer["offer_revision_id"])
+    request_id = str(uuid.uuid4())
+    payload = _buy_decision_command(sealed, item, request_id=request_id)
+    reset(db)
+    db.execute("""
+      create function pg_temp.reject_synthetic_booked_event()
+      returns trigger language plpgsql as $$ begin
+        if new.event_type='booked' then
+          raise exception 'synthetic late full-booking failure';
+        end if;
+        return new;
+      end $$
+    """)
+    db.execute("""
+      create trigger reject_synthetic_booked_event before insert
+      on biz.ppl_choice_set_events for each row execute function
+      pg_temp.reject_synthetic_booked_event()
+    """)
+    auth(db, OWNER)
+    with pytest.raises(psycopg.errors.RaiseException) as error:
+        _rpc(db, "record_ppl_owner_decision", payload)
+    assert error.value.diag.message_primary == "PPL_INTERNAL"
+    reset(db)
+    assert db.execute(
+        """select
+             (select count(*) from biz.ppl_owner_decisions
+               where offer_evaluation_id=%s),
+             (select count(*) from biz.ppl_bookings where choice_set_id=%s),
+             (select count(*) from biz.ppl_choice_set_events
+               where choice_set_id=%s and event_type='booked'),
+             (select count(*) from app.command_receipts where request_id=%s)""",
+        (item["offer_evaluation_id"], seeded.choice["choice_set_id"],
+         seeded.choice["choice_set_id"], request_id),
+    ).fetchone() == (0, 0, 0, 0)
+
+
+def test_seal_appends_server_hashed_trust_evidence(db):
+    seeded = _seed_state(
+        db, owner_ids=(OWNER, OWNER2), case=GATE_B_CASES[0],
+        suffix="trust_hash",
+    )
+    sealed = _seal(db, seeded)["data"]
+    assert db.execute(
+        """select payload->>'evaluation_batch_id',
+                  content_sha256=encode(public.digest(payload::text,'sha256'),'hex'),
+                  chain_hash=encode(public.digest(
+                    coalesce(prev_hash,'')||content_sha256,'sha256'),'hex')
+             from trust.evidence
+            where kind='ppl_offer_evaluation'
+              and payload->>'evaluation_batch_id'=%s""",
+        (str(sealed["evaluation_batch_id"]),),
+    ).fetchone() == (str(sealed["evaluation_batch_id"]), True, True)
+
+
 def _needs_info_case(name: str) -> EngineCase:
     return dataclasses.replace(
         GATE_B_CASES[0], name=name,
@@ -882,13 +1081,23 @@ def test_missing_scenario_seals_needs_info_with_nullable_binding(db):
         db, owner_ids=(OWNER, OWNER2), case=_needs_info_case("missing_scenario"),
         suffix="missing_scenario", record_scenario=False,
     )
-    item = _item(_seal(db, seeded), seeded.offer["offer_revision_id"])
+    sealed = _seal(db, seeded)
+    item = _item(sealed, seeded.offer["offer_revision_id"])
     assert item["scenario_set_id"] is None
     assert item["manual_policy_action"] == "NEEDS_INFO"
     assert "missing_critical_term" in item["reason_codes"]
     assert [field["code"] for field in item["missing_fields"]] == [
         "missing_scenario",
     ]
+    history = _rpc(db, "get_ppl_revision_history", {
+        "schema_version": 1,
+        "entity_type": "evaluation",
+        "entity_id": sealed["data"]["evaluation_batch_id"],
+        "limit": 50,
+        "after": None,
+    })["data"]
+    assert len(history["items"]) == 1
+    assert history["items"][0]["state"] == "sealed"
 
 
 def test_missing_scenario_misconfigured_skip_policy_fails_before_any_write(db):
@@ -1130,6 +1339,153 @@ def test_two_connection_seal_receipt_race(db):
     assert results[0]["data"] == results[1]["data"]
     reset(db)
     assert db.execute("select count(*) from decision.evaluation_batches").fetchone()[0] == 1
+
+
+def test_import_global_first_order_cannot_deadlock_with_seal(db):
+    assert GATE_B_CASES
+    seeded = _seed_state(
+        db, owner_ids=(OWNER, OWNER2), case=GATE_B_CASES[0],
+        suffix="import_seal_lock_order",
+    )
+    reset(db)
+    dsn = _db_dsn(db)
+    import_conn = psycopg.connect(dsn, autocommit=False)
+    seal_pid_ready = threading.Event()
+    state = {}
+
+    # Exercise the production import helpers in their required order, then
+    # hold both the global reference lock and trust.evidence lock to make the
+    # formerly inverted path deterministic.
+    run_import._lock_ppl_reference_snapshot(import_conn)
+    run_import._lock_import_root(import_conn, "a" * 64, 2026)
+    run_import._evidence(import_conn, "import_root", {
+        "lane": "synthetic_lock_order",
+        "workbook_sha256": "a" * 64,
+        "year": 2026,
+    })
+
+    def seal():
+        with psycopg.connect(dsn, autocommit=True) as conn:
+            conn.execute("set statement_timeout='10s'")
+            auth(conn, OWNER)
+            state["seal_pid"] = conn.execute(
+                "select pg_backend_pid()"
+            ).fetchone()[0]
+            seal_pid_ready.set()
+            return _rpc(conn, "seal_ppl_offer_evaluation", seeded.seal_command)
+
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(seal)
+            assert seal_pid_ready.wait(5)
+            assert _wait_for_advisory_wait(db, state["seal_pid"])
+            with psycopg.connect(dsn, autocommit=True) as probe:
+                probe.execute("set lock_timeout='250ms'")
+                probe.execute(
+                    "select 1 from biz.ppl_choice_sets where id=%s for update",
+                    (seeded.choice["choice_set_id"],),
+                ).fetchone()
+            import_conn.commit()
+            sealed = pending.result(timeout=10)
+    finally:
+        import_conn.rollback()
+        import_conn.close()
+    assert sealed["data"]["evaluation_batch_id"] is not None
+
+
+def test_seal_and_booking_wait_on_global_before_choice_lock_and_do_not_deadlock(db):
+    assert GATE_C_CASES
+    seeded = _seed_state(
+        db, owner_ids=(OWNER, OWNER2), case=GATE_C_CASES[0], suffix="lock_order",
+    )
+    sealed = _seal(db, seeded)["data"]
+    item = sealed["items"][0]
+    assert sealed["evaluation_batch_id"] is not None
+    assert item["manual_policy_action"] == "TEST"
+    reset(db)
+    assert db.execute(
+        "select evaluation_batch_id,offer_revision_id "
+        "from decision.offer_evaluations where id=%s",
+        (item["offer_evaluation_id"],),
+    ).fetchone() == (
+        sealed["evaluation_batch_id"], item["offer_revision_id"],
+    )
+    booking_command = command({
+        "evaluation_batch_id": sealed["evaluation_batch_id"],
+        "offer_evaluation_id": item["offer_evaluation_id"],
+        "offer_revision_id": item["offer_revision_id"],
+        "owner_action": "accept_test",
+        "reason": "합성 봉인 예약 잠금 순서",
+    }, head=sealed["evaluation_batch_id"])
+    seal_command = copy.deepcopy(seeded.seal_command)
+    seal_command["request_id"] = str(uuid.uuid4())
+    reset(db)
+    dsn = f"postgresql://postgres:postgres@127.0.0.1:54322/{db.info.dbname}"
+    blocker = psycopg.connect(dsn, autocommit=False)
+    blocker.execute("select app.ppl_reference_snapshot_lock()")
+    ready = [threading.Event(), threading.Event()]
+    pids = [None, None]
+
+    def run(index, operation, payload):
+        try:
+            with psycopg.connect(dsn, autocommit=True) as connection:
+                connection.execute("set lock_timeout='10s'")
+                connection.execute("set statement_timeout='15s'")
+                auth(connection, OWNER)
+                pids[index] = connection.execute(
+                    "select pg_backend_pid()"
+                ).fetchone()[0]
+                ready[index].set()
+                return ("ok", operation, _rpc(connection, operation, payload))
+        except psycopg.Error as error:
+            return ("error", operation, error.sqlstate, error.diag.message_primary)
+
+    def waits_on_advisory(pid):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            waiting = db.execute(
+                "select wait_event_type='Lock' and wait_event='advisory' "
+                "from pg_stat_activity where pid=%s", (pid,),
+            ).fetchone()
+            if waiting and waiting[0]:
+                return True
+            time.sleep(0.01)
+        return False
+
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [
+                executor.submit(
+                    run, 0, "seal_ppl_offer_evaluation", seal_command,
+                ),
+                executor.submit(
+                    run, 1, "record_ppl_owner_decision", booking_command,
+                ),
+            ]
+            try:
+                assert all(event.wait(5) for event in ready)
+                assert all(waits_on_advisory(pid) for pid in pids)
+                with psycopg.connect(dsn, autocommit=True) as probe:
+                    probe.execute("set lock_timeout='250ms'")
+                    probe.execute(
+                        "select 1 from biz.ppl_choice_sets where id=%s for update",
+                        (seeded.choice["choice_set_id"],),
+                    ).fetchone()
+            finally:
+                blocker.commit()
+            outcomes = [future.result(timeout=17) for future in futures]
+    finally:
+        blocker.rollback()
+        blocker.close()
+    assert any(outcome[0] == "ok" for outcome in outcomes), outcomes
+    assert not any(
+        outcome[0] == "error" and outcome[2] in {"40P01", "55P03", "57014"}
+        for outcome in outcomes
+    ), outcomes
+    assert all(
+        outcome[0] == "ok" or outcome[3].startswith("PPL_")
+        for outcome in outcomes
+    ), outcomes
 
 
 def test_distinct_choice_booking_budget_race(db):
@@ -1432,19 +1788,30 @@ def test_public_authorization_errors_are_not_remapped_before_parsing(db):
 ```python
 from __future__ import annotations
 
+import concurrent.futures
 import copy
 import dataclasses
 import hashlib
 import json
+import threading
+from pathlib import Path
 
 import psycopg
 import pytest
 
 from test_ppl_decision_policy import OWNER2, formula_body, risk_body
-from test_ppl_offer_api_contract import OWNER, auth, command, reset
+from test_ppl_offer_api_contract import (
+    OWNER, _db_dsn, _noncanonical_base64url_alias,
+    _wait_for_advisory_wait, add_member, auth, command, reset,
+)
 from test_ppl_offer_evaluation import (
     GATE_B_CASES, SeededOffer, _data, _rpc, _seed_state,
 )
+from test_ppl_offer_domain import (
+    _participating_relations, _production_function_participant_mutations,
+    _production_python_participant_mutations,
+)
+from test_ppl_offer_write_path import _choice_body, _create_vendor, _seed_refs
 
 GOLDEN_SNAPSHOT_TEXT = (
     '{"offers": [{"fixture": "offer"}], "vendor": {"fixture": "vendor"}, '
@@ -1501,13 +1868,11 @@ class CutoffFixture:
     vendor_revision_id: int
     scenario_set_id: int
     slot_id: int
-    broadcast_result_id: int
     t0_booking_amount: int
     successor_vendor_revision_id: int
     successor_choice_revision_id: int
     successor_offer_revision_id: int
     successor_policy_activation_id: int
-    successor_broadcast_result_id: int
 
 
 def _record_successor_offer(db, seeded: SeededOffer) -> dict:
@@ -1525,7 +1890,8 @@ def _record_successor_offer(db, seeded: SeededOffer) -> dict:
         "mode": "revise", "choice_set_id": seeded.choice["choice_set_id"],
         "option_id": old["option_id"], "offer_revision_id": old["offer_revision_id"],
         "option_key": row[0], "quote_expiry": row[1].isoformat(),
-        "source_quoted_amount": str(row[2]), "quoted_base_amount": str(row[3] + 1),
+        "source_quoted_amount": str(row[2] + 1),
+        "quoted_base_amount": str(row[3] + 1),
         "quote_vat_basis": row[4], "quoted_vat_amount": str(row[5]),
         "nonrecoverable_vat_amount": str(row[6]), "agency_fee": str(row[7]),
         "production_cost": str(row[8]), "other_cost": str(row[9]),
@@ -1574,6 +1940,62 @@ def _record_successor_offer(db, seeded: SeededOffer) -> dict:
             "choice_set_id", "option_id", "offer_revision_id", "revision_no", "state",
             "deliverable_ids", "constraint_fact_ids",
         })
+
+
+def test_public_seal_waits_for_preexisting_writer_and_uses_post_lock_cutoff(db):
+    assert GATE_B_CASES
+    seeded = _seed_state(
+        db, owner_ids=(OWNER, OWNER2), case=GATE_B_CASES[0],
+        suffix="seal_barrier",
+    )
+    reset(db)
+    writer_ready = threading.Event()
+    release_writer = threading.Event()
+    sealer_pid_ready = threading.Event()
+    state = {}
+
+    def writer():
+        with psycopg.connect(_db_dsn(db), autocommit=False) as connection:
+            auth(connection, OWNER)
+            successor = _record_successor_offer(connection, seeded)
+            writer_ready.set()
+            assert release_writer.wait(5)
+            connection.commit()
+            return successor
+
+    def seal():
+        with psycopg.connect(_db_dsn(db), autocommit=True) as connection:
+            auth(connection, OWNER)
+            state["sealer_pid"] = connection.execute(
+                "select pg_backend_pid()"
+            ).fetchone()[0]
+            sealer_pid_ready.set()
+            return _rpc(
+                connection, "seal_ppl_offer_evaluation", seeded.seal_command,
+            )["data"]
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        pending_writer = pool.submit(writer)
+        assert writer_ready.wait(5)
+        pending_seal = pool.submit(seal)
+        assert sealer_pid_ready.wait(5)
+        try:
+            assert _wait_for_advisory_wait(db, state["sealer_pid"])
+        finally:
+            release_writer.set()
+        successor = pending_writer.result(timeout=5)
+        sealed = pending_seal.result(timeout=5)
+
+    assert successor["offer_revision_id"] in {
+        item["offer_revision_id"] for item in sealed["items"]
+    }
+    assert db.execute(
+        """select r.created_at<b.decision_cutoff_at
+             from biz.ppl_offer_revisions r
+             join decision.evaluation_batches b on b.id=%s
+            where r.id=%s""",
+        (sealed["evaluation_batch_id"], successor["offer_revision_id"]),
+    ).fetchone() == (True,)
 
 
 def _record_vendor_successor(db, seeded: SeededOffer) -> tuple[int, int, int]:
@@ -1715,13 +2137,6 @@ def build_cutoff_fixture(db) -> CutoffFixture:
         (seeded.offer["offer_revision_id"], seeded.formula["formula_version_id"]),
     ).fetchone()[0]
     reset(db)
-    broadcast_result_id = db.execute(
-        """insert into biz.broadcast_results(
-             slot_id,stage,gross_amount,net_amount,reason,source,source_ref,entered_by)
-           values(%s,'settled',1200,1000,'합성 t0 결과','form',
-                  'synthetic://result/cutoff-t0','합성 소유자') returning id""",
-        (slot_id,),
-    ).fetchone()[0]
     cutoff = db.execute("select clock_timestamp()").fetchone()[0]
     first_seal = db.execute(
         "select decision._seal_ppl_offer_evaluation_at(%s,%s,%s,%s)",
@@ -1787,26 +2202,16 @@ def build_cutoff_fixture(db) -> CutoffFixture:
         _record_vendor_successor(db, seeded)
     assert original_vendor_revision_id == vendor_revision_id
     successor_policy_activation_id = _activate_policy_successor(db, seeded)
-    successor_broadcast_result_id = db.execute(
-        """insert into biz.broadcast_results(
-             slot_id,stage,gross_amount,net_amount,supersedes_id,reason,
-             source,source_ref,entered_by)
-           values(%s,'settled',1300,1100,%s,'합성 t2 정정','form',
-                  'synthetic://result/cutoff-t2','합성 소유자') returning id""",
-        (slot_id, broadcast_result_id),
-    ).fetchone()[0]
     assert successor_scenario["offer_revision_id"] == successor["offer_revision_id"]
     return CutoffFixture(
         seeded=seeded, cutoff=cutoff, original_snapshot_text=snapshot_text,
         original_snapshot_sha256=snapshot_hash, vendor_id=vendor_id,
         vendor_revision_id=vendor_revision_id, scenario_set_id=scenario_set_id,
-        slot_id=slot_id, broadcast_result_id=broadcast_result_id,
-        t0_booking_amount=400,
+        slot_id=slot_id, t0_booking_amount=400,
         successor_vendor_revision_id=successor_vendor_revision_id,
         successor_choice_revision_id=successor_choice_revision_id,
         successor_offer_revision_id=successor["offer_revision_id"],
         successor_policy_activation_id=successor_policy_activation_id,
-        successor_broadcast_result_id=successor_broadcast_result_id,
     )
 
 
@@ -1833,10 +2238,6 @@ def test_fixed_cutoff_reselects_t0_and_reproduces_snapshot(db):
     assert db.execute(
         "select id from decision.policy_activation_as_of(%s)", (fixture.cutoff,)
     ).fetchone()[0] == fixture.seeded.activation["policy_activation_id"]
-    assert db.execute(
-        "select id from decision.broadcast_result_as_of(%s,%s)",
-        (fixture.slot_id, fixture.cutoff),
-    ).fetchone()[0] == fixture.broadcast_result_id
     assert db.execute(
         "select * from decision.booking_spend_as_of(%s,'Asia/Seoul',%s)",
         (fixture.seeded.choice["choice_set_id"], fixture.cutoff),
@@ -1866,7 +2267,6 @@ def test_fixed_cutoff_reselects_t0_and_reproduces_snapshot(db):
         fixture.seeded.choice["choice_set_revision_id"]
     assert fixture.successor_policy_activation_id != \
         fixture.seeded.activation["policy_activation_id"]
-    assert fixture.successor_broadcast_result_id != fixture.broadcast_result_id
 
 
 def test_public_wrapper_rejects_caller_supplied_cutoff(db):
@@ -1923,6 +2323,379 @@ def _encode_test_cursor(
     ).fetchone()[0]
 
 
+def _create_choice(conn, refs, vendor_id, key):
+    return _rpc(conn, "create_ppl_choice_set", command(
+        _choice_body(refs, vendor_id, key=key),
+    ))["data"]
+
+
+def test_choice_card_first_page_waits_for_and_includes_whole_preexisting_writer(db):
+    add_member(db, OWNER)
+    auth(db, OWNER)
+    refs = _seed_refs(db)
+    vendor = _create_vendor(db, key="page_preexisting_vendor")
+    reset(db)
+    writer_ready = threading.Event()
+    release_writer = threading.Event()
+    reader_pid_ready = threading.Event()
+    state = {}
+
+    def writer():
+        with psycopg.connect(_db_dsn(db), autocommit=False) as conn:
+            auth(conn, OWNER)
+            choice = _create_choice(
+                conn, refs, vendor["vendor_id"], "page_preexisting_choice",
+            )
+            writer_ready.set()
+            assert release_writer.wait(5)
+            conn.commit()
+            return choice
+
+    def first_page():
+        with psycopg.connect(_db_dsn(db), autocommit=True) as conn:
+            auth(conn, OWNER)
+            state["reader_pid"] = conn.execute(
+                "select pg_backend_pid()"
+            ).fetchone()[0]
+            reader_pid_ready.set()
+            return _rpc(conn, "list_ppl_choice_set_cards", {
+                "schema_version": 1, "statuses": None,
+                "limit": 50, "after": None,
+            })["data"]
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        pending_writer = pool.submit(writer)
+        assert writer_ready.wait(5)
+        pending_reader = pool.submit(first_page)
+        assert reader_pid_ready.wait(5)
+        try:
+            assert _wait_for_advisory_wait(db, state["reader_pid"])
+        finally:
+            release_writer.set()
+        choice = pending_writer.result(timeout=5)
+        page = pending_reader.result(timeout=5)
+
+    card = next(
+        item for item in page["items"]
+        if item["choice_set_id"] == choice["choice_set_id"]
+    )
+    assert card["choice_set_revision_id"] == choice["choice_set_revision_id"]
+    assert db.execute(
+        "select created_at<=%s::timestamptz from biz.ppl_choice_set_revisions "
+        "where id=%s",
+        (page["snapshot_at"], choice["choice_set_revision_id"]),
+    ).fetchone() == (True,)
+
+
+def test_choice_card_later_page_never_takes_global_and_excludes_later_writer(db):
+    add_member(db, OWNER)
+    auth(db, OWNER)
+    refs = _seed_refs(db)
+    vendor = _create_vendor(db, key="page_during_vendor")
+    for index in range(3):
+        _create_choice(db, refs, vendor["vendor_id"], f"page_existing_{index}")
+    reset(db)
+    page_ready = threading.Event()
+    release_page = threading.Event()
+    writer_pid_ready = threading.Event()
+    writer_inserted = threading.Event()
+    release_writer = threading.Event()
+    state = {}
+
+    def hold_first_page_transaction():
+        with psycopg.connect(_db_dsn(db), autocommit=False) as conn:
+            auth(conn, OWNER)
+            page = _rpc(conn, "list_ppl_choice_set_cards", {
+                "schema_version": 1, "statuses": None,
+                "limit": 1, "after": None,
+            })["data"]
+            page_ready.set()
+            assert release_page.wait(5)
+            conn.commit()
+            return page
+
+    def writer():
+        with psycopg.connect(_db_dsn(db), autocommit=False) as conn:
+            auth(conn, OWNER)
+            state["writer_pid"] = conn.execute(
+                "select pg_backend_pid()"
+            ).fetchone()[0]
+            writer_pid_ready.set()
+            choice = _create_choice(
+                conn, refs, vendor["vendor_id"], "page_during_choice",
+            )
+            writer_inserted.set()
+            assert release_writer.wait(5)
+            conn.commit()
+            return choice
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        pending_page = pool.submit(hold_first_page_transaction)
+        assert page_ready.wait(5)
+        pending_writer = pool.submit(writer)
+        assert writer_pid_ready.wait(5)
+        try:
+            assert _wait_for_advisory_wait(db, state["writer_pid"])
+            release_page.set()
+            first = pending_page.result(timeout=5)
+            assert first["next_cursor"] is not None
+            assert writer_inserted.wait(5)
+
+            request = {
+                "schema_version": 1, "statuses": None, "limit": 1,
+                "after": first["next_cursor"],
+            }
+            with psycopg.connect(_db_dsn(db), autocommit=True) as later_conn:
+                later_conn.execute("set statement_timeout='2s'")
+                auth(later_conn, OWNER)
+                while_writer_holds_global = _rpc(
+                    later_conn, "list_ppl_choice_set_cards", request,
+                )["data"]
+        finally:
+            release_page.set()
+            release_writer.set()
+        choice = pending_writer.result(timeout=5)
+
+    with psycopg.connect(_db_dsn(db), autocommit=True) as after_conn:
+        auth(after_conn, OWNER)
+        after_commit = _rpc(
+            after_conn, "list_ppl_choice_set_cards", request,
+        )["data"]
+    assert after_commit == while_writer_holds_global
+    assert choice["choice_set_id"] not in {
+        item["choice_set_id"] for item in after_commit["items"]
+    }
+    assert db.execute(
+        "select created_at>%s::timestamptz from biz.ppl_choice_set_revisions "
+        "where id=%s",
+        (first["snapshot_at"], choice["choice_set_revision_id"]),
+    ).fetchone() == (True,)
+
+
+def test_task3_paged_surfaces_are_volatile_and_defaults_share_task2_stamp(db):
+    functions = db.execute(
+        """select n.nspname,p.proname,p.provolatile
+             from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+            where (n.nspname,p.proname) in (
+              ('decision','_ppl_page_context'),
+              ('biz','get_ppl_scenario_requirements'),
+              ('biz','list_ppl_choice_set_cards'),
+              ('biz','get_ppl_offer_comparison'),
+              ('biz','get_ppl_offer_evidence'),
+              ('biz','get_ppl_revision_history'))
+            order by 1,2"""
+    ).fetchall()
+    assert functions == [
+        ("biz", "get_ppl_offer_comparison", "v"),
+        ("biz", "get_ppl_offer_evidence", "v"),
+        ("biz", "get_ppl_revision_history", "v"),
+        ("biz", "get_ppl_scenario_requirements", "v"),
+        ("biz", "list_ppl_choice_set_cards", "v"),
+        ("decision", "_ppl_page_context", "v"),
+    ]
+    expected = {
+        ("decision", "formula_versions", "created_at"),
+        ("decision", "formula_commission_rules", "created_at"),
+        ("decision", "formula_approvals", "approved_at"),
+        ("decision", "risk_policies", "created_at"),
+        ("decision", "risk_action_rules", "created_at"),
+        ("decision", "risk_policy_approvals", "approved_at"),
+        ("decision", "policy_pair_activation_events", "activated_at"),
+        ("decision", "initial_format_rulings", "approved_at"),
+        ("decision", "manual_scenario_sets", "created_at"),
+        ("decision", "manual_scenario_baselines", "created_at"),
+        ("decision", "manual_scenario_values", "created_at"),
+        ("decision", "evaluation_batches", "created_at"),
+        ("decision", "offer_evaluations", "created_at"),
+        ("decision", "evaluation_evidence_items", "created_at"),
+        ("decision", "evaluation_evidence_items", "confirmed_at"),
+        ("biz", "ppl_owner_decisions", "created_at"),
+        ("biz", "ppl_bookings", "booked_at"),
+    }
+    rows = db.execute(
+        """select n.nspname,c.relname,a.attname,
+                  pg_get_expr(d.adbin,d.adrelid)
+             from pg_attrdef d join pg_attribute a
+               on a.attrelid=d.adrelid and a.attnum=d.adnum
+             join pg_class c on c.oid=d.adrelid
+             join pg_namespace n on n.oid=c.relnamespace
+            where a.attname in (
+              'created_at','confirmed_at','approved_at','activated_at','booked_at')
+              and ((n.nspname='decision' and c.relname=any(%s)) or
+                   (n.nspname='biz' and c.relname=any(%s)))""",
+        ([table for schema, table, _ in expected if schema == "decision"],
+         [table for schema, table, _ in expected if schema == "biz"]),
+    ).fetchall()
+    assert {(schema, table, column) for schema, table, column, _ in rows} == expected
+    assert all(default == "app.ppl_reference_created_at()" for *_, default in rows)
+    helper_acl = db.execute(
+        """select p.proname,p.provolatile,p.prosecdef,
+                  p.prorettype::regtype::text,p.proconfig,
+                  has_function_privilege('authenticated',p.oid,'EXECUTE'),
+                  has_function_privilege('anon',p.oid,'EXECUTE')
+             from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+            where n.nspname='app' and p.proname in
+              ('ppl_reference_snapshot_lock','ppl_reference_created_at')
+            order by p.proname"""
+    ).fetchall()
+    assert helper_acl == [
+        ("ppl_reference_created_at", "v", True,
+         "timestamp with time zone",
+         ["search_path=app, pg_catalog, pg_temp"], False, False),
+        ("ppl_reference_snapshot_lock", "v", True, "void",
+         ["search_path=pg_catalog, pg_temp"], False, False),
+    ]
+    page_definition = db.execute(
+        "select pg_get_functiondef("
+        "'decision._ppl_page_context(jsonb,text,jsonb)'::regprocedure)"
+    ).fetchone()[0].lower()
+    first_start = page_definition.index("if after_value is null then")
+    first_end = page_definition.index("end if;", first_start)
+    first_branch = page_definition[first_start:first_end]
+    later_branch = page_definition[first_end:]
+    assert "ppl_reference_created_at()" in first_branch
+    assert "clock_timestamp()" not in first_branch
+    assert "ppl_reference_created_at()" not in later_branch
+    assert "ppl_reference_snapshot_lock()" not in later_branch
+    assert "_ppl_cursor_decode" in later_branch
+    booking_definition = db.execute(
+        "select pg_get_functiondef("
+        "'decision._assert_ppl_booking_budget(bigint,bigint,bigint,bigint,text)'"
+        "::regprocedure)"
+    ).fetchone()[0].lower()
+    assert "check_stamp:=app.ppl_reference_created_at()" in \
+        booking_definition.replace(" ", "")
+    seal_definition = db.execute(
+        "select pg_get_functiondef("
+        "'biz.seal_ppl_offer_evaluation(jsonb)'::regprocedure)"
+    ).fetchone()[0].lower()
+    assert (
+        seal_definition.index("ppl_begin_command(")
+        < seal_definition.index("app.ppl_reference_created_at()")
+        < seal_definition.index("_seal_ppl_offer_evaluation_at(")
+    )
+    assert "cutoff:=app.ppl_reference_created_at()" in \
+        seal_definition.replace(" ", "").replace("\n", "")
+    assert "transaction_timestamp()" not in seal_definition
+
+
+def test_every_participating_writer_is_discovered_and_lock_ordered(db):
+    begin_definition = db.execute(
+        "select pg_get_functiondef('app.ppl_begin_command(jsonb,text)'::regprocedure)"
+    ).fetchone()[0].lower()
+    assert (
+        begin_definition.index("pg_advisory_xact_lock")
+        < begin_definition.index("from app.command_receipts")
+        < begin_definition.index("c.replay_response", begin_definition.index(
+            "from app.command_receipts"
+        ))
+        < begin_definition.index("ppl_reference_snapshot_lock()")
+        < begin_definition.rindex("return c")
+    )
+    assert "if c.replay_response is null" in begin_definition
+
+    participants, discovered, metadata = \
+        _production_function_participant_mutations(db)
+    python_discovered, _ = _production_python_participant_mutations(
+        Path(__file__).resolve().parents[2], participants
+    )
+    sql_targets = set().union(*discovered.values()) if discovered else set()
+    python_targets = set().union(*python_discovered.values()) \
+        if python_discovered else set()
+    assert participants == sql_targets | python_targets
+
+    explicit_evidence_confirmation_inserts = 0
+    for signature, details in metadata.items():
+        for mutation in details["mutations"]:
+            assert mutation["verb"] == "insert into"
+            stamps = {
+                "created_at", "confirmed_at", "approved_at",
+                "activated_at", "booked_at",
+            } & mutation["columns"]
+            if mutation["relation"] == ("biz", "ppl_bookings"):
+                assert stamps == {"booked_at"}
+            elif mutation["relation"] == (
+                    "decision", "evaluation_evidence_items") and \
+                    "confirmed_at" in mutation["columns"]:
+                assert stamps == {"confirmed_at"}
+                fragment = details["source"][
+                    mutation["offset"]:
+                ].split(";", 1)[0].replace(" ", "").replace("\n", "")
+                assert "'ledger'" in fragment
+                assert "false,null" in fragment
+                explicit_evidence_confirmation_inserts += 1
+            else:
+                assert stamps == set()
+    assert explicit_evidence_confirmation_inserts == 2
+
+    all_functions = db.execute(
+        """select p.oid::regprocedure::text,p.prosrc,
+                  has_function_privilege('authenticated',p.oid,'EXECUTE')
+             from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+            where n.nspname in ('app','biz','decision') and p.prokind='f'"""
+    ).fetchall()
+    direct_names = {
+        signature.split("(", 1)[0].split(".", 1)[1]: signature
+        for signature in discovered
+    }
+    writer_entries = {
+        signature: (
+            details["source"], details["authenticated_execute"],
+            min(item["offset"] for item in details["mutations"]),
+        )
+        for signature, details in metadata.items()
+    }
+    for signature, source, authenticated_execute in all_functions:
+        lowered = source.lower()
+        call_offsets = [
+            lowered.find(f"{name}(") for name in direct_names
+            if signature != direct_names[name] and f"{name}(" in lowered
+        ]
+        if call_offsets and signature not in writer_entries:
+            writer_entries[signature] = (
+                lowered, authenticated_execute, min(call_offsets),
+            )
+
+    for signature, (source, authenticated_execute, first_write) in writer_entries.items():
+        if authenticated_execute:
+            auth_at = source.index("require_active_owner()")
+            begin_at = source.index("ppl_begin_command(")
+            replay_guard_at = source.index("replay_response is not null", begin_at)
+            replay_return_at = source.index(
+                "return c.replay_response", replay_guard_at
+            )
+            assert auth_at < begin_at < replay_guard_at < replay_return_at < first_write
+        else:
+            assert source.index("ppl_reference_snapshot_lock()") < first_write
+
+
+def test_task3_cursor_rejects_noncanonical_base64url_pad_bits(db):
+    add_member(db, OWNER)
+    filters = {"statuses": None}
+    snapshot = db.execute(
+        "select clock_timestamp()-interval '1 second'"
+    ).fetchone()[0]
+    canonical = None
+    for last_id in range(1, 100):
+        candidate = _encode_test_cursor(
+            db, "list_ppl_choice_set_cards", filters,
+            snapshot, snapshot, last_id,
+        )
+        if len(candidate.split(".")[1]) % 4 in (2, 3):
+            canonical = candidate
+            break
+    assert canonical is not None
+    prefix, encoded, digest_hex = canonical.split(".")
+    alias = _noncanonical_base64url_alias(encoded)
+    auth(db, OWNER)
+    with pytest.raises(psycopg.errors.RaiseException) as exc:
+        _rpc(db, "list_ppl_choice_set_cards", {
+            "schema_version": 1, "statuses": None, "limit": 1,
+            "after": f"{prefix}.{alias}.{digest_hex}",
+        })
+    assert "PPL_INVALID_CURSOR" in str(exc.value)
+
+
 def test_comparison_and_history_staleness_are_frozen_at_cursor_snapshot(db):
     assert GATE_B_CASES
     case = dataclasses.replace(GATE_B_CASES[0], formula_patch={})
@@ -1931,6 +2704,7 @@ def test_comparison_and_history_staleness_are_frozen_at_cursor_snapshot(db):
         suffix="read_stale_pages",
     )
     sealed = _rpc(db, "seal_ppl_offer_evaluation", seeded.seal_command)["data"]
+    assert sealed["items"][0]["scenario_set_id"] is not None
     batch_id = sealed["evaluation_batch_id"]
     comparison_request = {
         "schema_version": 1, "evaluation_batch_id": batch_id,
@@ -2008,7 +2782,7 @@ def test_ppl_offer_task3_function_and_private_relation_acl_is_closed(db):
         "vendor_revision_as_of", "choice_revision_as_of",
         "offer_revision_as_of", "scenario_set_as_of",
         "policy_activation_as_of", "approved_policy_activation_as_of",
-        "broadcast_result_as_of", "sorted_unique_text_array",
+        "sorted_unique_text_array",
         "booking_spend_as_of", "enforce_evaluation_batch_scope",
         "enforce_offer_evaluation_scope", "enforce_owner_decision_scope",
         "enforce_booking_scope", "_ppl_round", "_ppl_select_action",
@@ -2173,15 +2947,48 @@ Do not proceed on a test syntax/fixture failure.
 
 - [ ] Migration 005 starts exactly:
 
+Every immutable Task-3 timestamp that can participate in an as-of selector or
+paged projection—including `decision.evaluation_evidence_items.created_at`—uses
+`default app.ppl_reference_created_at()`. Fixed public wrappers and private
+production INSERTs use those defaults. Booking is the sole production INSERT
+that supplies an explicit participating timestamp: its budget helper already
+holds the same reference lock, obtains `booked_at` from
+`app.ppl_reference_created_at()`, derives `business_month` from that exact
+value, and passes both atomically. Any other explicit timestamp is allowed only
+to a trusted administrator for synthetic fixtures or a
+separately reviewed repair; that bypass does not participate in the pagination
+guarantee.
+
 ```sql
 do $$
 declare helper regprocedure:=to_regprocedure(
   'app.ppl_rethrow_or_redact(text,text,text,text,text,text)');
+        snapshot_lock regprocedure:=to_regprocedure(
+  'app.ppl_reference_snapshot_lock()');
+        created_stamp regprocedure:=to_regprocedure(
+  'app.ppl_reference_created_at()');
 begin
   if helper is null or
      has_function_privilege('authenticated',helper::oid,'EXECUTE') or
      has_function_privilege('anon',helper::oid,'EXECUTE') then
     raise exception 'Task-2 private PPL error boundary is absent or exposed';
+  end if;
+  if snapshot_lock is null or created_stamp is null or
+     not exists(
+       select 1 from pg_proc p where p.oid=snapshot_lock::oid
+        and p.provolatile='v' and p.prosecdef
+        and p.prorettype::regtype::text='void'
+        and p.proconfig=array['search_path=pg_catalog, pg_temp']) or
+     not exists(
+       select 1 from pg_proc p where p.oid=created_stamp::oid
+        and p.provolatile='v' and p.prosecdef
+        and p.prorettype::regtype::text='timestamp with time zone'
+        and p.proconfig=array['search_path=app, pg_catalog, pg_temp']) or
+     has_function_privilege('authenticated',snapshot_lock::oid,'EXECUTE') or
+     has_function_privilege('anon',snapshot_lock::oid,'EXECUTE') or
+     has_function_privilege('authenticated',created_stamp::oid,'EXECUTE') or
+     has_function_privilege('anon',created_stamp::oid,'EXECUTE') then
+    raise exception 'Task-2 reference snapshot helpers are absent, mutable in contract, or exposed';
   end if;
 end $$;
 
@@ -2202,7 +3009,7 @@ create table decision.formula_versions (
   scenario_input_scale smallint not null,
   owner_ruling_ref text not null,
   created_by uuid not null,
-  created_at timestamptz not null default transaction_timestamp(),
+  created_at timestamptz not null default app.ppl_reference_created_at(),
   constraint formula_label_check check(version_label~'^[a-z][a-z0-9_-]{0,63}$'),
   constraint formula_doc_hash_check check(formula_doc_sha256~'^[0-9a-f]{64}$'),
   constraint formula_rule_set_hash_check check(rule_set_sha256~'^[0-9a-f]{64}$'),
@@ -2237,7 +3044,7 @@ create table decision.formula_commission_rules (
   final_money_scale smallint not null,
   threshold_basis text not null,
   break_even_unit_rounding text not null,
-  created_at timestamptz not null default transaction_timestamp(),
+  created_at timestamptz not null default app.ppl_reference_created_at(),
   constraint formula_rule_key_check check(rule_key~'^[a-z][a-z0-9_-]{0,63}$'),
   constraint formula_rule_unique unique(formula_version_id,rule_key),
   constraint formula_rule_model_unique unique(formula_version_id,commission_model),
@@ -2270,7 +3077,7 @@ create table decision.formula_approvals (
   rule_set_sha256 text not null,
   approved_by uuid not null,
   approval_reason text not null,
-  approved_at timestamptz not null default transaction_timestamp(),
+  approved_at timestamptz not null default app.ppl_reference_created_at(),
   constraint formula_approval_unique unique(formula_version_id,approved_by),
   constraint formula_approval_hash_check check(rule_set_sha256~'^[0-9a-f]{64}$')
 );
@@ -2291,7 +3098,7 @@ create table decision.risk_policies (
   policy_sha256 text not null,
   owner_ruling_ref text not null,
   created_by uuid not null,
-  created_at timestamptz not null default transaction_timestamp(),
+  created_at timestamptz not null default app.ppl_reference_created_at(),
   constraint risk_label_check check(version_label~'^[a-z][a-z0-9_-]{0,63}$'),
   constraint risk_metadata_check check(
     business_timezone=btrim(business_timezone) and
@@ -2319,7 +3126,7 @@ create table decision.risk_action_rules (
   comparison text not null,
   threshold_source text,
   action text not null,
-  created_at timestamptz not null default transaction_timestamp(),
+  created_at timestamptz not null default app.ppl_reference_created_at(),
   constraint risk_action_precedence_check check(precedence between 1 and 50),
   constraint risk_action_condition_check
     check(condition_code~'^[a-z][a-z0-9_-]{0,63}$'),
@@ -2340,7 +3147,7 @@ create table decision.risk_policy_approvals (
   policy_sha256 text not null,
   approved_by uuid not null,
   approval_reason text not null,
-  approved_at timestamptz not null default transaction_timestamp(),
+  approved_at timestamptz not null default app.ppl_reference_created_at(),
   constraint risk_approval_unique unique(risk_policy_id,approved_by),
   constraint risk_approval_hash_check check(policy_sha256~'^[0-9a-f]{64}$')
 );
@@ -2354,7 +3161,7 @@ create table decision.policy_pair_activation_events (
   risk_policy_sha256 text not null,
   activation_reason text not null,
   activated_by uuid not null,
-  activated_at timestamptz not null default transaction_timestamp(),
+  activated_at timestamptz not null default app.ppl_reference_created_at(),
   constraint policy_activation_formula_hash_check
     check(formula_rule_set_sha256~'^[0-9a-f]{64}$'),
   constraint policy_activation_risk_hash_check
@@ -2375,7 +3182,7 @@ create table decision.initial_format_rulings (
   ruling_sha256 text not null,
   ruling_ref text not null,
   approved_by uuid not null,
-  approved_at timestamptz not null default transaction_timestamp(),
+  approved_at timestamptz not null default app.ppl_reference_created_at(),
   constraint initial_format_status_check
     check(format_status in ('manual_only','manual_csv_xlsx')),
   constraint initial_format_hash_check
@@ -2394,7 +3201,7 @@ create table decision.manual_scenario_sets (
   uncertainty_rationale text not null,
   confirmation_reason text not null,
   created_by uuid not null,
-  created_at timestamptz not null default transaction_timestamp(),
+  created_at timestamptz not null default app.ppl_reference_created_at(),
   constraint scenario_mode_check check(scenario_mode in
     ('target_lines','direct_campaign_contribution')),
   constraint scenario_offer_formula_unique
@@ -2417,7 +3224,7 @@ create table decision.manual_scenario_baselines (
   unit_code text not null,
   source_ref text not null,
   assumption_rationale text not null,
-  created_at timestamptz not null default transaction_timestamp(),
+  created_at timestamptz not null default app.ppl_reference_created_at(),
   constraint scenario_baseline_unique unique(scenario_set_id,client_ref),
   constraint scenario_baseline_ref_check
     check(client_ref~'^[a-z][a-z0-9_-]{0,63}$'),
@@ -2445,7 +3252,7 @@ create table decision.manual_scenario_values (
   baseline_id bigint not null references decision.manual_scenario_baselines(id) on delete restrict,
   scenario text not null,
   value numeric(30,12) not null,
-  created_at timestamptz not null default transaction_timestamp(),
+  created_at timestamptz not null default app.ppl_reference_created_at(),
   constraint scenario_value_kind_check check(scenario in ('downside','base','upside')),
   constraint scenario_value_unique unique(baseline_id,scenario)
 );
@@ -3213,6 +4020,7 @@ declare choice_revision_id bigint; offer_revision_id bigint; formula_id bigint;
         target_id bigint; rule_id bigint; scale_value integer;
         target_model text; target_count integer; baseline_count integer;
 begin
+  perform app.ppl_reference_snapshot_lock();
   perform app.ppl_assert_keys(b,array[
     'choice_set_revision_id','offer_revision_id','formula_version_id',
     'scenario_mode','uncertainty_rationale','baselines','values',
@@ -3547,8 +4355,6 @@ create index scenario_set_as_of_idx
     offer_revision_id,formula_version_id,created_at desc,id desc);
 create index policy_activation_as_of_idx
   on decision.policy_pair_activation_events(activated_at desc,id desc);
-create index broadcast_result_as_of_idx
-  on biz.broadcast_results(slot_id,entered_at desc,id desc);
 
 create function decision.vendor_revision_as_of(
   p_vendor_id bigint,p_cutoff timestamptz
@@ -3649,30 +4455,13 @@ set search_path=decision,app,pg_catalog,pg_temp as $$
   limit 1
 $$;
 
-create function decision.broadcast_result_as_of(
-  p_slot_id bigint,p_cutoff timestamptz
-) returns setof biz.broadcast_results
-language sql stable security definer
-set search_path=decision,biz,pg_catalog,pg_temp as $$
-  select r.*
-  from biz.broadcast_results r
-  where r.slot_id=p_slot_id
-    and r.entered_at<=p_cutoff
-    and not exists (
-      select 1 from biz.broadcast_results s
-      where s.supersedes_id=r.id and s.entered_at<=p_cutoff)
-  order by r.entered_at desc,r.id desc
-  limit 1
-$$;
-
 revoke all on function
   decision.vendor_revision_as_of(bigint,timestamptz),
   decision.choice_revision_as_of(bigint,timestamptz),
   decision.offer_revision_as_of(bigint,timestamptz),
   decision.scenario_set_as_of(bigint,bigint,timestamptz),
   decision.policy_activation_as_of(timestamptz),
-  decision.approved_policy_activation_as_of(timestamptz),
-  decision.broadcast_result_as_of(bigint,timestamptz)
+  decision.approved_policy_activation_as_of(timestamptz)
 from public,anon,authenticated;
 ```
 
@@ -3698,6 +4487,26 @@ alter table trust.evidence add constraint evidence_kind_check check (kind in (
   'ppl_offer_evaluation'
 ));
 
+-- The legacy trigger resolved pgcrypto through its caller's search_path.
+-- Every definer caller, including sealing, must instead execute a fixed,
+-- fully-qualified hash implementation.
+create or replace function trust.evidence_chain() returns trigger
+language plpgsql
+set search_path=trust,pg_catalog,pg_temp as $$
+declare prev text;
+begin
+  select e.chain_hash into prev
+    from trust.evidence e order by e.id desc limit 1;
+  new.content_sha256:=encode(
+    public.digest(new.payload::text,'sha256'),'hex');
+  new.prev_hash:=prev;
+  new.chain_hash:=encode(public.digest(
+    coalesce(prev,'')||new.content_sha256,'sha256'),'hex');
+  return new;
+end $$;
+revoke all on function trust.evidence_chain()
+  from public,anon,authenticated;
+
 create table decision.evaluation_batches (
   id bigint generated always as identity primary key,
   choice_set_id bigint not null,
@@ -3712,7 +4521,7 @@ create table decision.evaluation_batches (
   input_snapshot jsonb not null,
   snapshot_sha256 text not null,
   created_by uuid not null,
-  created_at timestamptz not null default transaction_timestamp(),
+  created_at timestamptz not null default app.ppl_reference_created_at(),
   constraint evaluation_batch_choice_fk foreign key(choice_set_id)
     references biz.ppl_choice_sets(id) on delete restrict,
   constraint evaluation_batch_choice_revision_fk
@@ -3771,7 +4580,7 @@ create table decision.offer_evaluations (
   probability_of_profit numeric(30,12),
   quantile_low numeric(30,12),
   quantile_high numeric(30,12),
-  created_at timestamptz not null default transaction_timestamp(),
+  created_at timestamptz not null default app.ppl_reference_created_at(),
   constraint offer_evaluation_batch_fk foreign key(evaluation_batch_id)
     references decision.evaluation_batches(id) on delete restrict,
   constraint offer_evaluation_option_fk foreign key(option_id)
@@ -3817,10 +4626,10 @@ create table decision.evaluation_evidence_items (
   value_text text,
   source_ref text,
   confirmed_by_member boolean not null,
-  confirmed_at timestamptz,
+  confirmed_at timestamptz default app.ppl_reference_created_at(),
   content_sha256 text,
   chain_hash text,
-  created_at timestamptz not null,
+  created_at timestamptz not null default app.ppl_reference_created_at(),
   constraint evaluation_evidence_section_check check(section in
     ('input_bindings','constraints','scenarios','ledger')),
   constraint evaluation_evidence_kind_check check(
@@ -3853,7 +4662,7 @@ create table biz.ppl_owner_decisions (
   owner_action text not null,
   reason text not null,
   created_by uuid not null,
-  created_at timestamptz not null default transaction_timestamp(),
+  created_at timestamptz not null default app.ppl_reference_created_at(),
   constraint owner_decision_batch_fk foreign key(evaluation_batch_id)
     references decision.evaluation_batches(id) on delete restrict,
   constraint owner_decision_evaluation_fk foreign key(offer_evaluation_id)
@@ -3881,7 +4690,7 @@ create table biz.ppl_bookings (
   business_month date not null,
   active boolean not null default true,
   booked_by uuid not null,
-  booked_at timestamptz not null default transaction_timestamp(),
+  booked_at timestamptz not null default app.ppl_reference_created_at(),
   constraint booking_choice_fk foreign key(choice_set_id)
     references biz.ppl_choice_sets(id) on delete restrict,
   constraint booking_owner_decision_fk foreign key(owner_decision_id)
@@ -4084,6 +4893,11 @@ offer-evaluation, evidence-item, receipt, and ledger IDs plus insertion
 timestamps are excluded from the hashed snapshot. Objects are JSONB. Snapshot text is exactly
 `input_snapshot::jsonb::text`; digest is SHA-256 of its UTF-8 bytes. Golden tests
 pin the complete text and digest and never call it RFC 8785.
+Here `results` means the deterministic per-offer calculation outputs produced
+inside the sealed evaluation. Task 3 does not select, index, lock, or add an
+as-of helper for `biz.broadcast_results`; internal settled sales remain an
+authoritative outcome source for later outcome analysis, not an input to this
+offer-decision seal.
 Each result also binds the private `policy_downside_loss` and
 `policy_scenario_based_quote_ceiling` computed with each rule's
 `threshold_basis`; presentation serializers omit those private fields and keep
@@ -4657,9 +5471,10 @@ declare choice_identity biz.ppl_choice_sets%rowtype;
         result_row jsonb; item_json jsonb; items jsonb;
         choice_spend numeric; month_spend numeric; experimental_spend numeric;
         approval_count integer; offer_count integer; trust_id bigint;
-        trust_content_hash text; trust_chain_hash text; trust_created timestamptz;
+        trust_content_hash text; trust_chain_hash text;
         booking_content_hash text; booking_chain_hash text;
 begin
+  perform app.ppl_reference_snapshot_lock();
   if p_cutoff is null or p_actor is null then
     perform app.raise_ppl_error(
       'PPL_INVALID_TYPE','봉인 시각과 행위자는 필수입니다.',null);
@@ -4894,57 +5709,55 @@ begin
   end loop;
 
   insert into decision.evaluation_evidence_items(evaluation_batch_id,section,kind,
-    revision_id,scope_id,code,value_text,source_ref,confirmed_by_member,
-    confirmed_at,created_at)
+    revision_id,scope_id,code,value_text,source_ref,confirmed_by_member)
   values(batch_id,'input_bindings','vendor_revision',vendor_revision.id,
     choice_identity.vendor_id,null,vendor_revision.name_ko,vendor_revision.source_ref,
-    true,vendor_revision.created_at,p_cutoff),
+    true),
     (batch_id,'input_bindings','choice_set_revision',choice_revision.id,
     p_choice_set_id,null,choice_revision.title,choice_revision.source_ref,
-    true,choice_revision.created_at,p_cutoff);
+    true);
   insert into decision.evaluation_evidence_items(evaluation_batch_id,section,kind,
-    revision_id,scope_id,code,value_text,source_ref,confirmed_by_member,
-    confirmed_at,created_at)
+    revision_id,scope_id,code,value_text,source_ref,confirmed_by_member)
   select batch_id,'input_bindings','offer_revision',r.id,x.id,x.option_key,
-    r.state,r.source_ref,true,r.created_at,p_cutoff
+    r.state,r.source_ref,true
     from biz.ppl_offer_options x
     join lateral decision.offer_revision_as_of(x.id,p_cutoff) r on true
    where x.choice_set_id=p_choice_set_id;
   insert into decision.evaluation_evidence_items(evaluation_batch_id,section,kind,
-    scope_id,code,value_text,source_ref,confirmed_by_member,confirmed_at,created_at)
+    scope_id,code,value_text,source_ref,confirmed_by_member)
   select batch_id,'input_bindings','target',t.id,t.client_ref,
-    coalesce(t.slot_id::text,t.window_label),t.source_ref,true,t.created_at,p_cutoff
+    coalesce(t.slot_id::text,t.window_label),t.source_ref,true
     from biz.ppl_choice_set_targets t where t.choice_set_revision_id=choice_revision.id
   union all
   select batch_id,'input_bindings','deliverable',d.id,d.client_ref,
-    d.integration_level,null,true,d.created_at,p_cutoff
+    d.integration_level,null,true
     from biz.ppl_offer_deliverables d
    where d.offer_revision_id in (select (x->>'offer_revision_id')::bigint
                                  from jsonb_array_elements(results) x);
   insert into decision.evaluation_evidence_items(evaluation_batch_id,section,kind,
-    scope_id,code,value_text,source_ref,confirmed_by_member,confirmed_at,created_at)
+    scope_id,code,value_text,source_ref,confirmed_by_member)
   select batch_id,'constraints','constraint',q.id,q.constraint_code,q.value,
-    q.source_ref,true,q.confirmed_at,p_cutoff
+    q.source_ref,true
     from biz.ppl_offer_constraint_facts q
    where q.offer_revision_id in (select (x->>'offer_revision_id')::bigint
                                  from jsonb_array_elements(results) x);
   insert into decision.evaluation_evidence_items(evaluation_batch_id,section,kind,
-    scope_id,code,value_text,confirmed_by_member,confirmed_at,created_at)
+    scope_id,code,value_text,confirmed_by_member)
   select batch_id,'scenarios','formula_rule',r.id,r.rule_key,r.formula_kind,
-    true,r.created_at,p_cutoff from decision.formula_commission_rules r
+    true from decision.formula_commission_rules r
    where r.formula_version_id=formula.id
   union all
   select batch_id,'scenarios','risk_policy',risk.id,risk.version_label,
-    risk.policy_sha256,true,risk.created_at,p_cutoff
+    risk.policy_sha256,true
   union all
   select batch_id,'scenarios','scenario_baseline',b.id,b.client_ref,
-    b.metric_code,true,b.created_at,p_cutoff
+    b.metric_code,true
     from decision.manual_scenario_baselines b
    where b.scenario_set_id in (select (x->>'scenario_set_id')::bigint
                                from jsonb_array_elements(results) x)
   union all
   select batch_id,'scenarios','scenario_value',v.id,v.scenario,v.value::text,
-    true,v.created_at,p_cutoff from decision.manual_scenario_values v
+    true from decision.manual_scenario_values v
     join decision.manual_scenario_baselines b on b.id=v.baseline_id
    where b.scenario_set_id in (select (x->>'scenario_set_id')::bigint
                                from jsonb_array_elements(results) x);
@@ -4954,21 +5767,21 @@ begin
     'booking-spend:'||booking_content_hash,'UTF8'),'sha256'),'hex');
   insert into decision.evaluation_evidence_items(evaluation_batch_id,section,kind,
     scope_id,code,value_text,confirmed_by_member,confirmed_at,content_sha256,
-    chain_hash,created_at)
+    chain_hash)
   values(batch_id,'ledger','booking_spend',p_choice_set_id,'booked_spend',
-    booked_spend::text,false,null,booking_content_hash,booking_chain_hash,p_cutoff);
+    booked_spend::text,false,null,booking_content_hash,booking_chain_hash);
   insert into trust.evidence(kind,payload,content_sha256,chain_hash)
   values('ppl_offer_evaluation',jsonb_build_object(
     'evaluation_batch_id',batch_id,'choice_set_id',p_choice_set_id,
     'snapshot_sha256',snapshot_hash,'snapshot_hash_contract','pg-jsonb-text-v1'),
     repeat('0',64),repeat('0',64))
-  returning id,content_sha256,chain_hash,created_at
-    into trust_id,trust_content_hash,trust_chain_hash,trust_created;
+  returning id,content_sha256,chain_hash
+    into trust_id,trust_content_hash,trust_chain_hash;
   insert into decision.evaluation_evidence_items(evaluation_batch_id,section,kind,
     scope_id,code,value_text,confirmed_by_member,confirmed_at,content_sha256,
-    chain_hash,created_at)
+    chain_hash)
   values(batch_id,'ledger','trust_evidence',trust_id,'ppl_offer_evaluation',
-    snapshot_hash,false,null,trust_content_hash,trust_chain_hash,trust_created);
+    snapshot_hash,false,null,trust_content_hash,trust_chain_hash);
 
   select coalesce(jsonb_agg(decision._ppl_offer_item(e.id)
     order by o.option_key,e.offer_revision_id),'[]'::jsonb) into items
@@ -4991,7 +5804,7 @@ create function biz.seal_ppl_offer_evaluation(p_command jsonb) returns jsonb
 language plpgsql security definer
 set search_path=biz,app,decision,pg_catalog,pg_temp as $$
 declare c app.ppl_command_context; b jsonb; choice_id bigint;
-        choice_revision_id bigint; result jsonb;
+        choice_revision_id bigint; cutoff timestamptz; result jsonb;
 begin
   perform app.require_active_owner();
   c:=app.ppl_begin_command(p_command,'seal_ppl_offer_evaluation');
@@ -5010,8 +5823,9 @@ begin
       'PPL_STALE_HEAD','선택 묶음 최신 개정이 일치하지 않습니다.',
       '/body/choice_set_revision_id');
   end if;
+  cutoff:=app.ppl_reference_created_at();
   result:=decision._seal_ppl_offer_evaluation_at(
-    choice_id,choice_revision_id,transaction_timestamp(),c.actor);
+    choice_id,choice_revision_id,cutoff,c.actor);
   return app.ppl_finish_command(c,result,'[]'::jsonb);
 exception
   when sqlstate 'P0004' or others then
@@ -5055,8 +5869,8 @@ through the already-defined operations RPCs.
 The literal body performs in this exact order in one transaction:
 
 1. lock the choice-set identity and policy/month budget scope;
-2. select the table-specific as-of choice/vendor/offer/scenario/activation/
-   booking/internal-result rows;
+2. select the table-specific as-of choice/vendor/offer/scenario/activation
+   rows and booked-spend inputs;
 3. verify two currently active distinct approvers on both exact digests;
 4. validate VAT, targets, deliverables, every critical constraint, scenario
    grain/unit/rule/scale/monotonicity, and active owner state;
@@ -5075,8 +5889,10 @@ refund credit, package allocation, timezone, action, or probability.
 
 Public `seal_ppl_offer_evaluation(p_command jsonb)` begins with
 `require_active_owner`, uses the Task-2 receipt boundary, rejects every key
-except API §5.6, checks expected choice head, and calls the private function with
-`transaction_timestamp()`. Database tests alone may call the private function
+except API §5.6, checks expected choice head, and only after the receipt helper
+has acquired the global barrier calls `app.ppl_reference_created_at()`
+reentrantly for the cutoff passed to the private function. This is a server
+stamp, never client input. Database tests alone may call the private function
 with a fixed cutoff.
 
 ## Task 3A — Step 6: Owner decision, booking, reads, and operations client
@@ -5139,6 +5955,7 @@ declare r decision.risk_policies%rowtype;
         experimental_spend numeric; check_stamp timestamptz; month_value date;
         lock_month date;
 begin
+  perform app.ppl_reference_snapshot_lock();
   if p_booking_mode not in ('full','pilot') then
     perform app.raise_ppl_error(
       'PPL_INCOMPATIBLE_ACTION','예약 모드가 올바르지 않습니다.',null);
@@ -5158,7 +5975,7 @@ begin
       r.business_timezone)::date;
     perform pg_advisory_xact_lock(hashtextextended(
       'ppl-booking:policy:'||r.id::text||':month:'||to_char(lock_month,'YYYY-MM'),0));
-    check_stamp:=clock_timestamp();
+    check_stamp:=app.ppl_reference_created_at();
     month_value:=date_trunc('month',check_stamp at time zone
       r.business_timezone)::date;
     exit when month_value=lock_month;
@@ -5627,6 +6444,70 @@ scripts/db_test.sh
 env -u GIT_INDEX_FILE git diff --check
 ```
 
+- [ ] Prove the snapshot barrier, volatility, bounded HTTP fake, and all four
+  approval-digest checks from the implemented sources:
+
+```bash
+rg -n 'transaction_timestamp\(\)|clock_timestamp\(\)|ppl_reference_(snapshot_lock|created_at)' \
+  supabase/migrations/20260717000500_decision_policy.sql \
+  supabase/migrations/20260717000600_offer_evaluation.sql
+rg -n -U '_ppl_page_context[\s\S]{0,1800}transaction_timestamp\(\)' \
+  supabase/migrations/20260717000600_offer_evaluation.sql
+rg -n -U 'create function biz\.(get_ppl_scenario_requirements|list_ppl_choice_set_cards|get_ppl_offer_comparison|get_ppl_offer_evidence|get_ppl_revision_history)\([\s\S]{0,220}language plpgsql stable security definer' \
+  supabase/migrations/20260717000600_offer_evaluation.sql
+rg -n 'def read\(self, size=-1\)|read\(1_048_577\)|read_size.*1_048_577|_expect_hash\(' \
+  scripts/configure_ppl_decision_policy.py \
+  tests/unit/test_configure_ppl_decision_policy.py
+```
+
+  Expected: no `_ppl_page_context` `transaction_timestamp()` match and no
+  STABLE match for any of the five named paged wrappers; the broader timestamp
+  output may retain non-pagination transaction cutoffs and must be reviewed by
+  purpose. The client output must show the bounded production read, a fake that
+  accepts/captures its size, one `_expect_hash` definition, and four call sites
+  (formula+risk in each owner mode). Derive suite totals from the fresh runs;
+  do not paste a precomputed pass count into the plan or truth docs.
+- [ ] Grep every Task-3 INSERT into a table with a participating default and
+  verify production column lists omit `created_at`, `approved_at`,
+  `activated_at`, and `booked_at`. Confirmed participant evidence also omits
+  `confirmed_at` and receives the shared monotonic default. The sole
+  `evaluation_evidence_items.confirmed_at` exception is a ledger row with the
+  pinned pair `confirmed_by_member=false, confirmed_at=null`. Other explicit
+  timestamp columns may occur only in the budget-locked booking insert and
+  synthetic/trusted-admin fixture helpers whose handling is documented:
+
+```bash
+rg -n -U 'insert into (decision\.(formula_versions|formula_commission_rules|formula_approvals|risk_policies|risk_action_rules|risk_policy_approvals|policy_pair_activation_events|initial_format_rulings|manual_scenario_sets|manual_scenario_baselines|manual_scenario_values|evaluation_batches|offer_evaluations|evaluation_evidence_items)|biz\.(ppl_owner_decisions|ppl_bookings))[\s\S]{0,650}(created_at|approved_at|activated_at|booked_at)' \
+  supabase/migrations/20260717000500_decision_policy.sql \
+  supabase/migrations/20260717000600_offer_evaluation.sql
+```
+
+- [ ] Pin the inherited receipt→global order and private-helper global→domain
+  order, and run the adversarial seal-vs-booking test. With the global lock held
+  by a blocker, both command backends must wait on that advisory lock while a
+  third connection can still take the target choice row `FOR UPDATE`; after
+  release, neither future may end with SQLSTATE `40P01`, `55P03`, or `57014`:
+
+```bash
+rg -n -U 'create function app\.ppl_begin_command[\s\S]{0,2200}pg_advisory_xact_lock[\s\S]{0,1800}replay_response[\s\S]{0,350}ppl_reference_snapshot_lock\(\)[\s\S]{0,180}return c' \
+  supabase/migrations/20260717000300_ppl_offer_write_path.sql
+rg -n -U 'create function decision\.(_record_ppl_manual_scenarios|_seal_ppl_offer_evaluation_at|_assert_ppl_booking_budget)[\s\S]{0,900}ppl_reference_snapshot_lock\(\)[\s\S]{0,900}(for update|pg_advisory_xact_lock)' \
+  supabase/migrations/20260717000500_decision_policy.sql \
+  supabase/migrations/20260717000600_offer_evaluation.sql
+```
+
+- [ ] Run the focused executable concurrency/history pins explicitly: the two
+  choice-card tests use the same public read/write surface; the import test
+  calls the production `run_import` lock helpers; and the history tests cover
+  both persisted scenario and nullable `missing_scenario` shapes:
+
+```bash
+/Users/hyungkoookkim/evidence-ledger/.venv/bin/python -m pytest \
+  db/tests/test_ppl_offer_evaluation.py \
+  -k 'choice_card or import_global_first_order or missing_scenario or comparison_and_history' \
+  -q
+```
+
 - [ ] Independently review money math, every action branch, approval digest,
   cutoff selectors, snapshot/hash, budget concurrency, RLS/ACL, and R-DATA.
 - [ ] Update `ARCHITECTURE.md` with command-backed facts and stamp.
@@ -5658,7 +6539,7 @@ Stop after the reviewed local Task-3A commit. Do not push/merge, author the
 formula document, prepare owner private values, call approval/activation RPCs,
 or begin Task 4.
 
-## Task 3B — Step 9: Separately reviewed document commit and authorized operations
+## Task 3B — Step 9: Reviewed formula commit, authorized operations, and manual truth commit
 
 - [ ] Enter only after both Gate B and Gate C are durably recorded and the exact
   Task-3A commit has independent GO. Re-read the rulings and confirm that they
@@ -5728,6 +6609,54 @@ env -u GIT_INDEX_FILE git diff --cached --exit-code -- data
 - [ ] Independently verify the two distinct active-owner approval digests and
   the exact activation event in private evidence. Confirm tracked source,
   migrations, tests, and `ARCHITECTURE.md` are unchanged by Task-3B operations.
+- [ ] Immediately after that private activation verification, execute the
+  separate Task-3B manual-truth task. Replace—not append beside—Task 2 prose
+  that says the calculation/risk/decision surfaces are categorically
+  unavailable. Keep the wording state-neutral because runtime activation can
+  later change and the manual is not activation evidence. It must include this
+  literal feature row and paragraph (no private IDs, hashes, rates, thresholds,
+  receipts, or owner references):
+
+```text
+| PPL 제안 비교·판단 | **[개발 중]** · 데이터베이스 계산·위험 판단 기반은 구현되어 있으며 승인된 정책 쌍의 런타임 활성 상태에서만 사용 가능; 비교 화면과 앱 화면은 **[예정]** |
+
+PPL 계산·위험 판단의 현재 사용 가능 여부는 `get_ppl_decision_capabilities` 응답의 `feature_status`로 확인합니다. 코드·문서·정책 행이 존재한다는 사실만으로 활성화를 뜻하지 않으며, 이 문서는 현재 활성 상태의 증거가 아닙니다. 활성 상태에서는 시나리오 기록, 봉인 계산, 비교·근거·이력 조회와 소유자 결정 기록을 데이터베이스 경계에서 사용할 수 있지만, 비교 화면·앱 UI·채팅·자동 추천은 아직 사용할 수 없습니다.
+```
+
+  Update Promise 4 and the decision digest in place so they retain the two
+  legacy owner writes, five Task-2 owner writes, and two Task-2 member reads,
+  then add the exact 15 Task-3 fixed RPCs from `PUBLIC_TASK3_DEFINERS`, grouped
+  as owner-only policy/scenario/seal/decision operations and active-member
+  capability/card/comparison/evidence/history reads. Do not describe any
+  Task-3 private helper or table as a client surface. Remove all stale matches
+  that say the Task-3 database engine itself is unavailable; retain the clear
+  statement that UI/chat/recommendation remains unavailable.
+- [ ] Verify the manual semantics and ensure the tracked diff contains no
+  private operation material:
+
+```bash
+rg -n 'get_ppl_decision_capabilities|feature_status|정책 쌍|봉인 계산|비교 화면|앱 UI|채팅|자동 추천' \
+  docs/MANUAL.md
+rg -n '계산식 승인.*아직 사용할 수 없습니다|위험 정책 활성화.*아직 사용할 수 없습니다|계산 엔진.*아직 사용할 수 없습니다' \
+  docs/MANUAL.md
+env -u GIT_INDEX_FILE git diff --check -- docs/MANUAL.md
+env -u GIT_INDEX_FILE git diff -- docs/MANUAL.md
+```
+
+  Expected: the first search shows the state-neutral capability language; the
+  stale-unavailable search has no matches; UI/chat/recommendation remain
+  explicitly unavailable. Review the diff for accidental private values.
+- [ ] Stage only `docs/MANUAL.md`, create one local commit for this reviewed
+  post-operation truth task, and independently verify that exact commit. A
+  FAIL/NITS correction amends only this manual commit and repeats review:
+
+```bash
+env -u GIT_INDEX_FILE git add docs/MANUAL.md
+env -u GIT_INDEX_FILE git diff --cached --name-only
+env -u GIT_INDEX_FILE git diff --cached --check
+env -u GIT_INDEX_FILE git commit \
+  -m "docs(manual): describe runtime-gated PPL decision capability"
+```
 
 ## Completion checklist
 
@@ -5735,8 +6664,11 @@ env -u GIT_INDEX_FILE git diff --cached --exit-code -- data
 
 - [ ] Task 1 and Task 2 each had reviewed GO before dispatch.
 - [ ] The focused ACL regression and complete Task-3A suite pass.
-- [ ] The exact 15 public RPC signatures are the entire authenticated execute
-  allowlist; anon executes none; authenticated executes no private helper.
+- [ ] The exact 15 public RPC signatures are the complete Task-3-scoped
+  authenticated execute allowlist. Existing Task-2 and legacy grants remain
+  separately pinned by their own ACL tests; Task 4 is not installed or implied
+  by this count. Anon executes none of the 15 and authenticated executes no
+  Task-3 private helper.
 - [ ] All 16 Task-3 relations have RLS enabled. The 14 private `decision`
   tables expose zero authenticated/anon privilege and zero client policy; the
   two `biz` tables expose exactly authenticated `SELECT`, zero other
@@ -5761,6 +6693,9 @@ env -u GIT_INDEX_FILE git diff --cached --exit-code -- data
   separate explicit operations authorization preceded activation.
 - [ ] Independent verification confirms the exact activation evidence and no
   Task-3A source/trust/concurrency drift.
+- [ ] Immediately after activation verification, `docs/MANUAL.md` received its
+  own state-neutral, independently reviewed local truth commit; it exposes no
+  private values and still marks UI/chat/recommendation unavailable.
 - [ ] Task 3 as a whole is GO; stop before push/merge or Task 4.
 
 ## Appendix A — Task-3 read RPC patch
@@ -5773,8 +6708,12 @@ source text for runtime state. Scenario mode, counterfactual method, and input
 scale are not substitution tokens: the read body selects them from the policy
 activation as of the cursor snapshot while rechecking that both immutable
 digests still have two current active-owner approvals. A successor activated
-after that snapshot cannot mix formula rows into a later page. The cursor
-helpers are Task-3-local and use no shared Task-2 implementation.
+after that snapshot cannot mix formula rows into a later page. Cursor
+encode/decode remains Task-3-local, but first-page snapshot creation and every
+participating immutable timestamp default intentionally consume Task 2's one
+shared lock/stamp pair. Later cursor pages do not reacquire that lock.
+They retain the frozen API §3 check
+`snapshot_at <= transaction_timestamp()` for the new page transaction.
 
 ```sql
 create function decision._ppl_cursor_encode(
@@ -5812,7 +6751,9 @@ begin
   exception when others then
     perform app.raise_ppl_error('PPL_INVALID_CURSOR','커서 형식이 올바르지 않습니다.','/after');
   end;
-  if encode(public.digest(raw,'sha256'),'hex')<>parts[3] or
+  if replace(translate(
+       replace(encode(raw,'base64'),E'\n',''),'+/','-_'),'=','')<>parts[2] or
+     encode(public.digest(raw,'sha256'),'hex')<>parts[3] or
      convert_to(body::text,'UTF8')<>raw or jsonb_typeof(body)<>'object' or
      (select array_agg(key order by key) from jsonb_object_keys(body) key) <>
        array['filter_sha256','last_created_at','last_id','snapshot_at','surface','v'] or
@@ -5895,9 +6836,9 @@ end $$;
 
 create function decision._ppl_page_context(
   p_request jsonb,p_surface text,p_filters jsonb
-) returns jsonb language plpgsql security definer
+) returns jsonb language plpgsql volatile security definer
 set search_path=decision,app,pg_catalog,pg_temp as $$
-declare after_value text; decoded jsonb;
+declare after_value text; decoded jsonb; snapshot_value timestamptz;
 begin
   if jsonb_typeof(p_request->'schema_version') is distinct from 'number' or
      p_request->>'schema_version' is distinct from '1' then
@@ -5906,7 +6847,8 @@ begin
   perform app.ppl_integer(p_request,'limit','',false,1,50);
   after_value:=app.ppl_nullable_text(p_request,'after','',null,4096);
   if after_value is null then
-    return jsonb_build_object('snapshot_at',to_char(transaction_timestamp() at time zone 'UTC',
+    snapshot_value:=app.ppl_reference_created_at();
+    return jsonb_build_object('snapshot_at',to_char(snapshot_value at time zone 'UTC',
       'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),'last_created_at',null,'last_id',null);
   end if;
   decoded:=decision._ppl_cursor_decode(after_value,p_surface,p_filters);
@@ -5931,7 +6873,7 @@ intentional: a static branch is auditable and no dynamic SQL/projection exists.
 
 ```sql
 create function biz.get_ppl_scenario_requirements(p_request jsonb) returns jsonb
-language plpgsql stable security definer
+language plpgsql volatile security definer
 set search_path=biz,app,decision,pg_catalog,pg_temp as $$
 declare filters jsonb; page jsonb; snap timestamptz; last_at timestamptz;
         last_id bigint; lim integer;
@@ -6030,7 +6972,7 @@ end $$;
 
 ```sql
 create function biz.list_ppl_choice_set_cards(p_request jsonb) returns jsonb
-language plpgsql stable security definer
+language plpgsql volatile security definer
 set search_path=biz,app,decision,pg_catalog,pg_temp as $$
 declare filters jsonb; page jsonb; snap timestamptz; last_at timestamptz;
         last_id bigint; lim integer; items jsonb; next_cursor text; n integer;
@@ -6139,7 +7081,7 @@ end $$;
 
 ```sql
 create function biz.get_ppl_offer_comparison(p_request jsonb) returns jsonb
-language plpgsql stable security definer
+language plpgsql volatile security definer
 set search_path=biz,app,decision,pg_catalog,pg_temp as $$
 declare filters jsonb; page jsonb; snap timestamptz; last_at timestamptz;
         last_id bigint; lim integer; batch_id bigint; batch decision.evaluation_batches%rowtype;
@@ -6239,7 +7181,7 @@ end $$;
 
 ```sql
 create function biz.get_ppl_offer_evidence(p_request jsonb) returns jsonb
-language plpgsql stable security definer
+language plpgsql volatile security definer
 set search_path=biz,app,decision,pg_catalog,pg_temp as $$
 declare filters jsonb; page jsonb; snap timestamptz; last_at timestamptz;
         last_id bigint; lim integer; batch_id bigint; section_value text;
@@ -6311,7 +7253,7 @@ end $$;
 
 ```sql
 create function biz.get_ppl_revision_history(p_request jsonb) returns jsonb
-language plpgsql stable security definer
+language plpgsql volatile security definer
 set search_path=biz,app,decision,pg_catalog,pg_temp as $$
 declare filters jsonb; page jsonb; snap timestamptz; last_at timestamptz;
         last_id bigint; lim integer; entity_id bigint; entity_type text;
@@ -6375,11 +7317,17 @@ begin
                         join biz.ppl_offer_options o on o.id=h.option_id
                          where h.id=x.offer_revision_id
                            and o.choice_set_id=b.choice_set_id) or
-                      not exists(
-                        select 1 from decision.manual_scenario_sets s
-                         where s.id=x.scenario_set_id
-                           and s.offer_revision_id=x.offer_revision_id
-                           and s.formula_version_id=b.formula_version_id)))
+                      not (
+                        (x.scenario_set_id is not null and exists(
+                          select 1 from decision.manual_scenario_sets s
+                           where s.id=x.scenario_set_id
+                             and s.offer_revision_id=x.offer_revision_id
+                             and s.formula_version_id=b.formula_version_id))
+                        or
+                        (x.scenario_set_id is null
+                         and x.manual_policy_action='NEEDS_INFO'
+                         and x.missing_fields @>
+                           '[{"code":"missing_scenario"}]'::jsonb))))
            then 'sealed' else 'stale' end,
       null::text,b.snapshot_sha256,
       exists(select 1 from app.members m where m.user_id=b.created_by)
@@ -6532,6 +7480,11 @@ def _sha(value, key: str) -> str:
     return digest
 
 
+def _expect_hash(value: dict, key: str, expected: str, label: str) -> None:
+    if _sha(value, key) != expected:
+        raise SystemExit(f"{label} digest mismatch")
+
+
 def _formula_scenario_contract(value: dict) -> tuple[str, str, int]:
     if not isinstance(value, dict):
         raise SystemExit("formula must be an object")
@@ -6590,17 +7543,24 @@ def run(value: dict, base: str, token: str) -> dict:
         formula_approval = _rpc(base, token, "approve_ppl_formula_version", _command({
             "formula_version_id": formula_id, "rule_set_sha256": formula_hash,
             "approval_reason": value["approval_reason"]}, formula_id))
-        risk_approval = _rpc(base, token, "approve_ppl_risk_policy", _command({
-            "risk_policy_id": risk_id, "policy_sha256": risk_hash,
-            "approval_reason": value["approval_reason"]}, risk_id))
         _exact_result(formula_approval, {
             "formula_version_id", "formula_approval_id", "rule_set_sha256",
             "distinct_active_owner_approval_count"
         }, "formula approval")
+        _expect_hash(
+            formula_approval, "rule_set_sha256", formula_hash,
+            "formula approval",
+        )
+        risk_approval = _rpc(base, token, "approve_ppl_risk_policy", _command({
+            "risk_policy_id": risk_id, "policy_sha256": risk_hash,
+            "approval_reason": value["approval_reason"]}, risk_id))
         _exact_result(risk_approval, {
             "risk_policy_id", "risk_policy_approval_id", "policy_sha256",
             "distinct_active_owner_approval_count"
         }, "risk approval")
+        _expect_hash(
+            risk_approval, "policy_sha256", risk_hash, "risk approval",
+        )
         return {"mode":"first_owner_complete","formula_version_id":formula_id,
                 "risk_policy_id":risk_id,"formula_rule_set_sha256":formula_hash,
                 "risk_policy_sha256":risk_hash}
@@ -6615,17 +7575,21 @@ def run(value: dict, base: str, token: str) -> dict:
     f_approval = _rpc(base, token, "approve_ppl_formula_version", _command({
         "formula_version_id":formula_id,"rule_set_sha256":formula_hash,
         "approval_reason":value["approval_reason"]},formula_id))
-    r_approval = _rpc(base, token, "approve_ppl_risk_policy", _command({
-        "risk_policy_id":risk_id,"policy_sha256":risk_hash,
-        "approval_reason":value["approval_reason"]},risk_id))
     _exact_result(f_approval, {
         "formula_version_id", "formula_approval_id", "rule_set_sha256",
         "distinct_active_owner_approval_count"
     }, "formula approval")
+    _expect_hash(
+        f_approval, "rule_set_sha256", formula_hash, "formula approval",
+    )
+    r_approval = _rpc(base, token, "approve_ppl_risk_policy", _command({
+        "risk_policy_id":risk_id,"policy_sha256":risk_hash,
+        "approval_reason":value["approval_reason"]},risk_id))
     _exact_result(r_approval, {
         "risk_policy_id", "risk_policy_approval_id", "policy_sha256",
         "distinct_active_owner_approval_count"
     }, "risk approval")
+    _expect_hash(r_approval, "policy_sha256", risk_hash, "risk approval")
     if (f_approval.get("distinct_active_owner_approval_count") != 2 or
             r_approval.get("distinct_active_owner_approval_count") != 2):
         raise SystemExit("two distinct active-owner approvals are required")
@@ -6724,11 +7688,13 @@ def test_rpc_uses_exact_named_p_command_argument(monkeypatch):
             return self
         def __exit__(self, *args):
             return False
-        def read(self):
-            return json.dumps({
+        def read(self, size=-1):
+            captured["read_size"] = size
+            payload = json.dumps({
                 "schema_version":1,"request_id":"11111111-1111-4111-8111-111111111111",
                 "replayed":False,"data":{"ok":True},"warnings":[],
             }).encode()
+            return payload if size < 0 else payload[:size]
 
     def open_request(request, timeout):
         captured["url"] = request.full_url
@@ -6748,6 +7714,7 @@ def test_rpc_uses_exact_named_p_command_argument(monkeypatch):
         "url":"https://example.invalid/rest/v1/rpc/create_ppl_formula_version",
         "body":{"p_command":command},"timeout":30,
         "authorization":"Bearer SECRET","apikey":"ANON",
+        "read_size":1_048_577,
     }
 
 
@@ -6765,6 +7732,64 @@ def test_second_owner_requires_two_approvals_before_activation(monkeypatch):
     assert MODULE.run(value("approve_and_activate"),"https://example.invalid","T")[
         "policy_activation_id"]==3
     assert calls[-1]=="activate_ppl_policy_pair"
+
+
+@pytest.mark.parametrize(("mode", "bad_side", "expected_calls"), [
+    ("create_and_approve", "formula", [
+        "create_ppl_formula_version", "create_ppl_risk_policy",
+        "approve_ppl_formula_version",
+    ]),
+    ("create_and_approve", "risk", [
+        "create_ppl_formula_version", "create_ppl_risk_policy",
+        "approve_ppl_formula_version", "approve_ppl_risk_policy",
+    ]),
+    ("approve_and_activate", "formula", [
+        "approve_ppl_formula_version",
+    ]),
+    ("approve_and_activate", "risk", [
+        "approve_ppl_formula_version", "approve_ppl_risk_policy",
+    ]),
+])
+def test_approval_digest_mismatch_stops_before_next_mutation_or_activation(
+        monkeypatch, mode, bad_side, expected_calls):
+    calls = []
+    formula_approval_hash = "c" * 64 if bad_side == "formula" else "a" * 64
+    risk_approval_hash = "c" * 64 if bad_side == "risk" else "b" * 64
+    formula_approval = {
+        "formula_version_id":1, "formula_approval_id":11,
+        "rule_set_sha256":formula_approval_hash,
+        "distinct_active_owner_approval_count":2,
+    }
+    risk_approval = {
+        "risk_policy_id":2, "risk_policy_approval_id":12,
+        "policy_sha256":risk_approval_hash,
+        "distinct_active_owner_approval_count":2,
+    }
+    replies = (
+        [{"formula_version_id":1,"version_label":"formula_synthetic",
+          "scenario_mode":"target_lines",
+          "counterfactual_method":"owner_manual_without_ppl",
+          "scenario_input_scale":6,"rule_set_sha256":"a"*64,
+          "formula_rule_ids":[10]},
+         {"risk_policy_id":2,"version_label":"risk_synthetic",
+          "policy_sha256":"b"*64},
+         formula_approval, risk_approval]
+        if mode == "create_and_approve"
+        else [formula_approval, risk_approval, {
+            "policy_activation_id":3,"supersedes_activation_id":None,
+            "formula_version_id":1,"risk_policy_id":2,
+            "activated_at":"2026-01-01T00:00:00.000000Z",
+        }]
+    )
+
+    def fake_rpc(_base, _token, operation, _command):
+        calls.append(operation)
+        return replies.pop(0)
+
+    monkeypatch.setattr(MODULE, "_rpc", fake_rpc)
+    with pytest.raises(SystemExit, match="digest mismatch"):
+        MODULE.run(value(mode), "https://example.invalid", "T")
+    assert calls == expected_calls
 
 
 def test_digest_mismatch_and_one_owner_fail_closed(monkeypatch):

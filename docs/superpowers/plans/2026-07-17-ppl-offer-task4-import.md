@@ -6,7 +6,7 @@
 > syntax for tracking.
 
 **Contract:** `ppl-offer-api-v1`, SHA-256
-`7393fdca4cb1a957c5a6ec5b1ff277a09666d42c5ee470f6535dd0c5e0e8dc34`.
+`d94a603fde617ea1ad700f2c94a6b5102b5ecc98e1b2af05aa6a68026e555445`.
 
 **Status:** **AWAITING THE SINGLE GATE-D OUTCOME.** Exactly one of these terminal
 routes is lawful; no worker may choose between them:
@@ -46,6 +46,10 @@ accepted revisions/evidence in one transaction without Python business math.
 artifact; approval uses one owner RPC; `load.py` connects only after all bytes,
 schema, decisions, aliases, and hashes validate. It invokes the same ungranted
 domain helpers as client commands and commits domain plus evidence atomically.
+Inside `load_approved`'s transaction, the first database statement is the
+private `app.ppl_reference_snapshot_lock()` call. Only after that global barrier
+may the loader take the source-hash advisory lock, verify and lock approval and
+member rows, lock reference/policy rows, or invoke a domain writer.
 
 ## Migration scheduling and files
 
@@ -699,17 +703,12 @@ def read_reference_manifest(path: Path) -> ReferenceManifest:
         (vendors, ("id",)), (vendors, ("revision_id",)),
         (vendors, ("vendor_key",)), (products, ("id",)),
         (products, ("name_ko",)), (channels, ("id",)),
-        (channels, ("code",)), (programs, ("id", "channel_id")),
+        (channels, ("code",)), (programs, ("id",)),
         (programs, ("channel_id", "name_ko")), (eligible_slots, ("id",)),
         (rules, ("id",)), (rules, ("rule_key",)),
     )
     if any(not unique(rows, keys) for rows, keys in uniqueness):
         raise OfferImportError("PPL_IMPORT_REFERENCE_MANIFEST")
-    program_names: dict[int, str] = {}
-    for row in programs:
-        prior = program_names.setdefault(row["id"], row["name_ko"])
-        if prior != row["name_ko"]:
-            raise OfferImportError("PPL_IMPORT_REFERENCE_MANIFEST")
 
     channel_ids = {row["id"] for row in channels}
     product_ids = {row["id"] for row in products}
@@ -1704,7 +1703,10 @@ def make_rows(package_size: int = 1, keep_raw: bool = False):
 
 def write_csv(path: Path, rows, headers=HEADERS, encoding="utf-8-sig") -> Path:
     with Path(path).open("w", encoding=encoding, newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=list(headers), lineterminator="\r\n")
+        writer = csv.DictWriter(
+            handle, fieldnames=list(headers), lineterminator="\r\n",
+            extrasaction="ignore",
+        )
         writer.writeheader()
         for row in rows:
             writer.writerow(row)
@@ -1864,9 +1866,12 @@ def test_manifest_accepts_null_commission_only_for_direct_campaign(tmp_path):
 def test_target_line_scenarios_cover_every_target_rule_pair(tmp_path):
     rows = make_rows()
     targets = json.loads(rows[0]["targets_json"])
+    targets[0]["weight"] = "0.5"
     targets.append({
         **targets[0], "client_ref": "target_second",
-        "window_label": "합성 두 번째 기간", "primary_target": False,
+        "slot_id": None, "window_label": "합성 두 번째 기간",
+        "commission_model_assumption": "정률", "weight": "0.5",
+        "primary_target": False,
     })
     rows[0]["targets_json"] = json.dumps(
         targets, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
@@ -1939,20 +1944,13 @@ def test_manifest_lists_rows_keys_and_scalar_types_are_closed(
         else "PPL_IMPORT_REFERENCE_MANIFEST")
 
 
-def test_program_identity_can_have_multiple_channel_relationships_but_one_name(tmp_path):
+def test_manifest_rejects_duplicate_program_id_across_channels(tmp_path):
     payload = _manifest_payload()
     payload["channels"].append({"id": 32, "code": "SYN2", "name_ko": "합성 채널 2"})
     payload["programs"].append({"id": 41, "channel_id": 32, "name_ko": "합성 프로그램"})
-    accepted = read_reference_manifest(
-        _write_manifest(tmp_path / "multi-channel-program.json", payload))
-    assert [(row["id"], row["channel_id"]) for row in accepted.programs] == [
-        (41, 31), (41, 32),
-    ]
-
-    payload["programs"][1]["name_ko"] = "충돌 프로그램명"
     with pytest.raises(OfferImportError) as error:
         read_reference_manifest(
-            _write_manifest(tmp_path / "conflicting-program-name.json", payload))
+            _write_manifest(tmp_path / "duplicate-program-id.json", payload))
     assert error.value.code == "PPL_IMPORT_REFERENCE_MANIFEST"
 
 
@@ -1992,6 +1990,7 @@ def test_xlsx_container_failures_are_redacted_and_unused_range_merge_is_allowed(
 
 ```python
 import csv
+import dataclasses
 import io
 import json
 import pathlib
@@ -2061,7 +2060,8 @@ def test_reject_blocks_and_correction_revalidates(tmp_path):
         consume_review(source, rejected, manifest())
     assert exc.value.code == "PPL_IMPORT_REJECTED"
 
-    rows = list(expected_review_rows(parsed))
+    rows = [dataclasses.replace(row, decision="ACCEPT")
+            for row in expected_review_rows(parsed)]
     index = next(i for i, row in enumerate(rows) if row.field_path == "/columns/notes")
     rows[index] = rows[index].__class__(
         rows[index].row_kind, rows[index].choice_set_key, rows[index].option_key,
@@ -2103,7 +2103,8 @@ def test_corrections_preserve_exact_json_type_and_reject_nonfinite_constants(
         tmp_path, field, corrected_value):
     source = write_csv(tmp_path / "offers.csv", make_rows())
     parsed = parse_path(source, manifest())
-    rows = list(expected_review_rows(parsed))
+    rows = [dataclasses.replace(row, decision="ACCEPT")
+            for row in expected_review_rows(parsed)]
     index = next(i for i, row in enumerate(rows)
                  if row.field_path == f"/columns/{field}")
     rows[index] = rows[index].__class__(
@@ -2211,10 +2212,15 @@ def _reference_snapshot(conn) -> dict:
         ).fetchall()]
         programs = [dict(zip(("id","channel_id","name_ko"), row))
             for row in conn.execute(
-                """select distinct s.id,b.channel_id,s.name_ko
+                """select s.id,matched_channel.id,s.name_ko
                      from biz.tv_shows s
-                     join biz.broadcast_slots b on b.tv_show_id=s.id
-                    order by b.channel_id,s.name_ko,s.id"""
+                     join lateral (
+                       select c.id from biz.channels c
+                        where c.name_ko=s.broadcaster_ko
+                           or c.code=s.broadcaster_ko
+                        order by c.id limit 1
+                     ) matched_channel on true
+                    order by matched_channel.id,s.name_ko,s.id"""
             ).fetchall()]
         eligible_slots = [dict(zip(
             ("id","channel_id","product_id","commission_model"), row))
@@ -2865,12 +2871,16 @@ def test_approval_cli_redacts_local_input_path(tmp_path):
 ```python
 from __future__ import annotations
 
+import ast
 import dataclasses
 import concurrent.futures
+import inspect
 import json
 import pathlib
 import sys
 import threading
+import textwrap
+import time
 import uuid
 
 import psycopg
@@ -2888,6 +2898,11 @@ from ppl_offers.load import execute_load, load_approved
 from ppl_offers.parse import parse_path, read_reference_manifest
 from ppl_offers.review import consume_review, expected_review_rows, review_bytes
 from make_ppl_offer_fixture import build_mutated_fixture, make_rows, write_csv
+
+DB_TESTS_DIR = pathlib.Path(__file__).resolve().parents[2] / "db" / "tests"
+if str(DB_TESTS_DIR) not in sys.path:
+    sys.path.insert(0, str(DB_TESTS_DIR))
+from test_ppl_offer_evaluation import GATE_B_CASES, _seed_state
 
 OWNER1 = "11111111-1111-4111-8111-111111111111"
 OWNER2 = "22222222-2222-4222-8222-222222222222"
@@ -2936,11 +2951,11 @@ def _seed_reference_state(conn) -> None:
         "insert into biz.channels(code,name_ko) values('SYN','합성 채널') returning id"
     ).fetchone()[0]
     show_id = conn.execute(
-        "insert into biz.tv_shows(name_ko,broadcaster_ko) values('합성 프로그램','합성 송출사') returning id"
+        "insert into biz.tv_shows(name_ko,broadcaster_ko) values('합성 프로그램','SYN') returning id"
     ).fetchone()[0]
     conn.execute(
-        "insert into biz.broadcast_slots(broadcast_date,start_time,channel_id,product_id,tv_show_id,commission_model,source,source_ref,entered_by) values('2026-12-02','09:00',%s,%s,%s,'정률','form','synthetic://slot/import','합성 소유자')",
-        (channel_id, product_id, show_id),
+        "insert into biz.broadcast_slots(broadcast_date,start_time,channel_id,product_id,commission_model,source,source_ref,entered_by) values('2026-12-02','09:00',%s,%s,'정률','form','synthetic://slot/import','합성 소유자')",
+        (channel_id, product_id),
     )
     _auth(conn, OWNER1)
     _data(_rpc(conn, "create_ppl_vendor", _command({
@@ -3072,6 +3087,202 @@ def approved_fixture(fresh_conn, tmp_path) -> ApprovedFixture:
                            approval_id, tmp_path)
 
 
+def test_reference_snapshot_maps_only_broadcaster_matched_programs(
+        fresh_conn, approved_fixture):
+    channel_id = fresh_conn.execute(
+        "select id from biz.channels where code='SYN'"
+    ).fetchone()[0]
+    show_id = fresh_conn.execute(
+        "select id from biz.tv_shows where name_ko='합성 프로그램'"
+    ).fetchone()[0]
+    later_matching_channel = fresh_conn.execute(
+        "insert into biz.channels(code,name_ko) "
+        "values('합성 송출 대체','SYN') returning id"
+    ).fetchone()[0]
+    assert channel_id < later_matching_channel
+    unmatched_id = fresh_conn.execute(
+        "insert into biz.tv_shows(name_ko,broadcaster_ko) "
+        "values('합성 미매칭 프로그램','UNKNOWN') returning id"
+    ).fetchone()[0]
+    programs = _reference_snapshot(fresh_conn)["programs"]
+    assert {"id": show_id, "channel_id": channel_id,
+            "name_ko": "합성 프로그램"} in programs
+    assert unmatched_id not in {program["id"] for program in programs}
+    assert all(program["channel_id"] is not None for program in programs)
+    assert len(programs) == len({program["id"] for program in programs})
+    report = load_approved(
+        fresh_conn, approved_fixture.bundle, approved_fixture.approval_id,
+        approved_fixture.manifest,
+    )
+    assert len(report.offer_revision_ids) == 1
+
+
+def test_loader_program_reference_uses_the_same_lowest_channel_tie_break():
+    source = inspect.getsource(loader._verify_references)
+    program_at = source.index("if deliverable.program_id is not None:")
+    program_source = source[program_at:source.index(
+        'raise OfferImportError("PPL_IMPORT_REFERENCE_CHANGED")', program_at,
+    )]
+    assert "join lateral" in program_source
+    assert "order by c.id limit 1" in program_source
+    assert "chosen_channel.id=%s" in program_source
+
+
+def _wait_for_advisory_wait(conn, pid: int) -> bool:
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        waiting = conn.execute(
+            "select wait_event_type='Lock' and wait_event='advisory' "
+            "from pg_stat_activity where pid=%s", (pid,),
+        ).fetchone()
+        if waiting and waiting[0]:
+            return True
+        time.sleep(0.01)
+    return False
+
+
+_GLOBAL_REFERENCE_LOCK_SQL = "select app.ppl_reference_snapshot_lock()"
+_LOADER_HELPER_EFFECTS = {
+    "_read_bounded": "filesystem_read",
+    "_identity": "pure",
+    "_verify_approval": "database_read",
+    "_verify_references": "database_read",
+    "_apply_choice": "database_write",
+    "_apply_offer": "database_write",
+    "_apply_scenario": "database_write",
+    "_evidence": "database_write",
+}
+
+
+def _is_conn_method(call: ast.Call, method: str) -> bool:
+    return (
+        isinstance(call.func, ast.Attribute)
+        and call.func.attr == method
+        and isinstance(call.func.value, ast.Name)
+        and call.func.value.id == "conn"
+    )
+
+
+def _contains_conn_name(nodes) -> bool:
+    return any(
+        isinstance(descendant, ast.Name) and descendant.id == "conn"
+        for node in nodes
+        for descendant in ast.walk(node)
+    )
+
+
+def _classify_direct_sql(call: ast.Call) -> str:
+    if len(call.args) < 1 or not isinstance(call.args[0], ast.Constant) or \
+            not isinstance(call.args[0].value, str):
+        raise AssertionError("direct loader SQL must use a reviewed literal")
+    normalized = " ".join(call.args[0].value.lower().split())
+    if normalized == _GLOBAL_REFERENCE_LOCK_SQL:
+        return "global_reference_lock"
+    if normalized.startswith("select pg_advisory_xact_lock(hashtextextended("):
+        return "source_advisory_lock"
+    if normalized.startswith("select payload->>'import_identity'") and \
+            " from trust.evidence " in f" {normalized} ":
+        return "database_read"
+    raise AssertionError(f"unclassified direct loader SQL: {normalized[:80]}")
+
+
+def _audit_load_approved_source(source: str) -> dict[str, object]:
+    tree = ast.parse(textwrap.dedent(source))
+    functions = [
+        node for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.name == "load_approved"
+    ]
+    if len(functions) != 1:
+        raise AssertionError("load_approved definition is not unique")
+    function = functions[0]
+    if len(function.body) != 1 or not isinstance(function.body[0], ast.With):
+        raise AssertionError("load_approved must open exactly one transaction boundary")
+    transaction = function.body[0]
+    if len(transaction.items) != 1 or transaction.items[0].optional_vars is not None:
+        raise AssertionError("load_approved transaction context is not closed")
+    context = transaction.items[0].context_expr
+    if not isinstance(context, ast.Call) or not _is_conn_method(context, "transaction") \
+            or context.args or context.keywords:
+        raise AssertionError("load_approved must use exact conn.transaction()")
+    if not transaction.body:
+        raise AssertionError("load_approved transaction is empty")
+    first = transaction.body[0]
+    if not isinstance(first, ast.Expr) or not isinstance(first.value, ast.Call) or \
+            not _is_conn_method(first.value, "execute") or first.value.keywords or \
+            len(first.value.args) != 1 or \
+            not isinstance(first.value.args[0], ast.Constant) or \
+            first.value.args[0].value != _GLOBAL_REFERENCE_LOCK_SQL:
+        raise AssertionError(
+            "exact global reference lock must be the first transaction statement"
+        )
+
+    for node in ast.walk(transaction):
+        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
+            value = node.value
+            if isinstance(value, ast.Name) and value.id == "conn":
+                raise AssertionError("connection aliases are not reviewable")
+        if isinstance(node, ast.Lambda) and any(
+                isinstance(name, ast.Name) and name.id == "conn"
+                for name in ast.walk(node)):
+            raise AssertionError("connection-closing lambdas are not reviewable")
+
+    calls = sorted(
+        (node for statement in transaction.body for node in ast.walk(statement)
+         if isinstance(node, ast.Call)),
+        key=lambda node: (node.lineno, node.col_offset),
+    )
+    direct_effects = []
+    delegated_effects = {}
+    for call in calls:
+        if _is_conn_method(call, "execute"):
+            direct_effects.append(_classify_direct_sql(call))
+            continue
+        if isinstance(call.func, ast.Attribute) and \
+                isinstance(call.func.value, ast.Name) and \
+                call.func.value.id == "conn":
+            raise AssertionError(f"unclassified connection method: {call.func.attr}")
+        if isinstance(call.func, ast.Name):
+            name = call.func.id
+            if name.startswith("_"):
+                if name not in _LOADER_HELPER_EFFECTS:
+                    raise AssertionError(f"unclassified private helper: {name}")
+                delegated_effects[name] = _LOADER_HELPER_EFFECTS[name]
+            elif _contains_conn_name([
+                    *call.args, *(keyword.value for keyword in call.keywords)]):
+                raise AssertionError(f"unclassified delegated connection call: {name}")
+    return {"direct": direct_effects, "delegated": delegated_effects}
+
+
+def test_loader_global_reference_lock_and_delegated_writers_are_ast_closed():
+    audit = _audit_load_approved_source(inspect.getsource(loader.load_approved))
+    assert audit == {
+        "direct": [
+            "global_reference_lock", "source_advisory_lock", "database_read",
+        ],
+        "delegated": _LOADER_HELPER_EFFECTS,
+    }
+
+
+def test_loader_ast_audit_rejects_any_call_before_global_lock():
+    source = """
+def load_approved(conn, bundle, approval_id, manifest):
+    with conn.transaction():
+        _apply_choice(conn, None, None)
+        conn.execute("select app.ppl_reference_snapshot_lock()")
+"""
+    with pytest.raises(AssertionError, match="first transaction statement"):
+        _audit_load_approved_source(source)
+
+
+def test_loader_ast_audit_rejects_unclassified_future_writer_helper():
+    source = inspect.getsource(loader.load_approved)
+    mutated = source.replace("_apply_offer(", "_future_writer(", 1)
+    assert mutated != source
+    with pytest.raises(AssertionError, match="unclassified private helper"):
+        _audit_load_approved_source(mutated)
+
+
 def test_validation_finishes_before_db_connect(monkeypatch, approved_fixture):
     source = build_mutated_fixture(approved_fixture.root, "unknown_header")
     monkeypatch.setattr(psycopg, "connect", lambda *a, **k: (_ for _ in ()).throw(
@@ -3143,7 +3354,8 @@ def test_approval_must_still_belong_to_an_active_owner(
 
 def test_approval_and_active_member_rows_are_locked_for_load(
         fresh_conn, approved_fixture):
-    dsn = fresh_conn.info.dsn
+    dsn = ("postgresql://postgres:postgres@127.0.0.1:54322/"
+           f"{fresh_conn.info.dbname}")
     with fresh_conn.transaction():
         actor, _ = loader._verify_approval(
             fresh_conn, approved_fixture.approval_id, approved_fixture.bundle)
@@ -3323,7 +3535,8 @@ def test_stale_existing_and_revise_heads_write_nothing(fresh_conn, approved_fixt
 
 
 def test_two_connections_serialize_same_source(fresh_conn, approved_fixture):
-    dsn = fresh_conn.info.dsn
+    dsn = ("postgresql://postgres:postgres@127.0.0.1:54322/"
+           f"{fresh_conn.info.dbname}")
     barrier = threading.Barrier(2)
 
     def attempt():
@@ -3344,6 +3557,96 @@ def test_two_connections_serialize_same_source(fresh_conn, approved_fixture):
         ("applied", loader._identity(approved_fixture.bundle)),
         ("rejected", "PPL_IMPORT_ALREADY_APPLIED"),
     ]
+
+
+def test_import_seal_and_public_writer_complete_in_global_first_order(
+        fresh_conn, approved_fixture):
+    assert GATE_B_CASES
+    manifest = approved_fixture.manifest
+    activation_id, risk_policy_id = fresh_conn.execute(
+        "select id,risk_policy_id from decision._active_ppl_policy()"
+    ).fetchone()
+    seeded = _seed_state(
+        fresh_conn, owner_ids=(OWNER1, OWNER2), case=GATE_B_CASES[0],
+        suffix="task4_import_seal_writer",
+        policy=(
+            {
+                "formula_version_id": manifest.formula_version_id,
+                "formula_rule_ids": [row["id"] for row in manifest.formula_rules],
+                "scenario_mode": manifest.scenario_mode,
+                "counterfactual_method": manifest.counterfactual_method,
+                "scenario_input_scale": manifest.scenario_input_scale,
+            },
+            {"risk_policy_id": risk_policy_id},
+            {"policy_activation_id": activation_id},
+        ),
+    )
+    _reset(fresh_conn)
+    dsn = ("postgresql://postgres:postgres@127.0.0.1:54322/"
+           f"{fresh_conn.info.dbname}")
+    blocker = psycopg.connect(dsn, autocommit=False)
+    blocker.execute("select app.ppl_reference_snapshot_lock()")
+    operations = ("import", "seal", "public_writer")
+    ready = [threading.Event() for _ in operations]
+    pids = [None for _ in operations]
+
+    def run(index: int, operation: str):
+        try:
+            with psycopg.connect(dsn, autocommit=True) as connection:
+                connection.execute("set lock_timeout='10s'")
+                connection.execute("set statement_timeout='15s'")
+                pids[index] = connection.execute(
+                    "select pg_backend_pid()"
+                ).fetchone()[0]
+                ready[index].set()
+                if operation == "import":
+                    result = load_approved(
+                        connection, approved_fixture.bundle,
+                        approved_fixture.approval_id, manifest,
+                    )
+                else:
+                    _auth(connection, OWNER1)
+                    if operation == "seal":
+                        result = _rpc(
+                            connection, "seal_ppl_offer_evaluation",
+                            seeded.seal_command,
+                        )
+                    else:
+                        result = _rpc(connection, "create_ppl_vendor", _command({
+                            "vendor_key": "vendor_task4_concurrent",
+                            "name_ko": "합성 동시 공급자",
+                            "vendor_type": "other", "contact_note": None,
+                            "source_ref": "synthetic://vendor/task4-concurrent",
+                            "confirmation_reason": "합성 동시 작성 확인",
+                        }))
+                return ("ok", operation, result)
+        except psycopg.Error as error:
+            return ("error", operation, error.sqlstate,
+                    error.diag.message_primary)
+        except OfferImportError as error:
+            return ("error", operation, None, error.code)
+
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as executor:
+            futures = [
+                executor.submit(run, index, operation)
+                for index, operation in enumerate(operations)
+            ]
+            try:
+                assert all(event.wait(5) for event in ready)
+                assert all(_wait_for_advisory_wait(fresh_conn, pid) for pid in pids)
+            finally:
+                blocker.commit()
+            outcomes = [future.result(timeout=17) for future in futures]
+    finally:
+        blocker.rollback()
+        blocker.close()
+    assert not any(
+        outcome[0] == "error" and outcome[2] in {"40P01", "55P03", "57014"}
+        for outcome in outcomes
+    ), outcomes
+    assert all(outcome[0] == "ok" for outcome in outcomes), outcomes
+    assert {outcome[1] for outcome in outcomes} == set(operations)
 
 
 @pytest.mark.parametrize("field,value,code", [
@@ -3457,7 +3760,12 @@ def test_evidence_contains_safe_basename_and_no_absolute_path(
 
 - [ ] Create `import/ppl_offers/load.py` with this literal body. The three
   evidence inserts are last and ordered root → signed review → report; any
-  exception leaves all three and every domain/scenario row rolled back:
+  exception leaves all three and every domain/scenario row rolled back. The
+  exact global-lock `conn.execute` is the first transaction-body statement and
+  no other call may precede it; keep the fail-closed AST audit's direct-SQL and
+  delegated-helper effect classifications current. Preserve global → source
+  advisory → approval/member → reference/policy →
+  domain/evidence order for every future loader write:
 
 ```python
 from __future__ import annotations
@@ -3591,12 +3899,17 @@ def _verify_references(conn, bundle: ApprovalBundle,
                     raise OfferImportError("PPL_IMPORT_REFERENCE_CHANGED")
                 if deliverable.program_id is not None:
                     program = conn.execute(
-                        """select s.id,s.name_ko from biz.tv_shows s
-                            where s.id=%s and exists(
-                              select 1 from biz.broadcast_slots b
-                               where b.tv_show_id=s.id and b.channel_id=%s)
+                        """select s.id,s.name_ko
+                             from biz.tv_shows s
+                             join lateral (
+                               select c.id from biz.channels c
+                                where c.name_ko=s.broadcaster_ko
+                                   or c.code=s.broadcaster_ko
+                                order by c.id limit 1
+                             ) chosen_channel on chosen_channel.id=%s
+                            where s.id=%s
                             for share of s""",
-                        (deliverable.program_id,deliverable.channel_id),
+                        (deliverable.channel_id,deliverable.program_id),
                     ).fetchone()
                     if program != (deliverable.program_id,
                                    deliverable.program_title_raw):
@@ -3632,9 +3945,9 @@ def _target_body(target) -> dict[str, Any]:
     return dataclasses.asdict(target)
 
 
-def _domain_value(conn, sql: str, params: tuple[Any, ...] = ()):
+def _domain_value(call):
     try:
-        row = conn.execute(sql, params).fetchone()
+        row = call().fetchone()
     except psycopg.Error:
         raise OfferImportError("PPL_IMPORT_DOMAIN_REJECTED") from None
     return None if row is None else row[0]
@@ -3672,11 +3985,12 @@ def _choice_body(choice: NormalizedChoiceSet, choice_set_id: int | None,
 def _apply_choice(conn, choice: NormalizedChoiceSet, actor: str):
     if choice.choice_set_disposition == "CREATE":
         body = _choice_body(choice, None, None)
-        _domain_value(conn,"select app.validate_ppl_choice_body(%s::jsonb,false)",
-                      (_json(body),))
-        return _domain_value(conn,
+        _domain_value(lambda: conn.execute(
+            "select app.validate_ppl_choice_body(%s::jsonb,false)",
+            (_json(body),)))
+        return _domain_value(lambda: conn.execute(
             "select biz._record_ppl_choice_set_revision(%s::jsonb,null,%s,true)",
-            (_json(body), actor))
+            (_json(body), actor)))
     current = conn.execute(
         """select s.id,h.id,s.vendor_id,s.product_id
              from biz.ppl_choice_sets s
@@ -3731,11 +4045,12 @@ def _apply_choice(conn, choice: NormalizedChoiceSet, actor: str):
                            for key, value, *_ in stored_targets],
         }
     body = _choice_body(choice, current[0], current[1])
-    _domain_value(conn,"select app.validate_ppl_choice_body(%s::jsonb,true)",
-                  (_json(body),))
-    return _domain_value(conn,
+    _domain_value(lambda: conn.execute(
+        "select app.validate_ppl_choice_body(%s::jsonb,true)",
+        (_json(body),)))
+    return _domain_value(lambda: conn.execute(
         "select biz._record_ppl_choice_set_revision(%s::jsonb,%s,%s,false)",
-        (_json(body), current[1], actor))
+        (_json(body), current[1], actor)))
 
 
 def _offer_body(option: NormalizedOption, choice_set_id: int,
@@ -3809,11 +4124,12 @@ def _apply_offer(conn, option: NormalizedOption, choice_set_id: int,
         option_id, offer_head = current
     body = _offer_body(option, choice_set_id, option_id, offer_head,
                        target_ids, source_sha256)
-    _domain_value(conn,"select app.validate_ppl_offer_body(%s::jsonb)",
-                  (_json(body),))
-    return _domain_value(conn,
+    _domain_value(lambda: conn.execute(
+        "select app.validate_ppl_offer_body(%s::jsonb)",
+        (_json(body),)))
+    return _domain_value(lambda: conn.execute(
         "select biz._record_ppl_offer_revision(%s::jsonb,%s,%s)",
-        (_json(body), offer_head, actor))
+        (_json(body), offer_head, actor)))
 
 
 def _apply_scenario(conn, option: NormalizedOption, choice_revision_id: int,
@@ -3840,9 +4156,9 @@ def _apply_scenario(conn, option: NormalizedOption, choice_revision_id: int,
         "values": [dataclasses.asdict(value) for value in option.scenario.values],
         "confirmation_reason": option.scenario.confirmation_reason,
     }
-    return _domain_value(conn,
+    return _domain_value(lambda: conn.execute(
         "select decision._record_ppl_manual_scenarios(%s::jsonb,%s,%s)",
-        (_json(body), offer_revision_id, actor))
+        (_json(body), offer_revision_id, actor)))
 
 
 def _evidence(conn, kind: str, payload: dict[str, Any]) -> int:
@@ -3856,6 +4172,7 @@ def _evidence(conn, kind: str, payload: dict[str, Any]) -> int:
 def load_approved(conn, bundle: ApprovalBundle, approval_id: int,
                   manifest: ReferenceManifest) -> LoadReport:
     with conn.transaction():
+        conn.execute("select app.ppl_reference_snapshot_lock()")
         current_source = _read_bounded(
             bundle.parsed.source_path, MAX_SOURCE_BYTES, "PPL_IMPORT_SOURCE_IO")
         if current_source != bundle.parsed.source_bytes or \
@@ -4021,7 +4338,10 @@ calculates or duplicates formula/action/budget behavior. File-contract enums
 remain `CANONICAL|KEEP_RAW` in the signed normalized artifact; only the domain
 command body normalizes them to `canonical|keep_raw`. Warning parity is checked
 against the normalized `keep_raw` mode and the exact signed anomaly-key set
-before any domain write is accepted.
+before any domain write is accepted. The structural source-order test and the
+three-lane import/seal/public-writer test are required future-writer audits:
+adding any database read, row lock, advisory lock, or writer before the global
+barrier fails review even if the happy-path import remains green.
 
 ## Step 6: Verify and commit once
 
@@ -4037,6 +4357,9 @@ scripts/import_test.sh
 scripts/db_test.sh
 /Users/hyungkoookkim/evidence-ledger/.venv/bin/python -m pytest \
   tests/unit/test_approve_ppl_offer_import.py -q
+/Users/hyungkoookkim/evidence-ledger/.venv/bin/python -m pytest \
+  import/tests/test_ppl_offer_import.py -q -k \
+  'loader_global_reference_lock or import_seal_and_public_writer'
 /Users/hyungkoookkim/evidence-ledger/.venv/bin/python scripts/ci_smoke.py
 env -u GIT_INDEX_FILE git status --short
 env -u GIT_INDEX_FILE git diff --check

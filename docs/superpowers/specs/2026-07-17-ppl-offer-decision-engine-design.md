@@ -68,7 +68,8 @@ is therefore planned, never described as available.
 
 The existing SwiftUI app is the only Milestone-1 product client. After backend
 capability detection, it may gain a Korean `PPL 판단` tab for bounded reference
-selection, manual offer/scenario entry, sealed comparison, evidence/history,
+selection with explicit cursor-backed continuation, manual offer/scenario entry,
+sealed comparison, evidence/history,
 and a distinct owner-decision action. If the deployed capability RPC is absent
 or unsupported, the existing two-tab app remains unchanged.
 
@@ -97,7 +98,10 @@ When sources disagree, authority is ordered as follows:
 6. Machine-extracted fields are provisional until an owner confirms every
    financial and contractual field.
 
-M1 consumes only items 1 and 2 and owner-entered manual scenarios. Quote facts
+M1 records item 2 and owner-entered manual scenarios for prospective offer
+calculation. Item 1 remains the authoritative settled outcome record but is not
+an M1 calculator input or snapshot selector; using it for a later baseline,
+attribution, or learning model requires a separate reviewed design. Quote facts
 never enter `biz.ppl_allocations`; external/provider facts do not exist in this
 milestone. Existing P&L arithmetic must classify internal allocations positively
 as `source IN ('form','excel_import')` and agency reconciliation exactly as
@@ -171,15 +175,22 @@ and evidence write in one transaction; any reject rolls back all of it.
 Current-head views are presentation conveniences, never historical selectors.
 Task 3 defines a separate selector per table because time columns differ:
 vendor/choice/offer/scenario rows use their immutable `created_at`; policy pair
-activation uses `activated_at`; booking spend uses server `booked_at`; existing
-`broadcast_results` uses `entered_at`. A candidate is at or before the cutoff
-and has no same-identity successor at or before that cutoff.
+activation uses `activated_at`; booking spend uses server `booked_at`. A
+candidate is at or before the cutoff and has no same-identity successor at or
+before that cutoff. Legacy settled `broadcast_results` remain authoritative
+outcome data, but they are not calculator inputs or snapshot selectors in M1;
+binding them into a later decision model requires a separate reviewed plan and
+the same commit-stable writer protocol.
 
-The public seal RPC rejects every client cutoff and supplies
-`transaction_timestamp()`. Only an ungranted database-test helper may accept a
-fixed synthetic cutoff. A sealed batch remains immutable after later revisions;
-a later owner action fails if the exact choice, offer, scenario, formula, risk,
-or activation binding is no longer current.
+The public seal RPC rejects every client cutoff. After acquiring the shared
+transaction serialization barrier, it calls the private monotonic wall-clock
+stamp helper and supplies that observed server timestamp as the cutoff. The
+helper persists one watermark, returns only a real wall-clock value strictly
+greater than the prior watermark, and fails closed rather than synthesizing a
+future time if the clock stalls or regresses. Only an ungranted database-test
+helper may accept a fixed synthetic cutoff. A sealed batch remains immutable
+after later revisions; a later owner action fails if the exact choice, offer,
+scenario, formula, risk, or activation binding is no longer current.
 
 The complete M1 snapshot is JSONB with deterministic arrays. It includes the
 contract/hash labels, cutoff, exact identity/revision IDs, all raw quote/cost

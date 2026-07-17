@@ -620,7 +620,7 @@ Every reference item has exactly:
 | `revision_id` | int64 | yes | non-null exactly for `vendor` and identifies its as-of head revision |
 | `key` | string | yes | channel code for `channel`, vendor key for `vendor`, otherwise null |
 | `label_ko` | text, 1..120 characters | no | owner-visible label |
-| `channel_id` | int64 | yes | non-null for `eligible_slot`; for `tv_show`, null when its legacy broadcaster text has no exact channel match; otherwise null |
+| `channel_id` | int64 | yes | non-null for `eligible_slot`; for `tv_show`, null when its legacy broadcaster text has no exact channel match, otherwise the lowest channel ID among exact `name_ko`/`code` matches; every producer and consumer uses this deterministic tie-break |
 | `product_id` | int64 | yes | non-null exactly for `eligible_slot` |
 | `slot_at` | UTC timestamp | yes | `eligible_slot` with a non-null start time; otherwise null |
 | `commission_model` | `정률 \| 반특 \| 완특 \| 직매입 \| 반반특 \| 정액` | yes | non-null exactly for `eligible_slot` |
@@ -1155,9 +1155,13 @@ ruling reference; until then it remains `owner_ruling_required`. Success data ha
 
 `seal_ppl_offer_evaluation.body` has exactly `choice_set_id` and
 `choice_set_revision_id` (`int64`). There is no client cutoff, formula/policy
-selector, scenario selector, action, or output field. The server selects the
-active pair and as-of facts at `transaction_timestamp()` and evaluates every
-current option, maximum 50.
+selector, scenario selector, action, or output field. The server serializes
+with every participating immutable writer, then generates a monotonic observed
+wall-clock cutoff that is strictly later than every participating timestamp
+serialized before it. It selects the active pair and as-of facts at that cutoff
+and evaluates every current option, maximum 50. The server fails closed if the
+observed wall clock cannot advance beyond the persisted watermark; it never
+accepts a client cutoff or invents a logical future timestamp.
 
 Success data has exactly the same batch/header plus `items` shape as §4.6,
 except it omits paging keys `snapshot_at` and `next_cursor` because the command

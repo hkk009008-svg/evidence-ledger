@@ -398,3 +398,50 @@ Alternatives considered:
   model work is deferred rather than removed.
 - Milestone 1 has no provider/network/scraping path and never writes an offer or
   booking into accounting PPL allocations.
+
+---
+
+## ADR-009: Serialize decision cutoffs with immutable writers (2026-07-17)
+
+**Status:** Accepted for the Milestone-1 contract; activation remains owner-gated
+
+**Context:**
+The first PPL offer contract described the public seal cutoff as
+`transaction_timestamp()` and listed a historical selector for legacy
+`biz.broadcast_results`. Review of the literal implementation plan exposed two
+contradictions. A transaction may begin while an earlier writer is waiting on
+the shared serialization barrier, so its transaction timestamp can be earlier
+than a writer that nevertheless commits before sealing. Also, the M1 calculator
+does not consume settled broadcast results: its `results` snapshot member is the
+deterministic per-offer calculation output. Keeping an unused broadcast-result
+selector would create dead, non-commit-stable infrastructure and imply a model
+input the product has not approved.
+
+**Decision:**
+The public seal first crosses the same transaction-scoped serialization barrier
+as every participating immutable writer, then obtains its cutoff from the
+private persistent wall-clock watermark helper. The helper returns and persists
+only an observed server time strictly greater than the prior watermark and
+fails closed if the clock cannot advance; it never synthesizes a logical future
+timestamp. Migration cutover locks the four legacy reference tables while it
+seeds the watermark from their greatest committed timestamp and installs the
+new defaults/writer order.
+
+Legacy settled `biz.broadcast_results` remain the authoritative outcome record,
+but they are not an input or historical selector in the M1 offer calculator.
+Adding settled outcomes to a later baseline, attribution, or learning model
+requires a separate owner-approved design plus a commit-stable timestamp/writer
+protocol and concurrency proof.
+
+**Consequences:**
+
+- A writer serialized before a first page or public seal cannot receive a
+  participating timestamp later than that snapshot/cutoff.
+- Clock rollback or a future-most pre-migration legacy timestamp causes a
+  bounded fail-closed error instead of a silently incomplete snapshot.
+- Cursor pages retain the frozen future check against their new transaction's
+  `transaction_timestamp()`; they do not reacquire the writer barrier.
+- Settled sales remain authoritative for outcome analysis without being
+  silently treated as an approved prospective-offer formula input.
+- The API contract hash changes and every dependent task plan must pin the new
+  hash before implementation or acceptance work continues.

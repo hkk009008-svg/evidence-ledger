@@ -7,12 +7,13 @@
 > checkbox (`- [ ]`) syntax for tracking.
 
 **Contract:** `ppl-offer-api-v1`, SHA-256
-`7393fdca4cb1a957c5a6ec5b1ff277a09666d42c5ee470f6535dd0c5e0e8dc34`.
+`d94a603fde617ea1ad700f2c94a6b5102b5ecc98e1b2af05aa6a68026e555445`.
 Recompute the hash before work; mismatch blocks dispatch.
 
 **Status:** Fail-closed plan complete; dispatch requires Task 1 GO plus
 independent Task-2 spec GO and executability GO. This task returns no calculated
-action and activates no formula/risk/import/iOS behavior.
+action and activates no formula, risk policy, import lane, or product-client
+behavior.
 
 **Goal:** Add stable vendor/choice-set/option identities, immutable complete
 revisions, bounded reference reads, private actor-scoped command receipts, and
@@ -53,14 +54,71 @@ are never changed.
 - Create: `db/tests/test_ppl_offer_api_contract.py`
 - Modify: `db/tests/test_metric_views.py`
 - Modify: `db/tests/test_rls_grants.py`
+- Modify: `import/run_import.py`
+- Modify: `import/tests/test_import_end_to_end.py`
 - Modify: `ARCHITECTURE.md`
 - Modify: `OPERATIONS.md`
+- Modify: `docs/MANUAL.md`
 
 ## Interfaces
 
 **Consumes:** Task-1 `app.require_active_member()`,
 `app.require_active_owner()`, `app.is_active_member()`, and
 `app.raise_ppl_error(...)`.
+
+Migration 002 also produces two private, ungranted, VOLATILE SECURITY DEFINER
+snapshot primitives consumed by Task 3:
+
+```text
+app.ppl_reference_snapshot_lock() returns void
+app.ppl_reference_created_at() returns timestamptz
+```
+
+Both signatures remain denied to `authenticated` and `anon`. Every
+participating production insert omits its timestamp so the default acquires the
+single fixed transaction advisory lock. A trusted administrator may still
+insert an explicit timestamp for repair/fixture work, but doing so is an
+explicit bypass of the stateless-pagination serialization guarantee and is not
+a public or loader capability. `app.command_receipts.created_at` is explicitly
+non-paged audit metadata and keeps its ordinary server transaction timestamp;
+it is not a participant in the reference watermark.
+
+All command writers use one universal lock order. After the active-owner check,
+`app.ppl_begin_command` may take only its receipt/idempotency advisory lock and
+return a replay. Every non-replay path then takes
+`app.ppl_reference_snapshot_lock()` before validation that can lock domain
+state, before any domain row lock, and before any other domain/policy/month
+advisory lock. The three private revision writers repeat the same reference
+lock as their first stateful action, so a future trusted loader cannot invert
+the order. The lock is transaction-scoped and reentrant in the public-wrapper
+path. Migration 002 also replaces legacy `biz._record_slot_trusted(jsonb)` so
+the global lock precedes its channel/product resolution and insert. Both
+`run_import.py` lanes explicitly acquire the same global lock immediately after
+opening their transaction and before their lane/root advisory lock, evidence
+write, or domain work; timestamp defaults then reacquire it reentrantly.
+
+This is a deliberate M1 tradeoff: the one fixed transaction advisory lock
+serializes all participating writes and remains held until the enclosing
+RPC/import transaction ends. Every issued stamp also updates one private
+singleton watermark row, so first-page reads are writes and repeated stamps
+create ordinary PostgreSQL update bloat. The bounded wait fails closed rather
+than inventing a future timestamp if the wall clock stalls/regresses. Those
+costs are acceptable for this two-user system and its bounded imports. Revisit
+the snapshot design before any high-throughput ingestion lane; do not shorten,
+shard, or replace the lock/watermark as an unreviewed optimization.
+
+Migration 002 initializes that singleton while holding the same global lock.
+Because pre-upgrade writers do not yet know that advisory key, the migration
+also takes `SHARE ROW EXCLUSIVE` locks on all four legacy participating tables
+before reading their maxima and holds those table locks through the trusted-
+writer replacement, default cutover, and migration commit. Thus no old writer
+can land between the maximum scan and the cutover.
+Its initial `last_at` is the greatest existing `created_at` across the four
+legacy participating tables (`channels`, `products`, `tv_shows`, and
+`broadcast_slots`), using `-infinity` only when all four are empty. An upgrade
+with a future-most legacy row therefore preserves the barrier and makes the
+bounded real-clock helper fail closed until wall time advances; it never resets
+or rewinds the watermark.
 
 **Produces:** the exact Task-2 RPCs from the API contract:
 
@@ -83,9 +141,15 @@ client SELECT policy or table grant.
   constants/helpers and golden tests:
 
 ```python
+import base64
+import concurrent.futures
 import hashlib
 import json
+import re
+import threading
+import time
 import uuid
+from pathlib import Path
 
 import psycopg
 import pytest
@@ -211,9 +275,9 @@ def test_command_result_is_actor_scoped_and_same_lock(db):
     assert absent["data"] == {"state":"confirmed_absent","response":None}
 ```
 
-- [ ] In the same `db/tests/test_ppl_offer_api_contract.py` file, add
-  `import base64` with the imports and append these complete cursor/reference/
-  read-ACL tests:
+- [ ] In the same `db/tests/test_ppl_offer_api_contract.py` file, append these
+  complete cursor/reference/read-ACL tests. The imports above intentionally
+  include the concurrency and canonical-base64 helpers used below:
 
 ```python
 def _reference_request(kind, *, query=None, channel_id=None, limit=50, after=None):
@@ -248,6 +312,25 @@ def _encode_cursor(db, body):
     raw = canonical.encode("utf-8")
     encoded = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
     return f"ppl1.{encoded}.{hashlib.sha256(raw).hexdigest()}"
+
+
+def _raw_cursor(raw):
+    encoded = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    return f"ppl1.{encoded}.{hashlib.sha256(raw).hexdigest()}"
+
+
+def _noncanonical_base64url_alias(encoded):
+    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    remainder = len(encoded) % 4
+    assert remainder in (2, 3), "fixture must have unused base64 pad bits"
+    unused_bits = 4 if remainder == 2 else 2
+    index = alphabet.index(encoded[-1])
+    assert index & ((1 << unused_bits) - 1) == 0
+    alias = encoded[:-1] + alphabet[index | 1]
+    assert alias != encoded
+    assert base64.urlsafe_b64decode(alias + "=" * (-len(alias) % 4)) == \
+        base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
+    return alias
 
 
 def test_reference_empty_page_and_terminal_null_cursor(db):
@@ -333,12 +416,103 @@ def test_reference_cursor_rejects_bad_base64_digest_and_future_snapshot(db):
         assert "PPL_INVALID_CURSOR" in str(exc.value)
 
 
+def test_reference_cursor_rejects_framing_utf8_and_noncanonical_json(db):
+    add_member(db, OWNER)
+    db.execute("insert into biz.products(name_ko) values ('합성 A'),('합성 B')")
+    auth(db, OWNER)
+    cursor = _list_reference(
+        db, _reference_request("product", limit=1)
+    )["data"]["next_cursor"]
+    prefix, encoded, digest_hex = cursor.split(".")
+    body = _decode_cursor(cursor)
+    noncanonical_json = json.dumps(
+        body, ensure_ascii=False, separators=(",", ":")
+    ).encode("utf-8")
+    assert noncanonical_json != db.execute(
+        "select %s::jsonb::text", (json.dumps(body),)
+    ).fetchone()[0].encode("utf-8")
+    invalid = [
+        f"ppl2.{encoded}.{digest_hex}",
+        f"{prefix}.{encoded}.{digest_hex}.extra",
+        f"{prefix}.***.{digest_hex}",
+        f"{prefix}.A.{hashlib.sha256(b'').hexdigest()}",
+        _raw_cursor(b"\xff"),
+        _raw_cursor(noncanonical_json),
+    ]
+    for bad_cursor in invalid:
+        with pytest.raises(psycopg.errors.RaiseException) as exc:
+            _list_reference(
+                db, _reference_request("product", limit=1, after=bad_cursor)
+            )
+        assert "PPL_INVALID_CURSOR" in str(exc.value)
+
+
+@pytest.mark.parametrize("mutation", ["missing", "extra", "bad_sort_id", "bad_sort_time"])
+def test_reference_cursor_rejects_missing_extra_and_sort_keys(db, mutation):
+    add_member(db, OWNER)
+    db.execute("insert into biz.products(name_ko) values ('합성 A'),('합성 B')")
+    auth(db, OWNER)
+    cursor = _list_reference(
+        db, _reference_request("product", limit=1)
+    )["data"]["next_cursor"]
+    body = _decode_cursor(cursor)
+    if mutation == "missing":
+        body.pop("last_id")
+    elif mutation == "extra":
+        body["extra"] = True
+    elif mutation == "bad_sort_id":
+        body["last_id"] = 1.5
+    else:
+        body["last_created_at"] = "2999-01-01T00:00:00Z"
+    with pytest.raises(psycopg.errors.RaiseException) as exc:
+        _list_reference(
+            db, _reference_request(
+                "product", limit=1, after=_encode_cursor(db, body)
+            ),
+        )
+    assert "PPL_INVALID_CURSOR" in str(exc.value)
+
+
+def test_reference_cursor_rejects_noncanonical_base64url_pad_bits(db):
+    add_member(db, OWNER)
+    db.execute("insert into biz.products(name_ko) values ('합성 A'),('합성 B')")
+    auth(db, OWNER)
+    cursor = _list_reference(
+        db, _reference_request("product", limit=1)
+    )["data"]["next_cursor"]
+    body = _decode_cursor(cursor)
+    canonical = None
+    for last_id in range(1, 100):
+        body["last_id"] = last_id
+        candidate = _encode_cursor(db, body)
+        if len(candidate.split(".")[1]) % 4 in (2, 3):
+            canonical = candidate
+            break
+    assert canonical is not None
+    prefix, encoded, digest_hex = canonical.split(".")
+    alias = _noncanonical_base64url_alias(encoded)
+    with pytest.raises(psycopg.errors.RaiseException) as exc:
+        _list_reference(
+            db,
+            _reference_request(
+                "product", limit=1,
+                after=f"{prefix}.{alias}.{digest_hex}",
+            ),
+        )
+    assert "PPL_INVALID_CURSOR" in str(exc.value)
+
+
 def test_all_five_reference_kinds_have_closed_projection(db):
     add_member(db, OWNER)
     channel = db.execute(
         "insert into biz.channels(code,name_ko) "
         "values ('ZZ','합성채널') returning id"
     ).fetchone()[0]
+    later_matching_channel = db.execute(
+        "insert into biz.channels(code,name_ko) "
+        "values ('합성채널','합성다른채널') returning id"
+    ).fetchone()[0]
+    assert channel < later_matching_channel
     product = db.execute(
         "insert into biz.products(name_ko) values ('합성상품') returning id"
     ).fetchone()[0]
@@ -365,6 +539,11 @@ def test_all_five_reference_kinds_have_closed_projection(db):
         assert response["data"]["kind"] == kind
         assert response["data"]["items"]
         assert all(set(item) == expected_keys for item in response["data"]["items"])
+    tv_show = _list_reference(db, _reference_request("tv_show"))["data"]["items"]
+    assert len(tv_show) == 1 and tv_show[0]["channel_id"] == channel
+    assert _list_reference(db, _reference_request(
+        "tv_show", channel_id=later_matching_channel,
+    ))["data"]["items"] == []
 
 
 def test_reference_and_recovery_have_no_anon_execute(db):
@@ -380,14 +559,144 @@ def test_reference_and_recovery_have_no_anon_execute(db):
                 "request_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
             }),),
         )
+
+
+def _db_dsn(db):
+    return f"postgresql://postgres:postgres@127.0.0.1:54322/{db.info.dbname}"
+
+
+def _wait_for_advisory_wait(db, pid):
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        waiting = db.execute(
+            "select wait_event_type='Lock' and wait_event='advisory' "
+            "from pg_stat_activity where pid=%s", (pid,),
+        ).fetchone()
+        if waiting and waiting[0]:
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def test_first_reference_page_waits_for_preexisting_writer_whole_transaction(db):
+    add_member(db, OWNER)
+    writer_ready = threading.Event()
+    release_writer = threading.Event()
+    reader_pid_ready = threading.Event()
+    state = {}
+
+    def write_two_rows():
+        with psycopg.connect(_db_dsn(db), autocommit=False) as conn:
+            ids = [row[0] for row in conn.execute(
+                "insert into biz.products(name_ko) values "
+                "('합성 선행 쓰기 A'),('합성 선행 쓰기 B') returning id"
+            ).fetchall()]
+            writer_ready.set()
+            assert release_writer.wait(5)
+            conn.commit()
+            return ids
+
+    def read_first_page():
+        with psycopg.connect(_db_dsn(db), autocommit=True) as conn:
+            auth(conn, OWNER)
+            state["reader_pid"] = conn.execute(
+                "select pg_backend_pid()"
+            ).fetchone()[0]
+            reader_pid_ready.set()
+            return _list_reference(
+                conn, _reference_request("product", limit=50)
+            )["data"]
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        writer = pool.submit(write_two_rows)
+        assert writer_ready.wait(5)
+        reader = pool.submit(read_first_page)
+        assert reader_pid_ready.wait(5)
+        try:
+            assert _wait_for_advisory_wait(db, state["reader_pid"])
+        finally:
+            release_writer.set()
+        written_ids = writer.result(timeout=5)
+        page = reader.result(timeout=5)
+    assert {item["id"] for item in page["items"]} == set(written_ids)
+
+
+def test_writer_after_page_one_cannot_enter_snapshot_and_page_two_does_not_lock(db):
+    add_member(db, OWNER)
+    original_ids = [row[0] for row in db.execute(
+        "insert into biz.products(name_ko) values "
+        "('합성 원본 A'),('합성 원본 B'),('합성 원본 C') returning id"
+    ).fetchall()]
+    auth(db, OWNER)
+    first = _list_reference(
+        db, _reference_request("product", limit=1)
+    )["data"]
+    reset(db)
+    writer_ready = threading.Event()
+    release_writer = threading.Event()
+
+    def write_after_snapshot():
+        with psycopg.connect(_db_dsn(db), autocommit=False) as conn:
+            ids = [row[0] for row in conn.execute(
+                "insert into biz.products(name_ko) values "
+                "('합성 후행 쓰기 A'),('합성 후행 쓰기 B') returning id"
+            ).fetchall()]
+            writer_ready.set()
+            assert release_writer.wait(5)
+            conn.commit()
+            return ids
+
+    def read_later_page():
+        with psycopg.connect(_db_dsn(db), autocommit=True) as conn:
+            auth(conn, OWNER)
+            return _list_reference(conn, _reference_request(
+                "product", limit=50, after=first["next_cursor"]
+            ))["data"]
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        writer = pool.submit(write_after_snapshot)
+        assert writer_ready.wait(5)
+        try:
+            second = pool.submit(read_later_page).result(timeout=2)
+        finally:
+            release_writer.set()
+        later_ids = writer.result(timeout=5)
+    paged_ids = [item["id"] for item in first["items"] + second["items"]]
+    assert set(paged_ids) == set(original_ids)
+    assert not set(paged_ids) & set(later_ids)
+    assert second["snapshot_at"] == first["snapshot_at"]
+    auth(db, OWNER)
+    third = _list_reference(db, _reference_request(
+        "product", limit=50, after=first["next_cursor"]
+    ))["data"]
+    reset(db)
+    assert not {item["id"] for item in third["items"]} & set(later_ids)
+    assert third["snapshot_at"] == first["snapshot_at"]
+    assert db.execute(
+        "select bool_and(created_at>%s::timestamptz) "
+        "from biz.products where id=any(%s)",
+        (first["snapshot_at"], later_ids),
+    ).fetchone() == (True,)
 ```
 
 - [ ] Create `db/tests/test_ppl_offer_domain.py` with complete direct-table
   structural cases. Use trusted admin inserts only to isolate constraints:
 
 ```python
+import ast
+import json
+import re
+import uuid
+from pathlib import Path
+
 import psycopg
 import pytest
+
+from conftest import ADMIN_DSN, _install_supabase_auth_helpers
+from test_ppl_offer_api_contract import (
+    OWNER, _list_reference, _reference_request,
+    add_member, auth, command, reset,
+)
 
 
 def _seed_entities(db):
@@ -476,6 +785,702 @@ def test_domain_tables_are_append_only(db, table):
     assert f"{table}_no_truncate" in names
 
 
+@pytest.mark.parametrize("table", [
+    "channels", "products", "tv_shows", "broadcast_slots",
+])
+def test_legacy_reference_rows_are_append_only_at_runtime(db, table):
+    channel, product = _seed_entities(db)
+    db.execute(
+        "insert into biz.tv_shows(name_ko,broadcaster_ko) "
+        "values ('합성프로그램','합성채널')"
+    )
+    db.execute(
+        """insert into biz.broadcast_slots(
+             broadcast_date,start_time,channel_id,product_id,commission_model,
+             source,entered_by)
+           values('2026-12-01','10:00',%s,%s,'정률','excel_import','합성')""",
+        (channel, product),
+    )
+    for statement in (
+        f"update biz.{table} set created_at=created_at",
+        f"delete from biz.{table}",
+        f"truncate biz.{table} cascade",
+    ):
+        with pytest.raises(psycopg.errors.RaiseException) as exc:
+            db.execute(statement)
+        assert "PPL_APPEND_ONLY" in str(exc.value)
+
+
+def test_reference_snapshot_helpers_defaults_acl_and_volatility(db):
+    helpers = db.execute(
+        """select p.proname,p.provolatile,p.prosecdef,
+                  p.prorettype::regtype::text,p.proconfig,
+                  has_function_privilege('authenticated',p.oid,'EXECUTE'),
+                  has_function_privilege('anon',p.oid,'EXECUTE')
+             from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+            where n.nspname='app' and p.proname in
+              ('ppl_reference_snapshot_lock','ppl_reference_created_at')
+            order by p.proname"""
+    ).fetchall()
+    assert helpers == [
+        ("ppl_reference_created_at", "v", True,
+         "timestamp with time zone",
+         ["search_path=app, pg_catalog, pg_temp"], False, False),
+        ("ppl_reference_snapshot_lock", "v", True, "void",
+         ["search_path=pg_catalog, pg_temp"], False, False),
+    ]
+    assert db.execute(
+        """select p.provolatile from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+            where n.nspname='biz' and p.proname='list_ppl_reference_data'
+              and pg_get_function_identity_arguments(p.oid)='p_request jsonb'"""
+    ).fetchone() == ("v",)
+    expected = {
+        ("biz", "channels", "created_at"),
+        ("biz", "products", "created_at"),
+        ("biz", "tv_shows", "created_at"),
+        ("biz", "broadcast_slots", "created_at"),
+        ("biz", "vendors", "created_at"),
+        ("biz", "vendor_revisions", "created_at"),
+        ("biz", "ppl_choice_sets", "created_at"),
+        ("biz", "ppl_choice_set_revisions", "created_at"),
+        ("biz", "ppl_choice_set_targets", "created_at"),
+        ("biz", "ppl_choice_set_events", "created_at"),
+        ("biz", "ppl_offer_options", "created_at"),
+        ("biz", "ppl_offer_revisions", "created_at"),
+        ("biz", "ppl_offer_deliverables", "created_at"),
+        ("biz", "ppl_offer_constraint_facts", "confirmed_at"),
+    }
+    rows = db.execute(
+        """select n.nspname,c.relname,a.attname,
+                  pg_get_expr(d.adbin,d.adrelid)
+             from pg_attrdef d join pg_attribute a
+               on a.attrelid=d.adrelid and a.attnum=d.adnum
+             join pg_class c on c.oid=d.adrelid
+             join pg_namespace n on n.oid=c.relnamespace
+            where (n.nspname,c.relname,a.attname) in (
+              select x.schema_name,x.table_name,x.column_name
+              from jsonb_to_recordset(%s::jsonb)
+                as x(schema_name text,table_name text,column_name text))""",
+        (json.dumps([
+            {"schema_name": schema, "table_name": table, "column_name": column}
+            for schema, table, column in sorted(expected)
+        ]),),
+    ).fetchall()
+    assert {(schema, table, column) for schema, table, column, _ in rows} == expected
+    assert all(default == "app.ppl_reference_created_at()" for *_, default in rows)
+    assert db.execute(
+        """select pg_get_expr(d.adbin,d.adrelid) from pg_attrdef d
+             join pg_attribute a on a.attrelid=d.adrelid and a.attnum=d.adnum
+            where d.adrelid='app.command_receipts'::regclass
+              and a.attname='created_at'"""
+    ).fetchone() == ("transaction_timestamp()",)
+    assert db.execute(
+        """select c.relrowsecurity,
+                  has_table_privilege('authenticated',c.oid,'SELECT,INSERT,UPDATE,DELETE'),
+                  has_table_privilege('anon',c.oid,'SELECT,INSERT,UPDATE,DELETE'),
+                  (select count(*) from pg_policy x where x.polrelid=c.oid)
+             from pg_class c where c.oid='app.ppl_reference_clock'::regclass"""
+    ).fetchone() == (True, False, False, 0)
+    clock_source = db.execute(
+        "select prosrc from pg_proc "
+        "where oid='app.ppl_reference_created_at()'::regprocedure"
+    ).fetchone()[0]
+    clock_code = _mask_sql_noncode(
+        clock_source.lower(), "app.ppl_reference_created_at()",
+    )
+    assert clock_code.index("ppl_reference_snapshot_lock()") < \
+        clock_code.index("from app.ppl_reference_clock")
+    assert re.search(r"\bfor\s+update\b", clock_code)
+    assert _EXECUTABLE_CLOCK_ASSIGNMENT.search(clock_code)
+    assert re.search(r"\bpg_catalog\s*\.\s*pg_sleep\s*\(\s*0\.002\s*\)", clock_code)
+    assert re.search(r"\bupdate\s+app\s*\.\s*ppl_reference_clock\b", clock_code)
+    assert not re.search(r"\blast_at\s*\+", clock_code)
+    migration_sql = (
+        Path(__file__).resolve().parents[2]
+        / "supabase/migrations/20260717000200_ppl_offer_domain.sql"
+    ).read_text(encoding="utf-8").lower()
+    advisory_at = migration_sql.index("select app.ppl_reference_snapshot_lock()")
+    legacy_table_lock_at = migration_sql.index(
+        "lock table biz.channels,biz.products,biz.tv_shows,biz.broadcast_slots"
+    )
+    watermark_seed_at = migration_sql.index(
+        "insert into app.ppl_reference_clock(singleton,last_at)"
+    )
+    trusted_writer_cutover_at = migration_sql.index(
+        "create or replace function biz._record_slot_trusted"
+    )
+    default_cutover_at = migration_sql.index(
+        "alter table biz.channels alter column created_at"
+    )
+    assert advisory_at < legacy_table_lock_at < watermark_seed_at
+    assert watermark_seed_at < trusted_writer_cutover_at < default_cutover_at
+
+
+def test_future_reference_watermark_fails_public_write_and_first_page_closed(db):
+    add_member(db, OWNER)
+    reset(db)
+    original_last = db.execute(
+        "select last_at::text from app.ppl_reference_clock where singleton"
+    ).fetchone()[0]
+    db.execute(
+        "update app.ppl_reference_clock "
+        "set last_at=clock_timestamp()+interval '1 minute' where singleton"
+    )
+    body = {
+        "vendor_key": "watermark_failure",
+        "name_ko": "합성 시계 역행",
+        "vendor_type": "other",
+        "contact_note": None,
+        "source_ref": "synthetic://clock-regression",
+        "confirmation_reason": "합성 시계 역행 차단",
+    }
+    try:
+        auth(db, OWNER)
+        with pytest.raises(psycopg.errors.RaiseException) as write_error:
+            db.execute(
+                "select biz.create_ppl_vendor(%s::jsonb)",
+                (json.dumps(command(body)),),
+            )
+        assert write_error.value.diag.message_primary == "PPL_INTERNAL"
+        reset(db)
+        assert db.execute(
+            "select count(*) from biz.vendors where vendor_key='watermark_failure'"
+        ).fetchone() == (0,)
+        assert db.execute(
+            "select count(*) from app.command_receipts "
+            "where operation='create_ppl_vendor'"
+        ).fetchone() == (0,)
+        auth(db, OWNER)
+        with pytest.raises(psycopg.errors.RaiseException) as read_error:
+            _list_reference(db, _reference_request("product", limit=1))
+        assert read_error.value.diag.message_primary == "PPL_INTERNAL"
+    finally:
+        reset(db)
+        db.execute(
+            "update app.ppl_reference_clock set last_at=%s::timestamptz where singleton",
+            (original_last,),
+        )
+
+
+def test_upgrade_seeds_reference_clock_from_future_most_legacy_row():
+    root = Path(__file__).resolve().parents[2]
+    migration = root / "supabase/migrations/20260717000200_ppl_offer_domain.sql"
+    predecessors = sorted(
+        path for path in (root / "supabase/migrations").glob("*.sql")
+        if path.name < migration.name
+    )
+    assert migration.exists() and predecessors
+    database_name = f"test_ppl_clock_upgrade_{uuid.uuid4().hex[:12]}"
+    with psycopg.connect(ADMIN_DSN, autocommit=True) as admin:
+        admin.execute(f'create database "{database_name}"')
+    dsn = f"postgresql://postgres:postgres@127.0.0.1:54322/{database_name}"
+    connection = None
+    try:
+        connection = psycopg.connect(dsn, autocommit=True)
+        _install_supabase_auth_helpers(connection)
+        for predecessor in predecessors:
+            connection.execute(predecessor.read_text(encoding="utf-8"))
+        oldest, channel_at, slot_at, future_most = connection.execute(
+            """select clock_timestamp()-interval '3 seconds',
+                      clock_timestamp()-interval '2 seconds',
+                      clock_timestamp()-interval '1 second',
+                      clock_timestamp()+interval '1 minute'"""
+        ).fetchone()
+        channel_id = connection.execute(
+            "insert into biz.channels(code,name_ko,created_at) "
+            "values ('UP','합성 업그레이드 채널',%s) returning id",
+            (channel_at,),
+        ).fetchone()[0]
+        product_id = connection.execute(
+            "insert into biz.products(name_ko,created_at) "
+            "values ('합성 업그레이드 상품',%s) returning id",
+            (future_most,),
+        ).fetchone()[0]
+        connection.execute(
+            "insert into biz.tv_shows(name_ko,broadcaster_ko,created_at) "
+            "values ('합성 업그레이드 프로그램','합성 채널',%s)",
+            (oldest,),
+        )
+        connection.execute(
+            """insert into biz.broadcast_slots(
+                 broadcast_date,start_time,channel_id,product_id,
+                 commission_model,source,entered_by,created_at)
+               values ('2026-12-01','10:00',%s,%s,'정률',
+                       'excel_import','합성 업그레이드',%s)""",
+            (channel_id, product_id, slot_at),
+        )
+        connection.execute(migration.read_text(encoding="utf-8"))
+        assert connection.execute(
+            "select last_at from app.ppl_reference_clock where singleton"
+        ).fetchone() == (future_most,)
+        with pytest.raises(psycopg.errors.RaiseException) as error:
+            connection.execute("select app.ppl_reference_created_at()")
+        assert error.value.diag.message_primary == "PPL_INTERNAL"
+    finally:
+        if connection is not None:
+            connection.close()
+        with psycopg.connect(ADMIN_DSN, autocommit=True) as admin:
+            admin.execute(f'drop database "{database_name}" with (force)')
+
+
+_MUTATION_CANDIDATE = re.compile(
+    r"\b(?P<verb>insert\s+into|delete\s+from|truncate(?:\s+table)?|update)"
+    r"\s+(?:only\s+)?(?P<target>[^\s(;,]+)",
+    re.I,
+)
+_QUALIFIED_RELATION = re.compile(
+    r"(?P<schema>[a-z_][a-z0-9_]*)\.(?P<table>[a-z_][a-z0-9_]*)",
+    re.I,
+)
+_MUTATION_HINT = re.compile(
+    r"\binsert\s+into\b|\bdelete\s+from\b|\btruncate(?:\s+table)?\b|"
+    r"\bupdate\s+(?!or\b|of\b|on\b)\S+\s+set\b",
+    re.I,
+)
+_DOLLAR_QUOTE = re.compile(r"\$(?:[a-z_][a-z0-9_]*)?\$", re.I)
+_EXECUTABLE_CLOCK_ASSIGNMENT = re.compile(
+    r"\bv_now\s*:=\s*pg_catalog\s*\.\s*clock_timestamp\s*\(\s*\)\s*;",
+    re.I,
+)
+
+
+def _mask_sql_noncode(sql, origin):
+    """Blank literals/comments without changing length or newline offsets."""
+    masked = list(sql)
+
+    def blank(start, end):
+        for index in range(start, end):
+            if masked[index] not in "\r\n":
+                masked[index] = " "
+
+    index = 0
+    while index < len(sql):
+        if sql.startswith("--", index):
+            end = sql.find("\n", index + 2)
+            end = len(sql) if end < 0 else end
+            blank(index, end)
+            index = end
+            continue
+        if sql.startswith("/*", index):
+            depth = 1
+            end = index + 2
+            while end < len(sql) and depth:
+                if sql.startswith("/*", end):
+                    depth += 1
+                    end += 2
+                elif sql.startswith("*/", end):
+                    depth -= 1
+                    end += 2
+                else:
+                    end += 1
+            if depth:
+                raise AssertionError(f"{origin}: unterminated block comment")
+            blank(index, end)
+            index = end
+            continue
+        if sql[index] == "'":
+            escape_string = (
+                index > 0 and sql[index - 1] in "eE"
+                and (index < 2 or not re.match(
+                    r"[a-z0-9_$]", sql[index - 2], re.I
+                ))
+            )
+            end = index + 1
+            while end < len(sql):
+                if escape_string and sql[end] == "\\" and end + 1 < len(sql):
+                    end += 2
+                    continue
+                if sql[end] == "'":
+                    if end + 1 < len(sql) and sql[end + 1] == "'":
+                        end += 2
+                        continue
+                    end += 1
+                    break
+                end += 1
+            else:
+                raise AssertionError(f"{origin}: unterminated single-quoted literal")
+            blank(index, end)
+            index = end
+            continue
+        if sql[index] == "$" and (
+                index == 0 or not re.match(r"[a-z0-9_$]", sql[index - 1], re.I)):
+            opener = _DOLLAR_QUOTE.match(sql, index)
+            if opener is not None:
+                delimiter = opener.group(0)
+                close = sql.find(delimiter, opener.end())
+                if close < 0:
+                    raise AssertionError(f"{origin}: unterminated dollar-quoted literal")
+                end = close + len(delimiter)
+                blank(index, end)
+                index = end
+                continue
+        index += 1
+    rendered = "".join(masked)
+    assert len(rendered) == len(sql)
+    return rendered
+
+
+def _is_row_lock_update(sql, offset):
+    prefix = sql[:offset]
+    return re.search(r"\bfor\s+(?:no\s+key\s+)?$", prefix, re.I) is not None
+
+
+def _scan_sql_mutations(sql, origin):
+    scanned = _mask_sql_noncode(sql, origin)
+    if re.search(r"\bexecute\s+(?:format\s*\(|[^;]+)", scanned, re.I):
+        raise AssertionError(f"{origin}: dynamic SQL is unclassified")
+    mutations = []
+    for match in _MUTATION_CANDIDATE.finditer(scanned):
+        verb = " ".join(match.group("verb").lower().split())
+        if verb == "update" and _is_row_lock_update(scanned, match.start()):
+            continue
+        relation = _QUALIFIED_RELATION.fullmatch(match.group("target"))
+        if relation is None:
+            raise AssertionError(
+                f"{origin}: unqualified or unparseable mutation at {match.start()}"
+            )
+        if verb.startswith("truncate"):
+            statement_tail = scanned[match.end():].split(";", 1)[0]
+            if "," in statement_tail:
+                raise AssertionError(
+                    f"{origin}: multi-relation TRUNCATE is unclassified"
+                )
+        columns = None
+        if verb == "insert into":
+            tail = scanned[match.end():]
+            column_match = re.match(r"\s*\(([^()]*)\)", tail, re.S)
+            if column_match is None:
+                raise AssertionError(
+                    f"{origin}: INSERT must name a closed column list"
+                )
+            columns = {
+                value.strip().lower() for value in column_match.group(1).split(",")
+            }
+        mutations.append({
+            "verb": verb,
+            "relation": (
+                relation.group("schema").lower(), relation.group("table").lower()
+            ),
+            "columns": columns,
+            "offset": match.start(),
+        })
+    if _MUTATION_HINT.search(scanned) and not mutations:
+        raise AssertionError(f"{origin}: mutation-shaped SQL was not classified")
+    return mutations
+
+
+def _participating_relations(db):
+    return set(db.execute(
+        """select n.nspname,c.relname
+             from pg_attrdef d
+             join pg_attribute a on a.attrelid=d.adrelid and a.attnum=d.adnum
+             join pg_class c on c.oid=d.adrelid
+             join pg_namespace n on n.oid=c.relnamespace
+            where pg_get_expr(d.adbin,d.adrelid)='app.ppl_reference_created_at()'"""
+    ).fetchall())
+
+
+def _production_function_participant_mutations(db):
+    participants = _participating_relations(db)
+    discovered = {}
+    metadata = {}
+    rows = db.execute(
+        """select p.oid::regprocedure::text,p.prosrc,pg_get_functiondef(p.oid),
+                  has_function_privilege('authenticated',p.oid,'EXECUTE')
+             from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+            where n.nspname in ('app','biz','decision') and p.prokind='f'"""
+    ).fetchall()
+    for signature, source, definition, authenticated_execute in rows:
+        mutations = _scan_sql_mutations(source, signature)
+        participating = [
+            mutation for mutation in mutations
+            if mutation["relation"] in participants
+        ]
+        if participating:
+            discovered[signature] = {
+                mutation["relation"] for mutation in participating
+            }
+            metadata[signature] = {
+                "source": source.lower(),
+                "definition": definition.lower(),
+                "authenticated_execute": authenticated_execute,
+                "mutations": participating,
+            }
+    return participants, discovered, metadata
+
+
+@pytest.mark.parametrize("sql, expected", [
+    ("insert into biz.products(name_ko) values ('x')", {("biz", "products")}),
+    ("insert into biz.products(name_ko) select name_ko from staging.rows",
+     {("biz", "products")}),
+    ("with source as (select 'x' name_ko) "
+     "insert into biz.products(name_ko) select name_ko from source",
+     {("biz", "products")}),
+])
+def test_mutation_scanner_covers_values_select_and_cte(sql, expected):
+    assert {item["relation"] for item in _scan_sql_mutations(sql, "synthetic")} \
+        == expected
+
+
+@pytest.mark.parametrize("sql, verb, relation", [
+    ("update biz.products set name_ko='actual' where id=1",
+     "update", ("biz", "products")),
+    ("insert into biz.products(name_ko) values ('actual')",
+     "insert into", ("biz", "products")),
+    ("delete from biz.products where id=1",
+     "delete from", ("biz", "products")),
+    ("truncate table biz.products",
+     "truncate table", ("biz", "products")),
+])
+def test_mutation_scanner_still_catches_every_actual_verb(sql, verb, relation):
+    assert _scan_sql_mutations(sql, "synthetic") == [{
+        "verb": verb, "relation": relation,
+        "columns": ({"name_ko"} if verb == "insert into" else None),
+        "offset": 0,
+    }]
+
+
+def test_mutation_scanner_masks_literals_comments_and_row_locks():
+    sql = """-- delete from biz.products
+select 'truncate table biz.products; it''s quoted',
+       $mutation$insert into biz.products(name_ko) values ('x')$mutation$;
+/* update biz.products set name_ko='comment';
+   /* truncate biz.products; */ */
+select p.id from biz.products p for update of p;
+select p.id from biz.products p for no key update of p;
+select p.id from biz.products p for update skip locked;
+"""
+    masked = _mask_sql_noncode(sql, "synthetic")
+    assert len(masked) == len(sql)
+    assert [index for index, value in enumerate(masked) if value == "\n"] == \
+        [index for index, value in enumerate(sql) if value == "\n"]
+    assert _scan_sql_mutations(sql, "synthetic") == []
+
+
+def test_clock_source_audit_rejects_comment_and_literal_decoys():
+    decoy = """begin
+      -- v_now := pg_catalog.clock_timestamp();
+      perform 'v_now := pg_catalog.clock_timestamp();';
+      v_now := pg_catalog.transaction_timestamp();
+      return v_now;
+    end"""
+    assert _EXECUTABLE_CLOCK_ASSIGNMENT.search(decoy)
+    executable = _mask_sql_noncode(decoy, "synthetic clock-source decoy")
+    assert _EXECUTABLE_CLOCK_ASSIGNMENT.search(executable) is None
+
+
+def test_mutation_scanner_mask_preserves_real_mutation_offset():
+    sql = (
+        "select 'truncate biz.products'; "
+        "$body$delete from biz.products$body$; "
+        "-- update biz.products set name_ko='fake'\n"
+        "insert into biz.products(name_ko) values ('actual')"
+    )
+    mutations = _scan_sql_mutations(sql, "synthetic")
+    assert len(mutations) == 1
+    assert mutations[0]["relation"] == ("biz", "products")
+    assert mutations[0]["columns"] == {"name_ko"}
+    assert mutations[0]["offset"] == sql.rindex("insert into biz.products")
+
+
+@pytest.mark.parametrize("sql", [
+    "execute format('insert into biz.%I(name_ko) values ($1)', table_name)",
+    "insert into %I(name_ko) values ('x')",
+    "insert into products(name_ko) values ('x')",
+    "insert into biz.products select * from staging.rows",
+])
+def test_mutation_scanner_fails_closed_on_dynamic_or_unclassified_sql(sql):
+    with pytest.raises(AssertionError):
+        _scan_sql_mutations(sql, "synthetic")
+
+
+def test_all_production_sql_reference_writers_are_inventoried_and_ordered(db):
+    participants, discovered, metadata = \
+        _production_function_participant_mutations(db)
+    expected = {
+        "biz._record_slot_trusted(jsonb)": {("biz", "broadcast_slots")},
+        "biz._record_ppl_vendor_revision(jsonb,bigint,uuid,boolean)": {
+            ("biz", "vendors"), ("biz", "vendor_revisions"),
+        },
+        "biz._record_ppl_choice_set_revision(jsonb,bigint,uuid,boolean)": {
+            ("biz", "ppl_choice_sets"), ("biz", "ppl_choice_set_revisions"),
+            ("biz", "ppl_choice_set_targets"),
+            ("biz", "ppl_choice_set_events"),
+        },
+        "biz._record_ppl_offer_revision(jsonb,bigint,uuid)": {
+            ("biz", "ppl_offer_options"), ("biz", "ppl_offer_revisions"),
+            ("biz", "ppl_offer_deliverables"),
+            ("biz", "ppl_offer_constraint_facts"),
+        },
+    }
+    task2_relations = set().union(*expected.values())
+    task2_discovered = {
+        signature: targets & task2_relations
+        for signature, targets in discovered.items()
+        if targets & task2_relations
+    }
+    assert task2_discovered == expected
+    assert task2_relations <= participants
+
+    for signature in task2_discovered:
+        details = metadata[signature]
+        assert details["authenticated_execute"] is False
+        source = details["source"]
+        first_mutation = min(item["offset"] for item in details["mutations"])
+        lock_at = source.index("ppl_reference_snapshot_lock()")
+        assert lock_at < first_mutation
+        for mutation in details["mutations"]:
+            assert mutation["verb"] == "insert into"
+            assert mutation["columns"] is not None
+            assert not {"created_at", "confirmed_at"} & mutation["columns"]
+
+    begin_definition = db.execute(
+        "select pg_get_functiondef('app.ppl_begin_command(jsonb,text)'::regprocedure)"
+    ).fetchone()[0].lower()
+    receipt_lock_at = begin_definition.index("pg_advisory_xact_lock")
+    receipt_lookup_at = begin_definition.index("from app.command_receipts")
+    replay_at = begin_definition.index("c.replay_response", receipt_lookup_at)
+    global_lock_at = begin_definition.index("ppl_reference_snapshot_lock()")
+    return_at = begin_definition.rindex("return c")
+    assert receipt_lock_at < receipt_lookup_at < replay_at < global_lock_at < return_at
+    assert "if c.replay_response is null" in begin_definition
+
+    public_writers = (
+        "biz.create_ppl_vendor(jsonb)", "biz.revise_ppl_vendor(jsonb)",
+        "biz.create_ppl_choice_set(jsonb)", "biz.revise_ppl_choice_set(jsonb)",
+        "biz.record_ppl_offer_revision(jsonb)",
+    )
+    for signature in public_writers:
+        definition = db.execute(
+            "select pg_get_functiondef(%s::regprocedure)", (signature,)
+        ).fetchone()[0].lower()
+        auth_at = definition.index("require_active_owner()")
+        begin_at = definition.index("ppl_begin_command(")
+        replay_guard_at = definition.index("replay_response is not null", begin_at)
+        replay_return_at = definition.index("return c.replay_response", replay_guard_at)
+        domain_positions = [
+            position for token in (
+                "_record_ppl_vendor_revision(",
+                "_record_ppl_choice_set_revision(",
+                "_record_ppl_offer_revision(",
+                " for update", "pg_advisory_xact_lock", "insert into",
+            ) if (position := definition.find(token, replay_return_at)) >= 0
+        ]
+        assert domain_positions
+        assert auth_at < begin_at < replay_guard_at < replay_return_at < min(domain_positions)
+
+
+def _literal_sql_bindings(tree):
+    bindings = {}
+
+    def values(node):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return {node.value}
+        if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+            resolved = [values(item) for item in node.elts]
+        elif isinstance(node, ast.Dict):
+            resolved = [values(item) for item in node.values]
+        else:
+            return None
+        if any(item is None for item in resolved):
+            return None
+        return set().union(*resolved) if resolved else set()
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            resolved = values(node.value)
+            if resolved is not None:
+                for target in node.targets:
+                    if isinstance(target, ast.Name):
+                        bindings[target.id] = resolved
+    return bindings
+
+
+def _resolve_sql_expression(node, bindings):
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return {node.value}
+    if isinstance(node, ast.Name):
+        return bindings.get(node.id)
+    if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name):
+        return bindings.get(node.value.id)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left = _resolve_sql_expression(node.left, bindings)
+        right = _resolve_sql_expression(node.right, bindings)
+        if left is not None and right is not None:
+            return {a + b for a in left for b in right}
+    return None
+
+
+def _production_python_participant_mutations(root, participants):
+    classified_dynamic_nonbusiness = {
+        "import/measure_cross_source_reconciliation.py",
+        "import/measure_manual_example.py",
+    }
+    discovered = {}
+    trusted_calls = set()
+    production_files = sorted({
+        path for base in (root / "import", root / "scripts")
+        for path in base.rglob("*.py")
+        if "tests" not in path.relative_to(root).parts
+        and "__pycache__" not in path.parts
+    })
+    for path in production_files:
+        relative = path.relative_to(root).as_posix()
+        source = path.read_text(encoding="utf-8")
+        tree = ast.parse(source, filename=relative)
+        bindings = _literal_sql_bindings(tree)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                if "_record_slot_trusted(" in node.value:
+                    trusted_calls.add(relative)
+            if not (isinstance(node, ast.Call) and node.args and
+                    isinstance(node.func, ast.Attribute) and
+                    node.func.attr in {"execute", "executemany"}):
+                continue
+            resolved = _resolve_sql_expression(node.args[0], bindings)
+            if resolved is None and relative not in classified_dynamic_nonbusiness:
+                raise AssertionError(
+                    f"{relative}:{node.lineno}: dynamic SQL call is unclassified"
+                )
+            for sql in resolved or ():
+                for mutation in _scan_sql_mutations(
+                        sql, f"{relative}:{node.lineno}"):
+                    if mutation["relation"] in participants:
+                        if mutation["verb"] != "insert into" or \
+                                mutation["columns"] is None:
+                            raise AssertionError(
+                                f"{relative}:{node.lineno}: "
+                                "participating Python writes must be closed INSERTs"
+                            )
+                        if {"created_at", "confirmed_at"} & \
+                                mutation["columns"]:
+                            raise AssertionError(
+                                f"{relative}:{node.lineno}: explicit stamp"
+                            )
+                        discovered.setdefault(relative, set()).add(
+                            mutation["relation"]
+                        )
+    return discovered, trusted_calls
+
+
+def test_all_production_python_reference_writers_are_inventoried(db):
+    root = Path(__file__).resolve().parents[2]
+    participants = _participating_relations(db)
+    expected = {
+        "import/load_staging.py": {
+            ("biz", "channels"), ("biz", "products"), ("biz", "tv_shows"),
+        },
+        "import/load_agency.py": {
+            ("biz", "channels"), ("biz", "products"), ("biz", "tv_shows"),
+        },
+    }
+    discovered, trusted_calls = _production_python_participant_mutations(
+        root, participants
+    )
+    assert discovered == expected
+    assert trusted_calls == {"import/load_staging.py"}
+
+
 def test_heads_are_invoker_views(db):
     rows = db.execute(
         """select c.relname,c.reloptions from pg_class c
@@ -496,6 +1501,8 @@ import concurrent.futures
 import copy
 import json
 import re
+import threading
+import time
 import uuid
 
 import psycopg
@@ -545,6 +1552,19 @@ def _reset(db):
     db.execute("reset role")
     db.execute("select set_config('request.jwt.claim.sub','',false)")
     db.execute("select set_config('request.jwt.claims','',false)")
+
+
+def _wait_for_advisory_wait(db, pid):
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        waiting = db.execute(
+            "select wait_event_type='Lock' and wait_event='advisory' "
+            "from pg_stat_activity where pid=%s", (pid,),
+        ).fetchone()
+        if waiting and waiting[0]:
+            return True
+        time.sleep(0.01)
+    return False
 
 
 def _command(body, *, head=None, request_id=None):
@@ -1296,6 +2316,82 @@ def test_concurrent_vendor_same_parent_allows_one_revision(db):
     assert sum("PPL_STALE_HEAD" in str(value) for value in results) == 1
 
 
+def test_cross_operation_choice_and_offer_writers_do_not_deadlock(db):
+    _add_member(db, OWNER)
+    _auth(db, OWNER)
+    refs, _, create_choice_body, choice = _stack(db, choice_key="lock_order")
+    created_offer = _rpc(
+        db, "record_ppl_offer_revision",
+        _command(_offer_body(refs, choice, key="lock_order_offer")),
+    )["data"]
+    revise_choice = _command(
+        _revise_choice_body(create_choice_body, choice),
+        head=choice["choice_set_revision_id"],
+    )
+    revise_offer_body = _offer_body(refs, choice, key="lock_order_offer")
+    revise_offer_body.update({
+        "mode": "revise",
+        "option_id": created_offer["option_id"],
+        "offer_revision_id": created_offer["offer_revision_id"],
+        "revision_reason": "합성 교차 작업 잠금 순서",
+    })
+    revise_offer = _command(
+        revise_offer_body, head=created_offer["offer_revision_id"],
+    )
+    _reset(db)
+    dsn = f"postgresql://postgres:postgres@127.0.0.1:54322/{db.info.dbname}"
+    blocker = psycopg.connect(dsn, autocommit=False)
+    blocker.execute("select app.ppl_reference_snapshot_lock()")
+    pid_ready = [threading.Event(), threading.Event()]
+    pids = [None, None]
+
+    def run(index, operation, payload):
+        try:
+            with psycopg.connect(dsn, autocommit=True) as connection:
+                connection.execute("set lock_timeout='10s'")
+                connection.execute("set statement_timeout='15s'")
+                _auth(connection, OWNER)
+                pids[index] = connection.execute(
+                    "select pg_backend_pid()"
+                ).fetchone()[0]
+                pid_ready[index].set()
+                return ("ok", operation, _rpc(connection, operation, payload))
+        except psycopg.Error as error:
+            return ("error", operation, error.sqlstate, error.diag.message_primary)
+
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [
+                pool.submit(run, 0, "revise_ppl_choice_set", revise_choice),
+                pool.submit(run, 1, "record_ppl_offer_revision", revise_offer),
+            ]
+            try:
+                assert all(event.wait(5) for event in pid_ready)
+                assert all(_wait_for_advisory_wait(db, pid) for pid in pids)
+                with psycopg.connect(dsn, autocommit=True) as probe:
+                    probe.execute("set lock_timeout='250ms'")
+                    probe.execute(
+                        "select 1 from biz.ppl_choice_sets where id=%s for update",
+                        (choice["choice_set_id"],),
+                    ).fetchone()
+            finally:
+                blocker.commit()
+            outcomes = [future.result(timeout=17) for future in futures]
+    finally:
+        blocker.rollback()
+        blocker.close()
+    assert len(outcomes) == 2
+    assert any(outcome[0] == "ok" for outcome in outcomes), outcomes
+    assert not any(
+        outcome[0] == "error" and outcome[2] in {"40P01", "55P03", "57014"}
+        for outcome in outcomes
+    ), outcomes
+    assert all(
+        outcome[0] == "ok" or "PPL_SCOPE_MISMATCH" in outcome[3]
+        for outcome in outcomes
+    ), outcomes
+
+
 def test_target_weight_modes_and_exact_one(db):
     _add_member(db, OWNER)
     _auth(db, OWNER)
@@ -1798,7 +2894,8 @@ def test_concurrent_identical_retry_writes_once_and_replays(db):
 ```
 
 - [ ] Extend the existing `TABLES` tuple in `db/tests/test_rls_grants.py` with
-  the 10 Task-2 domain tables plus the private receipt table so the existing
+  the 10 Task-2 domain tables plus the private receipt and reference-clock
+  tables so the existing
   `test_rls_enabled_everywhere` structurally pins `relrowsecurity` for every
   new relation:
 
@@ -1814,6 +2911,7 @@ def test_concurrent_identical_retry_writes_once_and_replays(db):
     "biz.ppl_offer_deliverables",
     "biz.ppl_offer_constraint_facts",
     "app.command_receipts",
+    "app.ppl_reference_clock",
 ```
 
 - [ ] Append this complete Task-2 ACL regression to
@@ -1822,7 +2920,8 @@ def test_concurrent_identical_retry_writes_once_and_replays(db):
 ```python
 def test_ppl_offer_task2_function_and_receipt_acl_is_closed(db):
     task2_names = (
-        "ppl_rethrow_or_redact", "ppl_assert_no_forbidden_fields", "ppl_assert_keys",
+        "ppl_rethrow_or_redact", "ppl_reference_snapshot_lock",
+        "ppl_reference_created_at", "ppl_assert_no_forbidden_fields", "ppl_assert_keys",
         "ppl_required_text", "ppl_nullable_text", "ppl_int64",
         "ppl_decimal", "ppl_boolean", "ppl_integer", "ppl_timestamp",
         "ppl_date", "ppl_begin_command", "ppl_finish_command",
@@ -1907,11 +3006,202 @@ failures do not count.
   `auth.users`.
 
 ```sql
+create function app.ppl_reference_snapshot_lock() returns void
+language plpgsql volatile security definer
+set search_path=pg_catalog,pg_temp as $$
+begin
+  -- One repository-owned lock key serializes every participating writer with
+  -- first-page snapshot creation. It is fixed, not derived from client input.
+  perform pg_catalog.pg_advisory_xact_lock(170717,2);
+end $$;
+
+create table app.ppl_reference_clock (
+  singleton boolean primary key default true,
+  last_at timestamptz not null,
+  constraint ppl_reference_clock_singleton_check check (singleton)
+);
+select app.ppl_reference_snapshot_lock();
+lock table biz.channels,biz.products,biz.tv_shows,biz.broadcast_slots
+  in share row exclusive mode;
+insert into app.ppl_reference_clock(singleton,last_at)
+select true,coalesce(max(stamp),'-infinity'::timestamptz)
+from (
+  select max(created_at) stamp from biz.channels
+  union all select max(created_at) from biz.products
+  union all select max(created_at) from biz.tv_shows
+  union all select max(created_at) from biz.broadcast_slots
+) legacy_reference_rows;
+alter table app.ppl_reference_clock enable row level security;
+revoke all on table app.ppl_reference_clock from public,anon,authenticated;
+
+create function app.ppl_reference_created_at() returns timestamptz
+language plpgsql volatile security definer
+set search_path=app,pg_catalog,pg_temp as $$
+declare
+  v_last timestamptz;
+  v_now timestamptz;
+  v_attempt integer;
+  v_updated integer;
+begin
+  perform app.ppl_reference_snapshot_lock();
+  select c.last_at into v_last
+    from app.ppl_reference_clock c
+   where c.singleton
+   for update;
+  if not found then
+    perform app.raise_ppl_error(
+      'PPL_INTERNAL','내부 오류가 발생했습니다.',null);
+  end if;
+
+  -- Observe a real wall-clock value strictly beyond the persisted watermark.
+  -- Do not synthesize a timestamp from watermark arithmetic; fail closed.
+  for v_attempt in 1..25 loop
+    v_now:=pg_catalog.clock_timestamp();
+    if v_now>v_last then
+      update app.ppl_reference_clock
+         set last_at=v_now
+       where singleton;
+      get diagnostics v_updated=row_count;
+      if v_updated<>1 then
+        perform app.raise_ppl_error(
+          'PPL_INTERNAL','내부 오류가 발생했습니다.',null);
+      end if;
+      return v_now;
+    end if;
+    if v_attempt<25 then
+      perform pg_catalog.pg_sleep(0.002);
+    end if;
+  end loop;
+
+  perform app.raise_ppl_error(
+    'PPL_INTERNAL','내부 오류가 발생했습니다.',null);
+  return null;
+end $$;
+
+revoke execute on function app.ppl_reference_snapshot_lock(),
+  app.ppl_reference_created_at() from public,anon,authenticated;
+
+-- Replace the legacy trusted slot loader in full so its first stateful action
+-- follows the repository-wide global-before-domain/advisory lock order.
+create or replace function biz._record_slot_trusted(p jsonb) returns jsonb
+language plpgsql
+security definer
+set search_path = biz, trust, pg_temp
+as $$
+declare
+  v_broadcast_date       date;
+  v_channel              bigint;
+  v_product              bigint;
+  v_commission_model     text;
+  v_commission_rate      numeric;
+  v_commission_limit     numeric;
+  v_target_amount        numeric;
+  v_target_qty           numeric;
+  v_insert_target_amount numeric;
+  v_insert_target_qty    numeric;
+  v_source               text;
+  v_entered_by           text;
+  v_hard_warnings        text[];
+  v_notices              text[];
+  v_near_duplicate_count bigint;
+  v_id                   bigint;
+begin
+  perform app.ppl_reference_snapshot_lock();
+  v_broadcast_date := (p->>'broadcast_date')::date;
+  v_channel := biz.resolve_channel(p->>'channel_code');
+  v_product := biz.resolve_product(p->>'product_name_ko');
+  v_commission_model := p->>'commission_model';
+  v_commission_rate := (p->>'commission_rate')::numeric;
+  v_target_amount := (p->>'target_amount')::numeric;
+  v_target_qty := (p->>'target_qty')::numeric;
+  v_source := p->>'source';
+  v_entered_by := p->>'entered_by';
+  v_hard_warnings := '{}';
+  v_notices := '{}';
+
+  if v_channel is null then
+    raise exception '미확인 채널: % (merge checklist에 추가 필요)', p->>'channel_code';
+  end if;
+  if v_product is null then
+    raise exception '미확인 상품: % (merge checklist에 추가 필요)', p->>'product_name_ko';
+  end if;
+
+  v_commission_limit := case v_commission_model
+    when '정률' then 0.48
+    when '반특' then 0.45
+    when '완특' then 0.25
+    when '직매입' then 0.49
+    when '반반특' then 0.30
+    when '정액' then 0.15
+    else null
+  end;
+
+  if v_commission_rate is not null and v_commission_limit is not null
+     and v_commission_rate > v_commission_limit then
+    v_hard_warnings := v_hard_warnings ||
+      format('commission_rate > %s for %s: %s',
+             v_commission_limit, v_commission_model, v_commission_rate);
+  elsif v_commission_rate is not null and v_commission_rate > 1 then
+    v_hard_warnings := v_hard_warnings ||
+      format('commission_rate > 1: %s', v_commission_rate);
+  end if;
+  if v_target_amount is not null and v_target_amount <= 0 then
+    v_hard_warnings := v_hard_warnings ||
+      format('target_amount <= 0: %s', p->>'target_amount');
+  end if;
+  if v_target_qty is not null and v_target_qty <= 0 then
+    v_hard_warnings := v_hard_warnings ||
+      format('target_qty <= 0: %s', p->>'target_qty');
+  end if;
+  if v_source = 'form' and array_length(v_hard_warnings, 1) is not null then
+    raise exception '입력 검증 실패: %', array_to_string(v_hard_warnings, '; ');
+  end if;
+
+  select count(*) into v_near_duplicate_count
+    from biz.broadcast_slots
+   where channel_id = v_channel and broadcast_date = v_broadcast_date;
+  if v_near_duplicate_count > 0 then
+    v_notices := v_notices ||
+      format('근접 중복: 같은 채널·같은 날짜에 기존 편성 %s건', v_near_duplicate_count);
+  end if;
+
+  v_insert_target_amount := case
+    when v_source = 'excel_import' and v_target_amount < 0 then null
+    else v_target_amount end;
+  v_insert_target_qty := case
+    when v_source = 'excel_import' and v_target_qty < 0 then null
+    else v_target_qty end;
+
+  insert into biz.broadcast_slots
+    (broadcast_date, start_time, channel_id, product_id, commission_model,
+     sale_price, commission_rate, vendor_fee_rate, set_cost, fixed_fee,
+     target_amount, target_qty, responsible_ko, source, source_ref, entered_by)
+  values
+    (v_broadcast_date, (p->>'start_time')::time, v_channel, v_product,
+     v_commission_model, (p->>'sale_price')::numeric, v_commission_rate,
+     (p->>'vendor_fee_rate')::numeric, (p->>'set_cost')::numeric,
+     (p->>'fixed_fee')::numeric, v_insert_target_amount, v_insert_target_qty,
+     p->>'responsible_ko', v_source, p->>'source_ref', v_entered_by)
+  returning id into v_id;
+
+  return jsonb_build_object('id', v_id,
+    'warnings', to_jsonb(v_hard_warnings || v_notices));
+end $$;
+
+alter table biz.channels alter column created_at
+  set default app.ppl_reference_created_at();
+alter table biz.products alter column created_at
+  set default app.ppl_reference_created_at();
+alter table biz.tv_shows alter column created_at
+  set default app.ppl_reference_created_at();
+alter table biz.broadcast_slots alter column created_at
+  set default app.ppl_reference_created_at();
+
 create table biz.vendors (
   id bigint generated always as identity primary key,
   vendor_key text not null,
   created_by uuid not null,
-  created_at timestamptz not null default transaction_timestamp(),
+  created_at timestamptz not null default app.ppl_reference_created_at(),
   constraint vendors_key_check
     check (vendor_key ~ '^[a-z][a-z0-9_-]{0,63}$'),
   constraint vendors_key_unique unique (vendor_key)
@@ -1929,7 +3219,7 @@ create table biz.vendor_revisions (
   source_ref text,
   confirmation_reason text not null,
   created_by uuid not null,
-  created_at timestamptz not null default transaction_timestamp(),
+  created_at timestamptz not null default app.ppl_reference_created_at(),
   constraint vendor_revision_no_check check (revision_no > 0),
   constraint vendor_name_check check (
     name_ko=btrim(name_ko) and char_length(name_ko) between 1 and 120),
@@ -1956,7 +3246,7 @@ create table biz.ppl_choice_sets (
   vendor_id bigint not null references biz.vendors(id) on delete restrict,
   product_id bigint not null references biz.products(id) on delete restrict,
   created_by uuid not null,
-  created_at timestamptz not null default transaction_timestamp(),
+  created_at timestamptz not null default app.ppl_reference_created_at(),
   constraint choice_set_key_check
     check (choice_set_key ~ '^[a-z][a-z0-9_-]{0,63}$'),
   constraint choice_set_key_unique unique (choice_set_key),
@@ -1980,7 +3270,7 @@ create table biz.ppl_choice_set_revisions (
   source_ref text,
   confirmation_reason text not null,
   created_by uuid not null,
-  created_at timestamptz not null default transaction_timestamp(),
+  created_at timestamptz not null default app.ppl_reference_created_at(),
   constraint choice_revision_no_check check (revision_no > 0),
   constraint choice_title_check check
     (title=btrim(title) and char_length(title) between 1 and 120),
@@ -2022,7 +3312,7 @@ create table biz.ppl_choice_set_targets (
   source_ref text,
   confirmation_reason text not null,
   created_by uuid not null,
-  created_at timestamptz not null default transaction_timestamp(),
+  created_at timestamptz not null default app.ppl_reference_created_at(),
   constraint target_client_ref_check
     check (client_ref ~ '^[a-z][a-z0-9_-]{0,63}$'),
   constraint target_slot_or_window_check check
@@ -2055,7 +3345,7 @@ create table biz.ppl_choice_set_events (
   related_offer_revision_id bigint,
   reason text not null,
   created_by uuid not null,
-  created_at timestamptz not null default transaction_timestamp(),
+  created_at timestamptz not null default app.ppl_reference_created_at(),
   constraint choice_event_type_check check (event_type in
     ('opened','revised','evaluating','negotiating','awaiting_info','declined',
      'booked','expired','cancelled','reopened')),
@@ -2071,7 +3361,7 @@ create table biz.ppl_offer_options (
   vendor_id bigint not null,
   option_key text not null,
   created_by uuid not null,
-  created_at timestamptz not null default transaction_timestamp(),
+  created_at timestamptz not null default app.ppl_reference_created_at(),
   constraint option_choice_vendor_fk foreign key(choice_set_id,vendor_id)
     references biz.ppl_choice_sets(id,vendor_id) on delete restrict,
   constraint option_key_check check
@@ -2099,7 +3389,7 @@ create table biz.ppl_offer_revisions (
   source_ref text,
   revision_reason text not null,
   created_by uuid not null,
-  created_at timestamptz not null default transaction_timestamp(),
+  created_at timestamptz not null default app.ppl_reference_created_at(),
   constraint offer_revision_no_check check (revision_no > 0),
   constraint offer_vat_basis_check check
     (quote_vat_basis in ('included','excluded','not_applicable','unknown')),
@@ -2173,7 +3463,7 @@ create table biz.ppl_offer_deliverables (
   guarantee_text text,
   notes text,
   created_by uuid not null,
-  created_at timestamptz not null default transaction_timestamp(),
+  created_at timestamptz not null default app.ppl_reference_created_at(),
   constraint deliverable_client_ref_check
     check (client_ref ~ '^[a-z][a-z0-9_-]{0,63}$'),
   constraint deliverable_program_check check (
@@ -2227,7 +3517,7 @@ create table biz.ppl_offer_constraint_facts (
   source_ref text,
   confirmation_reason text not null,
   confirmed_by uuid not null,
-  confirmed_at timestamptz not null default transaction_timestamp(),
+  confirmed_at timestamptz not null default app.ppl_reference_created_at(),
   constraint offer_constraint_code_check check (constraint_code in
     ('inventory_available','timing_operationally_usable','regulatory_approved',
      'target_audience_fit','price_promotion_compatible','competing_promotion_clear',
@@ -2462,6 +3752,21 @@ begin
   end loop;
 end $$;
 
+do $$
+declare t text;
+begin
+  foreach t in array array[
+    'channels','products','tv_shows','broadcast_slots'
+  ] loop
+    execute format(
+      'create trigger %I before update or delete on biz.%I for each row execute function biz.ppl_block_mutation()',
+      t||'_immutable',t);
+    execute format(
+      'create trigger %I before truncate on biz.%I for each statement execute function biz.ppl_block_mutation()',
+      t||'_no_truncate',t);
+  end loop;
+end $$;
+
 create trigger command_receipts_immutable before update or delete on app.command_receipts
 for each row execute function biz.ppl_block_mutation();
 create trigger command_receipts_no_truncate before truncate on app.command_receipts
@@ -2476,7 +3781,8 @@ revoke all on function biz.enforce_vendor_revision_chain(),
 ```
 
 The `revoke all on all functions in schema app` line also removes Task-1
-predicate grants, so the migration MUST immediately re-grant only:
+predicate grants. It keeps both reference snapshot helpers ungranted, so the
+migration MUST immediately re-grant only:
 
 ```sql
 grant execute on function app.is_active_member(),app.is_active_owner()
@@ -2836,6 +4142,9 @@ begin
         'PPL_IDEMPOTENCY_CONFLICT','같은 요청 ID가 다른 내용에 사용되었습니다.','/request_id');
     end if;
     c.replay_response:=jsonb_set(stored.success_envelope,'{replayed}','true'::jsonb,false);
+  end if;
+  if c.replay_response is null then
+    perform app.ppl_reference_snapshot_lock();
   end if;
   return c;
 end $$;
@@ -3281,6 +4590,7 @@ create function biz._record_ppl_vendor_revision(
 set search_path=biz,app,pg_catalog,pg_temp as $$
 declare v_vendor bigint; v_parent bigint; v_revision bigint; v_no integer;
 begin
+  perform app.ppl_reference_snapshot_lock();
   if p_create then
     if p_expected_head_id is not null then
       perform app.raise_ppl_error('PPL_STALE_HEAD','새 기록에는 최신 ID가 없어야 합니다.','/expected_head_id');
@@ -3401,6 +4711,7 @@ set search_path=biz,app,pg_catalog,pg_temp as $$
 declare v_set bigint; v_parent bigint; v_revision bigint; v_no integer;
         v_status text; target jsonb; target_ids jsonb; n integer;
 begin
+  perform app.ppl_reference_snapshot_lock();
   if jsonb_array_length(p_body->'targets') not between 1 and 20 then
     perform app.raise_ppl_error('PPL_PAYLOAD_LIMIT','대상 수가 허용 범위를 벗어났습니다.','/body/targets');
   end if;
@@ -3588,6 +4899,7 @@ declare v_choice bigint; v_choice_revision bigint; v_vendor bigint;
         constraint_ids jsonb; warnings jsonb:='[]'::jsonb;
         deliverable_ordinality bigint; option_count integer;
 begin
+  perform app.ppl_reference_snapshot_lock();
   v_mode:=p_body->>'mode';
   v_choice:=app.ppl_int64(p_body,'choice_set_id','/body',false);
   v_option_key:=p_body->>'option_key';
@@ -3915,13 +5227,19 @@ grant execute on function biz.get_ppl_command_result(jsonb) to authenticated;
 - [ ] Add this complete reference function. It has five static CASE branches,
   uses each row's immutable creation timestamp for snapshot/keyset pagination,
   fetches `limit + 1`, and maps every prefix/base64/UTF-8/JSON/digest/body/
-  surface/filter/future/sort failure to `PPL_INVALID_CURSOR`. The legacy
+  surface/filter/future/sort/canonical-re-encoding failure to
+  `PPL_INVALID_CURSOR`. After authentication and full request validation, a
+  first page calls `app.ppl_reference_created_at()`, which takes the global
+  lock, advances the persistent wall-clock watermark, and returns the observed
+  timestamp; a later page takes no global lock and applies the frozen
+  API §3 future check against that page transaction's
+  `transaction_timestamp()`. The legacy
   broadcast date/time conversion to `Asia/Seoul` is reference-display encoding
   only; it does not settle Gate C's budget timezone.
 
 ```sql
 create function biz.list_ppl_reference_data(p_request jsonb) returns jsonb
-language plpgsql security definer
+language plpgsql volatile security definer
 set search_path=biz,app,pg_catalog,pg_temp as $$
 declare
   v_kind text; v_filters jsonb; v_query text; v_channel_id bigint;
@@ -3973,7 +5291,7 @@ begin
     public.digest(convert_to(v_filters::text,'UTF8'),'sha256'),'hex');
 
   if v_after is null then
-    v_snapshot_at:=transaction_timestamp();
+    v_snapshot_at:=app.ppl_reference_created_at();
     v_last_created_at:=null;
     v_last_id:=null;
   else
@@ -3991,6 +5309,11 @@ begin
           translate(v_parts[2],'-_','+/')||repeat('=',v_padding),
           'base64'),
         'UTF8');
+      if rtrim(translate(
+           replace(encode(convert_to(v_cursor_text,'UTF8'),'base64'),E'\n',''),
+           '+/','-_'),'=')<>v_parts[2] then
+        raise exception 'noncanonical base64url cursor';
+      end if;
       if encode(
            public.digest(convert_to(v_cursor_text,'UTF8'),'sha256'),'hex'
          )<>v_parts[3] then
@@ -4369,12 +5692,71 @@ def test_effective_ppl_views_use_positive_internal_sources_and_invoker(db):
 Historical migrations correctly keep their old text; only effective
 `pg_get_viewdef` is the structural gate.
 
+- [ ] In `import/run_import.py`, add the one private lock helper and invoke it
+  as the first statement inside both database transaction blocks. This is a
+  lock-order correction only; do not change parsing, evidence payloads,
+  arithmetic, or commit behavior:
+
+```python
+def _lock_ppl_reference_snapshot(conn) -> None:
+    """Acquire the repository-wide reference lock before any lane lock/write."""
+    conn.execute("SELECT app.ppl_reference_snapshot_lock()")
+```
+
+The agency lane must be ordered exactly:
+
+```python
+    with psycopg.connect(dsn) as conn:  # ONE transaction: reject -> rollback
+        _lock_ppl_reference_snapshot(conn)
+        _lock_agency_lane(conn)
+```
+
+The internal lane must be ordered exactly:
+
+```python
+    with psycopg.connect(dsn) as conn:  # ONE transaction: reject -> rollback
+        _lock_ppl_reference_snapshot(conn)
+        _lock_import_root(conn, workbook_sha, args.year)
+```
+
+Thus neither `_lock_agency_lane`, `_lock_import_root`, `_evidence`, nor domain
+work can precede the global lock. Later timestamp defaults and
+`_record_slot_trusted` calls reacquire the transaction lock reentrantly.
+
+- [ ] Append this production-source order pin to
+  `import/tests/test_import_end_to_end.py`; the existing end-to-end tests are
+  the behavior pin for the otherwise unchanged trusted-loader body:
+
+```python
+def test_both_import_lanes_take_reference_lock_before_other_stateful_work():
+    source = pathlib.Path(run_import.__file__).read_text(encoding="utf-8")
+    agency = source[
+        source.index("def _agency_main("):
+        source.index("\ndef main(")
+    ]
+    internal = source[source.index("\ndef main("):]
+
+    agency_connect = agency.index("with psycopg.connect(dsn) as conn:")
+    agency_global = agency.index("_lock_ppl_reference_snapshot(conn)", agency_connect)
+    assert agency_connect < agency_global < agency.index("_lock_agency_lane(conn)")
+    assert agency_global < agency.index("_evidence(conn")
+
+    internal_connect = internal.index("with psycopg.connect(dsn) as conn:")
+    internal_global = internal.index(
+        "_lock_ppl_reference_snapshot(conn)", internal_connect,
+    )
+    assert internal_connect < internal_global < internal.index("_lock_import_root(conn")
+    assert internal_global < internal.index("_evidence(conn")
+```
+
 ## Step 8: Verify, review, and commit once
 
 - [ ] Run:
 
 ```bash
 scripts/db_test.sh
+/Users/hyungkoookkim/evidence-ledger/.venv/bin/python -m pytest \
+  import/tests/test_import_end_to_end.py -q
 /Users/hyungkoookkim/evidence-ledger/.venv/bin/python scripts/ci_smoke.py
 env -u GIT_INDEX_FILE git diff --check
 ```
@@ -4383,12 +5765,95 @@ env -u GIT_INDEX_FILE git diff --check
   write tests; confirm receipts have no table SELECT policy/grant; confirm every
   wrapper authorizes before begin/validation/casts; confirm positive effective
   source classification and all head views are invoker.
-- [ ] Re-run the three focused files and require zero failures.
+- [ ] Re-run the focused DB and import files above and require zero failures.
 - [ ] Obtain independent domain, concurrency, idempotency, RLS, cursor, and wire
   reviews. Fix findings before commit.
 - [ ] Update `ARCHITECTURE.md` with command-backed facts and stamp. Update the
   DB test row in `OPERATIONS.md` from the Task-1 count to the fresh complete
   Task-2 suite count and captured output; do not precompute either value.
+- [ ] Update `docs/MANUAL.md` in the same Task-2 commit with these literal
+  owner-facing truths (plain text, no emoji):
+
+  1. Replace the PPL comparison feature-table row with:
+
+     ```text
+     | PPL 제안 비교·판단 | **[개발 중]** · 제안·선택지 개정 이력 입력과 제한된 참조 조회 기반은 데이터베이스에서 사용 가능; 계산 엔진·비교 화면은 **[예정]**, 계산식·위험/행동 정책·초기 파일 형식은 **[소유자 확정 전]** |
+     ```
+
+  2. Replace the `지금 상태:` paragraph with a sentence that states the
+     existing broadcast/import readouts, active two-member boundary, and the
+     PPL vendor/choice/offer revision write path plus bounded reference reads
+     are implemented and synthetically verified, while the PPL calculation
+     engine/comparison screen and chat/recommendation remain unavailable.
+  3. In the PPL plan section, replace the current two-sentence claim beginning
+     `기존 앱 안에 PPL 판단 화면을 더해` and ending
+     `지금은 설계와 통신 규약만 확정한 상태` (currently lines 39–42). Do not
+     append beside or leave that stale claim. The replacement must say that the
+     database revision-write and bounded-reference boundary is implemented and
+     synthetically verified, while the comparison UI and calculation engine
+     are still unavailable. Then append this evidence paragraph:
+
+     ```text
+     지금 데이터베이스에서 사용할 수 있는 범위는 공급자, 선택 묶음, 제안 선택지와 제공 항목을 새 개정으로 기록하고 이전 개정을 보존하는 입력 기반, 그리고 활성 구성원용 참조·명령 결과 조회입니다. 참조 목록은 첫 페이지의 한 시점을 고정해 다음 페이지에도 같은 기준을 사용합니다. 계산식 승인, 위험 정책 활성화, 제안 비교 계산, 최종 결정·예약, 화면 표시는 아직 사용할 수 없습니다.
+     ```
+
+  4. Replace Promise 4's present-day evidence with the semantic inventory:
+     two legacy owner-write RPCs (`record_slot`, `record_result`), five Task-2
+     owner-write RPCs (`create_ppl_vendor`, `revise_ppl_vendor`,
+     `create_ppl_choice_set`, `revise_ppl_choice_set`,
+     `record_ppl_offer_revision`), and two active-member reads
+     (`list_ppl_reference_data`, `get_ppl_command_result`). Explicitly say the
+     later engine/policy/decision and chat/recommendation surfaces are not yet
+     available.
+  5. Make the decision-digest comparison-table row use the same `2 + 5 + 2`
+     inventory rather than claiming only `RPC 두 개` exist.
+  6. Set the footer exactly to
+     `*Last verified: 2026-07-17 @ 9a50d8e + Task 2 working tree*`.
+
+- [ ] Verify the manual semantically; a raw RPC-name count is not the gate:
+
+```bash
+rg -n 'RPC 두 개|서버 쪽 RPC 두 개|입력 전용 RPC 두' docs/MANUAL.md
+rg -n 'record_slot|record_result|create_ppl_vendor|revise_ppl_vendor|create_ppl_choice_set|revise_ppl_choice_set|record_ppl_offer_revision|list_ppl_reference_data|get_ppl_command_result|계산 엔진|비교 화면|채팅|추천' docs/MANUAL.md
+rg -nF '*Last verified: 2026-07-17 @ 9a50d8e + Task 2 working tree*' docs/MANUAL.md
+```
+
+  Expected: the stale `RPC 두 개` search has no matches; prose groups exactly
+  two legacy owner writes, five Task-2 owner writes, and two member reads, and
+  says the later engine/chat surfaces remain unavailable. The old sentence
+  claiming only design and the wire contract are complete must also have no
+  match:
+
+```bash
+rg -n '지금은 설계와 통신 규약만 확정한' docs/MANUAL.md
+```
+
+  Derive any count from the fresh output; do not paste a precomputed test or
+  line count.
+- [ ] Pin the participating write sites after implementation. This grep must
+  show production/default-using inserts without `created_at`/`confirmed_at` in
+  their column lists; explicit timestamps may appear only in trusted admin and
+  synthetic test fixtures:
+
+```bash
+rg -n -U 'insert into biz\.(channels|products|tv_shows|broadcast_slots|vendors|vendor_revisions|ppl_choice_sets|ppl_choice_set_revisions|ppl_choice_set_targets|ppl_choice_set_events|ppl_offer_options|ppl_offer_revisions|ppl_offer_deliverables|ppl_offer_constraint_facts)[\s\S]{0,500}(created_at|confirmed_at)' \
+  import scripts supabase/migrations/20260717000200_ppl_offer_domain.sql \
+  supabase/migrations/20260717000300_ppl_offer_write_path.sql
+```
+
+  Review every match rather than treating an empty result as assumed proof.
+- [ ] Inspect function definitions and concurrency evidence for the universal
+  lock order. Every public non-replay writer must show receipt/replay before
+  the reference lock; every private revision writer must show the reference
+  lock before its first row/advisory lock. The cross-operation test must finish
+  both futures without SQLSTATE `40P01`, `55P03`, or `57014`:
+
+```bash
+rg -n -U 'create function app\.ppl_begin_command[\s\S]{0,2200}pg_advisory_xact_lock[\s\S]{0,1800}replay_response[\s\S]{0,350}ppl_reference_snapshot_lock\(\)[\s\S]{0,180}return c' \
+  supabase/migrations/20260717000300_ppl_offer_write_path.sql
+rg -n -U 'create function biz\._record_ppl_(vendor|choice_set|offer)_revision[\s\S]{0,700}ppl_reference_snapshot_lock\(\)[\s\S]{0,700}(for update|pg_advisory_xact_lock)' \
+  supabase/migrations/20260717000300_ppl_offer_write_path.sql
+```
 - [ ] Stage only the named files and create exactly one commit:
 
 ```bash
@@ -4398,7 +5863,9 @@ env -u GIT_INDEX_FILE git add \
   supabase/migrations/20260717000400_internal_ppl_source_guard.sql \
   db/tests/test_ppl_offer_domain.py db/tests/test_ppl_offer_write_path.py \
   db/tests/test_ppl_offer_api_contract.py db/tests/test_metric_views.py \
-  db/tests/test_rls_grants.py ARCHITECTURE.md OPERATIONS.md
+  db/tests/test_rls_grants.py import/run_import.py \
+  import/tests/test_import_end_to_end.py ARCHITECTURE.md OPERATIONS.md \
+  docs/MANUAL.md
 env -u GIT_INDEX_FILE git commit -m "feat(ppl): add revisioned offer domain"
 ```
 
