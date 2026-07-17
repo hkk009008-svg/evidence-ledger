@@ -261,3 +261,176 @@ def test_ppl_offer_task2_function_and_receipt_acl_is_closed(db):
             "'app.command_receipts',%s)",
             (privilege,),
         ).fetchone()[0] is False
+
+
+def test_ppl_offer_task3_function_and_private_relation_acl_is_closed(db):
+    public_signatures = {
+        ("biz", "create_ppl_formula_version", "p_command jsonb"),
+        ("biz", "approve_ppl_formula_version", "p_command jsonb"),
+        ("biz", "create_ppl_risk_policy", "p_command jsonb"),
+        ("biz", "approve_ppl_risk_policy", "p_command jsonb"),
+        ("biz", "activate_ppl_policy_pair", "p_command jsonb"),
+        ("biz", "record_ppl_initial_format_ruling", "p_command jsonb"),
+        ("biz", "record_ppl_manual_scenarios", "p_command jsonb"),
+        ("biz", "seal_ppl_offer_evaluation", "p_command jsonb"),
+        ("biz", "record_ppl_owner_decision", "p_command jsonb"),
+        ("biz", "get_ppl_decision_capabilities", ""),
+        ("biz", "get_ppl_scenario_requirements", "p_request jsonb"),
+        ("biz", "list_ppl_choice_set_cards", "p_request jsonb"),
+        ("biz", "get_ppl_offer_comparison", "p_request jsonb"),
+        ("biz", "get_ppl_offer_evidence", "p_request jsonb"),
+        ("biz", "get_ppl_revision_history", "p_request jsonb"),
+    }
+    private_names = (
+        "ppl_rethrow_or_redact", "_formula_contract_digest", "_risk_policy_digest",
+        "_validate_formula_body", "_validate_risk_body",
+        "_active_ppl_policy", "_record_ppl_manual_scenarios",
+        "vendor_revision_as_of", "choice_revision_as_of",
+        "offer_revision_as_of", "scenario_set_as_of",
+        "policy_activation_as_of", "approved_policy_activation_as_of",
+        "sorted_unique_text_array",
+        "booking_spend_as_of", "enforce_evaluation_batch_scope",
+        "enforce_offer_evaluation_scope", "enforce_owner_decision_scope",
+        "enforce_booking_scope", "_ppl_round", "_ppl_select_action",
+        "_ppl_calculate_offer", "_ppl_decimal_text", "_ppl_offer_item",
+        "_ppl_build_snapshot", "_seal_ppl_offer_evaluation_at",
+        "_owner_action_disposition", "_assert_ppl_booking_budget",
+        "_ppl_cursor_encode", "_ppl_cursor_decode", "_ppl_page_context",
+        "_ppl_utc", "_ppl_decimal",
+    )
+    public_names = {name for _, name, _ in public_signatures}
+    task3_names = public_names | set(private_names)
+    rows = db.execute(
+        """select n.nspname,p.proname,
+                  pg_get_function_identity_arguments(p.oid),
+                  has_function_privilege('authenticated',p.oid,'EXECUTE'),
+                  has_function_privilege('anon',p.oid,'EXECUTE')
+             from pg_proc p
+             join pg_namespace n on n.oid=p.pronamespace
+            where p.proname=any(%s)
+            order by 1,2,3""",
+        (sorted(task3_names),),
+    ).fetchall()
+    assert {name for _, name, _, _, _ in rows} == task3_names
+    helper = db.execute(
+        """select pg_get_function_identity_arguments(p.oid),
+                  has_function_privilege('authenticated',p.oid,'EXECUTE'),
+                  has_function_privilege('anon',p.oid,'EXECUTE')
+             from pg_proc p
+            where p.oid=to_regprocedure(
+              'app.ppl_rethrow_or_redact(text,text,text,text,text,text)')"""
+    ).fetchone()
+    assert helper == (
+        "p_sqlstate text, p_message text, p_detail_text text, p_hint text, "
+        "p_schema_name text, p_constraint_name text",
+        False, False,
+    )
+    assert {
+        (schema, name, arguments)
+        for schema, name, arguments, _, _ in rows
+        if name in public_names
+    } == public_signatures
+    authenticated_allowed = {
+        (schema, name, arguments)
+        for schema, name, arguments, authenticated, _ in rows
+        if authenticated
+    }
+    assert authenticated_allowed == public_signatures
+    assert not any(anon for _, _, _, _, anon in rows)
+    assert not any(
+        authenticated
+        for _, name, _, authenticated, _ in rows
+        if name in private_names
+    )
+
+    private_tables = (
+        "formula_versions", "formula_commission_rules", "formula_approvals",
+        "risk_policies", "risk_action_rules", "risk_policy_approvals",
+        "policy_pair_activation_events", "initial_format_rulings",
+        "manual_scenario_sets", "manual_scenario_baselines",
+        "manual_scenario_values", "evaluation_batches",
+        "offer_evaluations", "evaluation_evidence_items",
+    )
+    member_read_tables = ("ppl_owner_decisions", "ppl_bookings")
+    relations = {
+        *(("decision", name) for name in private_tables),
+        *(("biz", name) for name in member_read_tables),
+    }
+    relation_rows = db.execute(
+        """select n.nspname,c.relname,c.relrowsecurity,
+                  array[
+                    has_table_privilege('authenticated',c.oid,'SELECT'),
+                    has_table_privilege('authenticated',c.oid,'INSERT'),
+                    has_table_privilege('authenticated',c.oid,'UPDATE'),
+                    has_table_privilege('authenticated',c.oid,'DELETE'),
+                    has_table_privilege('authenticated',c.oid,'TRUNCATE'),
+                    has_table_privilege('authenticated',c.oid,'REFERENCES'),
+                    has_table_privilege('authenticated',c.oid,'TRIGGER')
+                  ],
+                  array[
+                    has_table_privilege('anon',c.oid,'SELECT'),
+                    has_table_privilege('anon',c.oid,'INSERT'),
+                    has_table_privilege('anon',c.oid,'UPDATE'),
+                    has_table_privilege('anon',c.oid,'DELETE'),
+                    has_table_privilege('anon',c.oid,'TRUNCATE'),
+                    has_table_privilege('anon',c.oid,'REFERENCES'),
+                    has_table_privilege('anon',c.oid,'TRIGGER')
+                  ]
+             from pg_class c
+             join pg_namespace n on n.oid=c.relnamespace
+            where c.relkind='r' and (
+              (n.nspname='decision' and c.relname=any(%s)) or
+              (n.nspname='biz' and c.relname=any(%s)))
+            order by 1,2""",
+        (list(private_tables), list(member_read_tables)),
+    ).fetchall()
+    assert {(schema, name) for schema, name, _, _, _ in relation_rows} == relations
+    no_privileges = [False, False, False, False, False, False, False]
+    member_read_privileges = [True, False, False, False, False, False, False]
+    for schema, _, rls_enabled, authenticated, anon in relation_rows:
+        assert rls_enabled is True
+        assert authenticated == (
+            no_privileges if schema == "decision" else member_read_privileges
+        )
+        assert anon == no_privileges
+
+    policy_rows = db.execute(
+        """select schemaname,tablename,policyname,permissive,
+                  roles::text,cmd,qual,with_check
+             from pg_policies
+            where (schemaname='decision' and tablename=any(%s)) or
+                  (schemaname='biz' and tablename=any(%s))
+            order by 1,2,3""",
+        (list(private_tables), list(member_read_tables)),
+    ).fetchall()
+    assert policy_rows == [
+        ("biz", "ppl_bookings", "read_active_member", "PERMISSIVE",
+         "{authenticated}", "SELECT", "app.is_active_member()", None),
+        ("biz", "ppl_owner_decisions", "read_active_member", "PERMISSIVE",
+         "{authenticated}", "SELECT", "app.is_active_member()", None),
+    ]
+
+    decision_sequences = tuple(name + "_id_seq" for name in private_tables)
+    biz_sequences = ("ppl_owner_decisions_id_seq", "ppl_bookings_id_seq")
+    sequence_rows = db.execute(
+        """select n.nspname,c.relname,
+                  has_sequence_privilege('authenticated',c.oid,'USAGE') or
+                  has_sequence_privilege('authenticated',c.oid,'SELECT') or
+                  has_sequence_privilege('authenticated',c.oid,'UPDATE'),
+                  has_sequence_privilege('anon',c.oid,'USAGE') or
+                  has_sequence_privilege('anon',c.oid,'SELECT') or
+                  has_sequence_privilege('anon',c.oid,'UPDATE')
+             from pg_class c
+             join pg_namespace n on n.oid=c.relnamespace
+            where c.relkind='S' and (
+              (n.nspname='decision' and c.relname=any(%s)) or
+              (n.nspname='biz' and c.relname=any(%s)))
+            order by 1,2""",
+        (list(decision_sequences), list(biz_sequences)),
+    ).fetchall()
+    assert {(schema, name) for schema, name, _, _ in sequence_rows} == {
+        *(("decision", name) for name in decision_sequences),
+        *(("biz", name) for name in biz_sequences),
+    }
+    assert not any(authenticated or anon
+                   for _, _, authenticated, anon in sequence_rows)
