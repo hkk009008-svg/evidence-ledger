@@ -510,3 +510,46 @@ Alternatives considered:
 - A green local build cannot change this manual to `[사용 가능]` and cannot be
   described as deployed or physically installed.
 - Push and merge remain separately authorized actions.
+
+---
+
+## ADR-011: Make the product the root of the HS plus PPL decision (2026-07-18)
+
+**Status:** Accepted design; eligible for separately routed local
+implementation after independent GO. Booking, spend, deployment,
+managed-service changes, merge, and push remain separately authorized
+
+**Context:**
+The bounded PPL-offer milestone can compare PPL proposals only after a
+home-shopping target has already been chosen. That does not answer the owners'
+actual question: for this product, which channel, exact date/time, price, terms,
+and conditions should be booked, and which PPL placement—or no PPL—should be
+paired with it? Existing spreadsheets and settled records are valuable evidence
+for cost and historical outcomes, but absence of a PPL allocation is not proof
+of a no-PPL control and observational history does not establish causal lift.
+
+**Decision:**
+The Windows workflow starts with a selling product and evaluates immutable
+joint candidates `(product, HS offer, PPL offer | no PPL)`. Real HS quote
+expense, commission, settlement and contractual conditions are first-class
+inputs. The server creates the no-PPL alternative, evaluates every feasible
+candidate under one active formula/risk pair, persists deterministic rank and
+tie-break evidence, and seals one winner or abstains. The client renders sealed
+backend truth and never calculates, sorts, or invents economics.
+
+Keep `ppl-offer-api-v1` unchanged as the PPL sub-contract. Add the separate
+`selling-package-api-v1` contract and adapter for product, HS-offer, joint
+evaluation, recovery, evidence, history, and owner-decision operations. Existing
+workbook/DB history may appear as provenance-bound descriptive evidence, but it
+cannot affect action, score, rank, or winner until a separately approved
+measurement design establishes eligible data and interpretation.
+
+**Consequences:**
+
+- Backend correctness and evidence binding precede the product-first Windows UI.
+- The Task-5 foundation is narrowed to two closed adapters; it is not discarded.
+- No-PPL is explicit server state, never inferred from missing allocation data.
+- Missing or unsupported inputs produce `request_info`, `test`, `skip`, or an
+  abstention rather than fabricated certainty.
+- Recording an owner decision does not book a slot, contact a vendor, spend
+  money, deploy, merge, or push.

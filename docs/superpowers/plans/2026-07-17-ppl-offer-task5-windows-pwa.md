@@ -1,4 +1,4 @@
-# PPL Offer Task 5 — Windows PWA Implementation Plan
+# Product Selling Decision Task 5 — Windows PWA Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use
 > `superpowers:subagent-driven-development`, `superpowers:test-driven-development`,
@@ -7,29 +7,36 @@
 > sequentially with a fresh implementer and fresh spec/code-quality review for
 > each slice. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Contract:** `ppl-offer-api-v1`, SHA-256
-`1c0f4f58632e14243f373c36abb3a78b08807cdd9dccd54eeb3cc8a16d5503a6`.
+**Contracts:** immutable PPL sub-contract `ppl-offer-api-v1`, SHA-256
+`1c0f4f58632e14243f373c36abb3a78b08807cdd9dccd54eeb3cc8a16d5503a6`,
+plus additive `selling-package-api-v1`, SHA-256
+`cc4d6d552ae75afca04fd2a5e2bb2e92b26812192b0668408908af60a1cf086d`.
+Backend activation remains separately gated.
 
 **Design:**
-`docs/superpowers/specs/2026-07-17-ppl-offer-windows-pwa-design.md`.
+`docs/superpowers/specs/2026-07-17-ppl-offer-windows-pwa-design.md` and
+`docs/superpowers/specs/2026-07-18-product-first-selling-package-design.md`.
 
-**Status:** **Slice 5A is DISPATCH BLOCKED on Task 2 GO at the frozen contract
-hash; slices 5B–5D are additionally blocked on Task 3 GO and the recorded Gate-D
-disposition.** No slice may claim an active decision engine before those gates.
-Task 5 creates a local implementation only. Hosting, deployment, managed
-Supabase Auth/project changes, physical Windows installation, push, and merge
-require later explicit owner authority.
+**Status:** The exact dependency lock/local modules and both contract gates are
+complete. **Slice 5A may resume only as the narrowed two-adapter synthetic
+foundation.** Slices 5B–5D additionally wait for the required backend and
+Gate-D dispositions. No slice may claim an active
+decision engine before those gates. Task 5 creates a local implementation only.
+Hosting, deployment, managed Supabase Auth/project changes, physical Windows
+installation, push, and merge require later explicit owner authority.
 
-**Goal:** Build an installable, Korean-first Windows PWA that transports only
-the frozen RPC contract, renders server-owned decision truth, recovers ambiguous
-commands without persisting their bodies, and exposes no business data offline.
+**Goal:** Build an installable, Korean-first Windows PWA that starts from the
+selected product, collects real HS and PPL offers, and renders the backend's
+sealed joint HS-plus-PPL/no-PPL recommendation. It recovers ambiguous commands
+without persisting their bodies and exposes no business data offline.
 
 **Architecture:** A static React/TypeScript/Vite application uses one
-`@supabase/supabase-js` client and a closed PPL adapter. React owns ephemeral
-presentation state; the backend remains authoritative for every calculation,
-policy action, budget, break-even, risk, evidence, and owner decision. A manual
-service worker caches only a generated static-asset manifest and never handles
-Supabase traffic or business responses.
+`@supabase/supabase-js` client, a closed namespaced PPL adapter, and a separate
+closed selling-package adapter. React owns ephemeral presentation state; the
+backend remains authoritative for every calculation, rank, policy action,
+budget, break-even, risk, evidence, and owner decision. A manual service worker
+caches only a generated static-asset manifest and never handles Supabase traffic
+or business responses.
 
 **Tech Stack:** Node.js `>=22.12.0`, React `19.2.7`, TypeScript `7.0.2`, Vite
 `8.1.5`, Supabase JS `2.110.7`, Vitest `4.1.10`, Testing Library, and Playwright
@@ -46,15 +53,17 @@ Supabase traffic or business responses.
   analytics SDK, a remote font, or any dependency not pinned below.
 - Do not implement a business formula or derive an action, budget, ceiling,
   break-even, scenario result, probability, or risk in JavaScript.
-- Do not call `.from(...)` for PPL data. Ordinary PPL access is only through the
-  eight read RPCs and eight command RPCs listed below.
+- Do not call `.from(...)` for decision data. Ordinary access is only through
+  the literal inventories of the two frozen RPC adapters. The client never
+  binds to mutable `slot_pnl` or `ppl_monthly` view shape.
 - Store Supabase auth state only through a `sessionStorage` adapter. Never put a
   JWT, business DTO, form draft, command body, evidence item, comparison, or
   history item in Local Storage, IndexedDB, Cache Storage, a URL, or a service
   worker message.
 - Local Storage may hold only one actor-scoped unresolved-command metadata
   object with exactly `operation`, `request_id`, and `created_at`.
-- An unresolved or malformed journal blocks every PPL mutation for that actor.
+- An unresolved or malformed journal blocks every decision mutation for that
+  actor.
   Reads and recovery remain available.
 - Keep all business state memory-only. Logout, signed-out/refresh-failure,
   actor change, `pageshow` restoration, browser offline, or Supabase
@@ -69,7 +78,7 @@ Supabase traffic or business responses.
 - Each slice ends in one reviewed local commit. A finding returns to the same
   slice and amends that commit; do not append a repair commit.
 
-## Frozen RPC surface
+## Frozen PPL sub-contract
 
 The production adapter exports these exact read names and no others:
 
@@ -104,9 +113,26 @@ The PWA must not call the seven operations-only commands
 `approve_ppl_offer_import`. Recovery accepts only the same eight ordinary
 command operation strings.
 
+The product-first feature receives a narrower facade. It may issue only
+`create_ppl_vendor`, `revise_ppl_vendor`, `create_ppl_choice_set`,
+`revise_ppl_choice_set`, and `record_ppl_offer_revision` through the PPL
+adapter; package scenarios, sealing, and owner intent use the selling-package
+adapter. The booking-capable frozen `record_ppl_owner_decision` command has no
+product-workflow caller, cannot enter its recovery journal, and requires a
+separate explicitly authorized booking surface if ever exposed.
+
 `get_ppl_decision_capabilities` is invoked with no argument object. Each other
 read is invoked with exactly `{ p_request: request }`; each command is invoked
 with exactly `{ p_command: command }`.
+
+## Additive selling-package contract
+
+`docs/domain/selling-package-api-v1.md` owns the separate nine-read and
+seven-command literal inventory for product, real HS offers, package scenarios,
+joint sealing, recommendation, evidence, history, and owner decision. It is not
+folded into or allowed to mutate the PPL contract. Its adapter is
+`web/src/api/selling-package-api.ts`; source checks enforce both adapters
+locally and reject every dynamic or third call site.
 
 ## Exact dependency and script manifest
 
@@ -115,7 +141,7 @@ and commits `web/package-lock.json`. Versions have no `^` or `~` ranges.
 
 ```json
 {
-  "name": "evidence-ledger-ppl-web",
+  "name": "evidence-ledger-selling-package-web",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -161,7 +187,7 @@ The only tracked test environment is `web/.env.test`:
 
 ```dotenv
 VITE_SUPABASE_URL=https://synthetic.supabase.co
-VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_synthetic_ppl_offer_tests
+VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_synthetic_selling_package_tests
 ```
 
 Normal development uses ignored `web/.env.local`. Do not create or inspect it
@@ -174,14 +200,16 @@ activation task.
 |---|---|
 | `web/src/domain/primitives.ts` | Branded positive safe IDs, UUIDs, UTC timestamps, dates, SHA-256, canonical decimals, KRW strings |
 | `web/src/domain/ppl-wire.ts` | Exact DTOs for the 8 reads and 8 ordinary commands only; API §§5.5/5.7 operations are excluded |
+| `web/src/domain/selling-package-wire.ts` | Exact DTOs for the 9 selling-package reads and 7 commands |
 | `web/src/api/strict.ts` | Recursive own-key, scalar, array, and cross-field validators; throws only redacted `WireContractError` |
 | `web/src/api/decoders.ts` | One strict decoder per read and command response, including operation-indexed recovery |
 | `web/src/api/ppl-api.ts` | Literal eight-read/eight-command RPC adapter; no table access |
+| `web/src/api/selling-package-api.ts` | Literal nine-read/seven-command selling-package adapter; no table access |
 | `web/src/config/env.ts` | HTTPS/local-dev URL validation and publishable-key-only validation |
 | `web/src/app/` | Session transition, capability, online, mutation-lock, and route shell |
 | `web/src/features/auth/` | Email/password login and explicit logout; no signup/anonymous UI |
 | `web/src/features/recovery/` | Actor-scoped metadata journal, in-memory envelope, recovery state machine |
-| `web/src/features/ppl-decision/` | Structural drafts, paged reads, workflow, comparison/evidence/decision UI |
+| `web/src/features/selling-decision/` | Product-first drafts, HS/PPL offers, recommendation, evidence, and owner-decision UI |
 | `web/src/components/` | Accessible controls without domain authority |
 | `web/src/pwa/` | Registration, update gate, online/offline transition |
 | `web/src/test/` | Synthetic factories and test-only fake RPC boundary |
@@ -192,7 +220,7 @@ activation task.
 The transport boundary is fixed as:
 
 ```ts
-export type ReadRpcName =
+export type PplReadRpcName =
   | "get_ppl_decision_capabilities"
   | "get_ppl_command_result"
   | "list_ppl_reference_data"
@@ -211,6 +239,37 @@ export type PplCommandOperation =
   | "record_ppl_manual_scenarios"
   | "seal_ppl_offer_evaluation"
   | "record_ppl_owner_decision";
+
+export type SellingWorkflowPplCommandOperation =
+  | "create_ppl_vendor"
+  | "revise_ppl_vendor"
+  | "create_ppl_choice_set"
+  | "revise_ppl_choice_set"
+  | "record_ppl_offer_revision";
+
+export type SellingPackageReadRpcName =
+  | "get_selling_package_capabilities"
+  | "get_selling_package_command_result"
+  | "list_selling_products"
+  | "list_selling_case_cards"
+  | "list_hs_offer_cards"
+  | "get_selling_package_scenario_requirements"
+  | "get_selling_package_recommendation"
+  | "get_selling_package_evidence"
+  | "get_selling_package_revision_history";
+
+export type SellingPackageCommandOperation =
+  | "create_selling_case"
+  | "revise_selling_case"
+  | "record_hs_offer_revision"
+  | "record_selling_package_candidate_links"
+  | "record_selling_package_manual_scenarios"
+  | "seal_selling_package_evaluation"
+  | "record_selling_package_owner_decision";
+
+export type SellingWorkflowCommandOperation =
+  | SellingWorkflowPplCommandOperation
+  | SellingPackageCommandOperation;
 
 export interface RpcInvoker {
   rpc(
@@ -235,7 +294,7 @@ export interface PplApi {
 }
 
 export function decodeReadResponse(
-  name: ReadRpcName,
+  name: PplReadRpcName,
   value: unknown,
 ): PplReadEnvelope<unknown>;
 
@@ -251,6 +310,17 @@ export function decodeCommandResponse(
 
 export function decodePostgrestError(value: unknown): PplExpectedError;
 ```
+
+`SellingPackageApi` mirrors the same invoker/envelope/error discipline for the
+exact `SellingPackageReadRpcName` and `SellingPackageCommandOperation` unions.
+Its complete DTO keys and nullability come only from
+`docs/domain/selling-package-api-v1.md`.
+
+Feature modules receive `SellingWorkflowPplApi`, not the full `PplApi`. Its
+command method accepts only `SellingWorkflowPplCommandOperation`. Source tests
+reject a direct `PplApi` import in `src/features/` and reject
+`record_ppl_manual_scenarios`, `seal_ppl_offer_evaluation`, or
+`record_ppl_owner_decision` outside the frozen wire/adapter and their tests.
 
 Every DTO object is exact-key decoded. Every API field typed `positive_id` and
 every numeric entity/revision ID is accepted only when
@@ -287,28 +357,33 @@ review and code-quality review before 5B.
 - Create: `web/src/config/env.ts`
 - Create: `web/src/domain/primitives.ts`
 - Create: `web/src/domain/ppl-wire.ts`
+- Create: `web/src/domain/selling-package-wire.ts`
 - Create: `web/src/api/strict.ts`
 - Create: `web/src/api/errors.ts`
 - Create: `web/src/api/decoders.ts`
 - Create: `web/src/api/ppl-api.ts`
+- Create: `web/src/api/selling-package-api.ts`
 - Create: `web/src/test/setup.ts`
 - Create: `web/src/test/synthetic-wire.ts`
 - Create: `web/src/domain/primitives.test.ts`
 - Create: `web/src/api/decoders.test.ts`
 - Create: `web/src/api/ppl-api.test.ts`
+- Create: `web/src/api/selling-package-api.test.ts`
 - Create: `web/src/config/env.test.ts`
 
-**Interfaces:** Produces the `PplApi`, DTO, primitive, decoder, and environment
-interfaces shown above. Slices 5B–5D consume them without broadening either RPC
-union.
+**Interfaces:** Produces the `PplApi`, `SellingPackageApi`, namespaced DTOs,
+shared primitive/strict helpers, and environment interfaces shown above. Slices
+5B–5D consume them without broadening any frozen RPC union.
 
 - [ ] **Step 1: Create the test harness, record the baseline, and write red tests.**
 
   Store the pre-Task-5 commit in ignored scratch. Create `web/package.json`
   exactly as pinned above, `.nvmrc`, `.env.test`, the three strict TypeScript
   configs, `vite.config.ts` with `jsdom` and `src/test/setup.ts`, and the
-  lockfile before writing application code. Installing the deterministic test
-  harness is setup, not green implementation. Then write tests that require:
+  lockfile before writing application code. The dependency-lock and one-shot
+  local install effects are already complete and must not be repeated by this
+  slice. Update only the root package name in both package manifests without
+  changing the resolved graph. Then write tests that require:
   positive safe IDs; canonical decimal/date/UTC/SHA/UUID rules; exact object
   keys at every nesting level; unknown/missing/mistyped-field rejection; all
   M1 probability/quantile fields exactly null; operation-indexed recovery
@@ -321,10 +396,9 @@ union.
   env -u GIT_INDEX_FILE git rev-parse HEAD \
     > .superpowers/sdd/ppl-offer-decision-m1/task5-base.txt
   cd web
-  npm install --package-lock-only --ignore-scripts
-  npm ci --ignore-scripts
   npm test -- src/domain/primitives.test.ts \
-    src/api/decoders.test.ts src/api/ppl-api.test.ts src/config/env.test.ts
+    src/api/decoders.test.ts src/api/ppl-api.test.ts \
+    src/api/selling-package-api.test.ts src/config/env.test.ts
   ```
 
   Expected red: Vitest reports missing production modules. A syntax error,
@@ -341,12 +415,13 @@ union.
   ```bash
   cd web
   node --version
-  npm ci --ignore-scripts
   npm ls --depth=0
   ```
 
-  Expected: Node is at least `v22.12.0`; `npm ls` reports exactly the 16 named
-  direct packages at the pinned versions, with no extraneous direct package.
+  The separately authorized one-shot `npm ci --ignore-scripts` already
+  completed successfully and is not repeated by this slice. Expected: Node is
+  at least `v22.12.0`; `npm ls` reports exactly the 16 named direct packages at
+  the pinned versions, with no extraneous direct package.
 
 - [ ] **Step 3: Implement primitive and closed wire validation.**
 
@@ -355,7 +430,9 @@ union.
   from §§5.1–5.4 and §5.6 plus their matching success rows in §5.8. Explicitly
   exclude §5.5 formula/risk operations, §5.7 import approval, and their §5.8
   success rows. The operation-indexed recovery decoder therefore accepts only
-  the same eight ordinary command results. Include every nested object, enum,
+  the same eight ordinary command results. Transcribe all nine selling-package
+  reads and seven commands from `selling-package-api-v1` into its separate wire
+  and decoder namespace. Include every nested object, enum,
   nullable condition, and cross-field invariant in that closed surface. Use
   `unknown` at the untrusted boundary.
   `strict.ts` must compare sorted own-key sets before inspecting values and must
@@ -384,24 +461,25 @@ union.
   `VITE_*` variable whose name contains `SERVICE`, `SECRET`, `PRIVATE`, or
   `ROLE_KEY`.
 
-  `ppl-api.test.ts` recursively scans production `src/**/*.ts(x)` files and
-  fails unless every `.rpc(` call is in `src/api/ppl-api.ts`, every call's first
-  argument is one of the exact sixteen literal ordinary RPC names, the complete
-  literal inventory is present exactly once, and no production `.from(` call
-  exists. This source boundary is executable; a new direct or dynamic RPC in
-  any other module fails the test.
+  The two adapter tests recursively scan production `src/**/*.ts(x)` files and
+  fail unless every `.rpc(` call is in `src/api/ppl-api.ts` or
+  `src/api/selling-package-api.ts`, each call's first argument belongs to that
+  adapter's exact literal inventory, each complete inventory is present exactly
+  once, and no production `.from(` call exists. A direct, dynamic, cross-adapter,
+  or third RPC call site fails the test.
 
   ```bash
   cd web
-  npm test -- src/api/ppl-api.test.ts src/config/env.test.ts
+  npm test -- src/api/ppl-api.test.ts \
+    src/api/selling-package-api.test.ts src/config/env.test.ts
   rg -n '\.from\(' src
   rg -n 'create_ppl_formula_version|approve_ppl_formula_version|create_ppl_risk_policy|approve_ppl_risk_policy|activate_ppl_policy_pair|record_ppl_initial_format_ruling|approve_ppl_offer_import' src --glob '!**/*.test.*'
   ```
 
   Expected: tests pass and both searches return no matches. The source-boundary
-  test proves the adapter is the sole RPC call site; adapter-spy tests assert
-  exactly one literal RPC call and exact argument keys for all sixteen
-  operations.
+  tests prove the two adapters are the sole RPC call sites; adapter-spy tests
+  assert exactly one literal RPC call and exact argument keys for every
+  operation in both frozen inventories.
 
 - [ ] **Step 5: Build the fail-closed static shell.**
 
@@ -412,11 +490,11 @@ union.
   16 token characters), private-key block, real-data path, or
   `dangerouslySetInnerHTML`. Bare guard literals such as `sb_secret_` are allowed
   because production environment validation must reject them. The checker also
-  scans `src/api/ppl-api.ts` and requires the
-  exact sixteen literal ordinary RPC names while rejecting the seven
-  operations-only names. The built JavaScript must contain none of the seven
-  operations-only names; ordinary exports may be tree-shaken until later slices
-  wire the adapter into the session shell.
+  scans both adapter files and requires their exact literal inventories while
+  rejecting the seven operations-only PPL names and every dynamic RPC call. The
+  built JavaScript must contain none of the operations-only names; ordinary
+  exports may be tree-shaken until later slices wire the adapters into the
+  session shell.
 
   ```bash
   cd web
@@ -439,7 +517,7 @@ union.
   test -z "$(env -u GIT_INDEX_FILE git diff --name-only -- ios)"
   env -u GIT_INDEX_FILE git diff --check
   env -u GIT_INDEX_FILE git add web
-  env -u GIT_INDEX_FILE git commit -m "feat(web): add strict PPL wire adapter"
+  env -u GIT_INDEX_FILE git commit -m "feat(web): add strict selling decision adapters"
   ```
 
   Expected: one reviewed local commit; no `ios/` path in its diff. Do not push.
@@ -476,7 +554,7 @@ before 5C.
 
 ```ts
 export interface PendingMetadata {
-  readonly operation: PplCommandOperation;
+  readonly operation: SellingWorkflowCommandOperation;
   readonly request_id: CanonicalUuid;
   readonly created_at: UtcTimestamp;
 }
@@ -499,7 +577,7 @@ export type RecoveryState =
 ```
 
 The Local Storage key is exactly
-`evidence-ledger:ppl-pending:v1:<actor-lowercase-uuid>`. Production code never
+`evidence-ledger:decision-pending:v1:<actor-lowercase-uuid>`. Production code never
 enumerates Local Storage and never accepts an actor ID from route/form input.
 The authenticated session supplies it.
 
@@ -548,8 +626,9 @@ The authenticated session supplies it.
 
 - [ ] **Step 3: Implement capability-first rendering.**
 
-  After authentication, call `capabilities()` before rendering a PPL write
-  control. Missing RPC, malformed envelope, `nonmember`, `revoked`,
+  After authentication, call the PPL and selling-package capability RPCs before
+  rendering the write controls that depend on them. Missing required RPC,
+  malformed envelope, `nonmember`, `revoked`,
   `policy_inactive`, `infrastructure_only`, or
   `initial_format_status=owner_ruling_required` produces fixed Korean
   read-only/unavailable copy. A viewer may read when `can_read=true` but never
@@ -574,7 +653,10 @@ The authenticated session supplies it.
   PostgREST application rejection clears the matching journal. Network errors,
   aborts, timeouts, malformed success, or malformed error remain ambiguous.
 
-  Recovery invokes `get_ppl_command_result` with the original operation/UUID.
+  Recovery routes by the closed operation union: PPL commands invoke
+  `get_ppl_command_result`; selling-package commands invoke
+  `get_selling_package_command_result`, always with the original
+  operation/UUID.
   `applied` is decoded through that operation's command-result decoder before
   clearing. `confirmed_absent` retries with the old UUID only when the exact
   object is still in memory. If it is gone, display the operation and timestamp
@@ -617,19 +699,19 @@ The authenticated session supplies it.
   test -z "$(env -u GIT_INDEX_FILE git diff HEAD --name-only -- ios)"
   env -u GIT_INDEX_FILE git diff --check
   env -u GIT_INDEX_FILE git add web/src
-  env -u GIT_INDEX_FILE git commit -m "feat(web): add fail-closed PPL recovery"
+  env -u GIT_INDEX_FILE git commit -m "feat(web): add fail-closed decision recovery"
   ```
 
   Expected: one reviewed local commit; no `ios/` change. Do not push.
 
 ---
 
-### Task 5C: Pageable Korean decision workflow and accessibility
+### Task 5C: Product-first Korean decision workflow and accessibility
 
-**Review boundary:** This slice is independently useful when every ordinary
-workflow operation is reachable through the closed adapter, every list is
-fully pageable, and assistive/keyboard tests pass. It adds no service-worker or
-deployment behavior. Stop for both reviews before 5D.
+**Review boundary:** This slice is independently useful when the owner can
+select one product, enter real HS offers, enter PPL options for each HS offer,
+seal the joint evaluation, and inspect one backend-ranked recommendation with
+evidence. It adds no service-worker or deployment behavior.
 
 **Files:**
 
@@ -639,157 +721,101 @@ deployment behavior. Stop for both reviews before 5D.
 - Create: `web/src/components/LoadMoreButton.tsx`
 - Create: `web/src/components/StatusBadge.tsx`
 - Create: `web/src/components/format.ts`
-- Create: `web/src/features/ppl-decision/drafts.ts`
-- Create: `web/src/features/ppl-decision/pagination.ts`
-- Create: `web/src/features/ppl-decision/PplDecisionWorkspace.tsx`
-- Create: `web/src/features/ppl-decision/ChoiceSetList.tsx`
-- Create: `web/src/features/ppl-decision/OfferEditor.tsx`
-- Create: `web/src/features/ppl-decision/ScenarioEditor.tsx`
-- Create: `web/src/features/ppl-decision/ComparisonView.tsx`
-- Create: `web/src/features/ppl-decision/EvidencePanel.tsx`
-- Create: `web/src/features/ppl-decision/RevisionHistory.tsx`
-- Create: `web/src/features/ppl-decision/OwnerDecisionPanel.tsx`
+- Create: `web/src/features/selling-decision/drafts.ts`
+- Create: `web/src/features/selling-decision/pagination.ts`
+- Create: `web/src/features/selling-decision/SellingDecisionWorkspace.tsx`
+- Create: `web/src/features/selling-decision/ProductPage.tsx`
+- Create: `web/src/features/selling-decision/HsOffersPage.tsx`
+- Create: `web/src/features/selling-decision/PplOptionsPage.tsx`
+- Create: `web/src/features/selling-decision/RecommendationPage.tsx`
+- Create: `web/src/features/selling-decision/EvidencePanel.tsx`
+- Create: `web/src/features/selling-decision/RevisionHistory.tsx`
+- Create: `web/src/features/selling-decision/OwnerDecisionPanel.tsx`
 - Create: `web/src/styles/app.css`
 - Create: `web/src/components/format.test.ts`
-- Create: `web/src/features/ppl-decision/drafts.test.ts`
-- Create: `web/src/features/ppl-decision/pagination.test.ts`
-- Create: `web/src/features/ppl-decision/PplDecisionWorkspace.test.tsx`
-- Create: `web/src/features/ppl-decision/accessibility.test.tsx`
+- Create: `web/src/features/selling-decision/drafts.test.ts`
+- Create: `web/src/features/selling-decision/pagination.test.ts`
+- Create: `web/src/features/selling-decision/SellingDecisionWorkspace.test.tsx`
+- Create: `web/src/features/selling-decision/accessibility.test.tsx`
 - Modify: `web/src/app/App.tsx`
 - Modify: `web/src/app/AppController.ts`
 
-**Interfaces:**
+**Interfaces:** All pages consume only `SellingWorkflowPplApi` and
+`SellingPackageApi`. Paged state retains the first server snapshot, exact filters, items, next cursor,
+loading and terminal state. A whole page validates before append; duplicate
+IDs, header/snapshot/filter drift, concurrent load, or malformed data appends
+nothing. Server order is preserved.
 
-```ts
-export interface PageRequest<F> {
-  readonly schema_version: 1;
-  readonly limit: number;
-  readonly after: string | null;
-  readonly filters: F;
-}
+- [ ] **Step 1: Write failing draft, workflow, pagination, and a11y tests**
 
-export interface PageState<T, F> {
-  readonly filters: F;
-  readonly snapshotAt: UtcTimestamp | null;
-  readonly items: readonly T[];
-  readonly nextCursor: string | null;
-  readonly loading: boolean;
-  readonly terminal: boolean;
-}
-
-export interface PageController<T, F> {
-  reset(filters: F): Promise<void>;
-  loadMore(): Promise<void>;
-  state(): PageState<T, F>;
-}
-```
-
-The implementation may use more specific request types, but all six paged
-surfaces use the same invariants: first request has `after:null`; later requests
-reuse immutable filters and the server cursor; the first `snapshot_at` is
-retained; a whole page is validated before append; duplicate IDs, header drift,
-snapshot drift, cursor/filter drift, or concurrent load rejects the page without
-partially mutating state; `next_cursor:null` is terminal.
-
-- [ ] **Step 1: Write failing structural-draft, pagination, workflow, and a11y tests.**
-
-  Draft tests validate only required presence, text/array bounds, canonical
-  scalar grammar, cross-field timestamps, and client-reference uniqueness.
-  They never calculate a quote, VAT, contribution, profit, ceiling, policy
-  action, or scenario value. Pagination tests cover reference selectors,
-  scenario requirements, choice-set cards, comparisons, evidence, and history
-  with at least three synthetic pages each.
-
-  Component tests cover loading, empty, unavailable, permission, offline,
-  pending-recovery, expected-error, and redacted-internal-error states; distinct
-  `계산 결과` and `소유자 결정` regions; keyboard-only create/revise/scenario/
-  seal/decision flows; dialog focus restoration; table headers; `aria-live`
-  status; and action/risk text plus icon independent of color.
+  Cover all four pages; loading/empty/unavailable/permission/offline/recovery
+  states; exact HS and PPL term entry; server-generated no-PPL; scenario
+  requirements; sealed winner and alternatives; separate calculation,
+  evidence, uncertainty, and owner-decision regions; keyboard-only flows;
+  focus restoration; table headers; `aria-live`; and status text/icon
+  independent of color. Draft tests validate structure only and never compute a
+  business value.
 
   ```bash
   cd web
   npm test -- src/components/format.test.ts \
-    src/features/ppl-decision/drafts.test.ts \
-    src/features/ppl-decision/pagination.test.ts \
-    src/features/ppl-decision/PplDecisionWorkspace.test.tsx \
-    src/features/ppl-decision/accessibility.test.tsx
+    src/features/selling-decision/drafts.test.ts \
+    src/features/selling-decision/pagination.test.ts \
+    src/features/selling-decision/SellingDecisionWorkspace.test.tsx \
+    src/features/selling-decision/accessibility.test.tsx
   ```
 
-  Expected red: only the named missing components/modules.
+  Expected red: only the named production components/modules are missing.
 
-- [ ] **Step 2: Implement string-only display formatting and draft mapping.**
+- [ ] **Step 2: Implement string-only formatting and exact command mapping**
 
-  `formatKrw` inserts grouping commas by string slicing and returns Korean won
-  text without converting to `number`; it supports negative server results and
-  values larger than JavaScript's safe integer. `formatDecimal` preserves the
-  exact fraction. Form-to-command mappers enumerate every ordinary-workflow body
-  key from API §§5.1–5.4 and §5.6 plus the common command envelope, and
-  explicitly emit JSON null where required. They contain no §5.5 formula/risk
-  operation or §5.7 import-approval body. No object spread from uncontrolled
-  form state reaches the adapter.
+  `formatKrw` groups a canonical decimal by string operations and supports
+  negative or larger-than-safe-integer server values. Form mappers enumerate
+  every body key from the selling-package contract and the five permitted PPL
+  drafting commands, and explicitly emit required nulls. No uncontrolled object
+  spread reaches an adapter. The three PPL decision/booking commands have no
+  mapper or product-workflow control.
 
   ```bash
   cd web
   npm test -- src/components/format.test.ts \
-    src/features/ppl-decision/drafts.test.ts
-  rg -n 'parseFloat|parseInt|Number\(|Math\.|BigInt\(' src/features src/components
+    src/features/selling-decision/drafts.test.ts
+  rg -n 'parseFloat|parseInt|Number\(|Math\.|BigInt\(' \
+    src/features src/components
   ```
 
-  Expected: tests pass and the search returns no business-value conversion.
-  Integer-only presentation counters may be rendered directly from already
-  validated small integer fields and must be justified inline.
+  Expected: tests pass and the search finds no business-value conversion.
 
-- [ ] **Step 3: Implement checked pagination for all six surfaces.**
+- [ ] **Step 3: Implement the four product-first pages**
 
-  Use explicit `더 보기` buttons. Disable them while a request is in flight or
-  after a terminal page. Reset filters by discarding the prior snapshot/items/
-  cursor before fetching page one. Never auto-scroll or issue speculative
-  background pages. Preserve server ordering exactly.
+  `ProductPage` chooses the canonical product and confirms selling
+  configuration. `HsOffersPage` records real channel/date/time/price/terms.
+  `PplOptionsPage` records PPL vendor/program/channel/date/time/price/terms for
+  each HS offer while showing server-owned no-PPL. `RecommendationPage` seals
+  and renders the exact backend winner, ranked alternatives, thresholds,
+  arithmetic, reasons, missing facts, evidence grade, and history. Every
+  mutation uses the 5B command runner. No optimistic recommendation appears.
 
   ```bash
   cd web
-  npm test -- src/features/ppl-decision/pagination.test.ts \
-    src/features/ppl-decision/PplDecisionWorkspace.test.tsx
+  npm test -- \
+    src/features/selling-decision/SellingDecisionWorkspace.test.tsx \
+    src/features/selling-decision/pagination.test.ts
   ```
 
-  Expected: all six surfaces reach their synthetic terminal page exactly once;
-  duplicate clicks produce one RPC; an invalid second page appends zero items.
+  Expected: tests observe only literal calls through the two adapters and the
+  displayed ordering exactly matches the sealed response.
 
-- [ ] **Step 4: Implement the complete ordinary owner workflow.**
+- [ ] **Step 4: Implement responsive and accessible Windows presentation**
 
-  The left rail contains `판단 목록`, `새 비교`, and `보류 명령`. The workspace
-  supports vendor create/revise, choice-set create/revise with target reference
-  selection, offer create/revise, manual scenario recording from server-returned
-  requirements, evaluation sealing, comparison/evidence/history reads, and
-  owner decision recording. Every mutation goes through the 5B command runner.
-  A sealed server result replaces draft state; no optimistic business result is
-  shown. Viewer controls are read-only. Stale evaluation and policy-inactive
-  errors require refresh/re-entry and never mutate the prior sealed result.
-
-  `ComparisonView` renders server values verbatim through string formatters.
-  `OwnerDecisionPanel` is a separate labelled region and requires a reason plus
-  confirmation. Calculated `BUY/NEGOTIATE/TEST/SKIP/NEEDS_INFO` is never
-  preselected as the owner's action.
+  At laptop width show navigation, active workspace, and evidence panel. At the
+  narrow breakpoint put evidence after the recommendation in DOM order. Use
+  native controls, labelled regions, visible `:focus-visible`, confirmation
+  dialogs, and non-color status cues.
 
   ```bash
   cd web
-  npm test -- src/features/ppl-decision/PplDecisionWorkspace.test.tsx
-  ```
-
-  Expected: synthetic tests observe all eight command names through the closed
-  adapter and no direct Supabase call in a feature module.
-
-- [ ] **Step 5: Implement responsive and accessible Korean presentation.**
-
-  At laptop width show navigation, workspace, and evidence panel. Below the
-  wide breakpoint place evidence after comparison in DOM order. Use native
-  buttons, inputs, labels, fieldsets, headings, and tables. Focus returns to the
-  trigger after confirmation/recovery dialogs. Visible `:focus-visible` styles
-  and text/icon status cues are mandatory. Do not use color as the only state.
-
-  ```bash
-  cd web
-  npm test -- src/features/ppl-decision/accessibility.test.tsx
+  npm test -- src/features/selling-decision/accessibility.test.tsx
   npm run test
   npm run build:ci
   rg -n 'dangerouslySetInnerHTML|innerHTML|document\.write' src
@@ -797,17 +823,17 @@ partially mutating state; `next_cursor:null` is terminal.
 
   Expected: tests/build pass and the unsafe-rendering search returns no match.
 
-- [ ] **Step 6: Review and make the single 5C commit.**
+- [ ] **Step 5: Review and make the single 5C commit**
 
-  Spec review traces each UI action to one frozen RPC and checks every paged
-  surface. Code-quality review checks stale state, race handling, focus, Korean
-  copy, responsive DOM order, form mapping, and absence of client authority.
+  Spec review traces each owner action to one frozen RPC and each displayed
+  number/rank to the sealed result. Code-quality review checks stale state,
+  races, focus, Korean copy, form mapping, and absence of client economics.
 
   ```bash
   test -z "$(env -u GIT_INDEX_FILE git diff HEAD --name-only -- ios)"
   env -u GIT_INDEX_FILE git diff --check
   env -u GIT_INDEX_FILE git add web/src
-  env -u GIT_INDEX_FILE git commit -m "feat(web): add PPL decision workflow"
+  env -u GIT_INDEX_FILE git commit -m "feat(web): add product-first selling workflow"
   ```
 
   Expected: one reviewed local commit; no `ios/` change. Do not push.
@@ -982,7 +1008,8 @@ and both icons. It contains no URL with a query, fragment, external origin,
   BASE="$(cat .superpowers/sdd/ppl-offer-decision-m1/task5-base.txt)"
   test -n "$BASE"
   test -z "$(env -u GIT_INDEX_FILE git diff --name-only "$BASE" -- ios)"
-  npm --prefix web run test -- src/api/ppl-api.test.ts
+  npm --prefix web run test -- src/api/ppl-api.test.ts \
+    src/api/selling-package-api.test.ts
   rg -n '\.from\(' web/src
   rg -n '\.rpc\(' web/src --glob '!**/*.test.*'
   rg -n 'dangerouslySetInnerHTML|sb_secret_[A-Za-z0-9_-]{16,}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|BEGIN [A-Z ]*PRIVATE KEY' \
@@ -992,8 +1019,9 @@ and both icons. It contains no URL with a query, fragment, external origin,
   env -u GIT_INDEX_FILE git diff --check
   ```
 
-  Expected: the executable boundary test passes; the `.rpc(` search shows only
-  the sixteen reviewed literal calls in `src/api/ppl-api.ts`; all searches that
+  Expected: the executable boundary tests pass; the `.rpc(` search shows only
+  the two complete reviewed literal inventories in `src/api/ppl-api.ts` and
+  `src/api/selling-package-api.ts`, with no feature call site; all searches that
   look for forbidden production behavior, direct table access, secrets,
   providers, tracked real data, or iOS changes are empty after contextual
   review. Package-lock integrity text is reviewed separately, not treated as
@@ -1009,7 +1037,7 @@ and both icons. It contains no URL with a query, fragment, external origin,
 
   ```bash
   env -u GIT_INDEX_FILE git add web .github/workflows/ci.yml scripts/ci_local.sh
-  env -u GIT_INDEX_FILE git commit -m "feat(web): make PPL workflow installable"
+  env -u GIT_INDEX_FILE git commit -m "feat(web): make selling workflow installable"
   ```
 
   Expected: one reviewed local 5D commit, yielding exactly four reviewed Task-5

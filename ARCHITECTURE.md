@@ -13,8 +13,9 @@
 ## §1 Purpose
 
 evidence-ledger (증거원장) is a private two-user home-shopping decision system
-with an existing read-only iOS client and a planned Windows PWA for the bounded
-PPL-offer workflow. The two owners record broadcast slots and results, PPL contracts,
+with an existing read-only iOS client and a planned Windows PWA for a
+product-first selling-package workflow. The two owners record broadcast slots
+and results, PPL contracts,
 payments, and allocations; the database derives every P&L metric in exactly one
 place (two SQL views). The design is trust-first: business truth lives in an
 append-only Postgres store behind RLS/grant fences, every import run is bound
@@ -63,6 +64,21 @@ approvals, activation, optional import, and the Windows PWA remain later gated
 work; Task 3A supplies only the fail-closed infrastructure. Provider/network/
 scraping work is absent from this milestone. Broad chat and learning phases are
 deferred, not removed.
+
+### Planned product-first selling-package layer
+
+ADR-011 and
+`docs/superpowers/specs/2026-07-18-product-first-selling-package-design.md`
+retain the frozen PPL slice as an additive sub-contract and place it inside the
+actual owner outcome: select a product, compare real home-shopping offers, pair
+each with a real PPL option or server-created no-PPL alternative, and receive
+one sealed backend-ranked package plus alternatives and evidence. The separate
+design-only wire is `docs/domain/selling-package-api-v1.md`; its implementation
+plan is
+`docs/superpowers/plans/2026-07-18-product-first-selling-package-backend.md`.
+No selling-package migration, RPC, ranking result, deployment, booking, or spend
+exists yet. Until the planned backend lands and receives independent review,
+the Windows client must not present a product-first recommendation as available.
 
 ---
 

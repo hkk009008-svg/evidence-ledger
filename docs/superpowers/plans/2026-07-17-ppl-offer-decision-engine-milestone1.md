@@ -7,17 +7,19 @@
 > `env -u GIT_INDEX_FILE`.
 
 **Status:** Reconciled through Task 3A. Task 2 is complete at `19f5c4f` and
-Task 3A is complete at `a93d071`; the generic engine remains policy-inert.
-Task 5A is the next code slice, but deterministic dependency-lock generation
-remains blocked until npm registry access is separately available and
-authorized. Tasks 3B, 4, Task 5B onward, Task 6, and production activation keep
-the explicit gates below.
+Task 3A is complete at `a93d071`; the generic PPL engine remains policy-inert.
+The dependency lock and local modules for Task 5A are present under separate
+owner authority, and the additive product-first HS-plus-PPL package contract
+has independent docs-contract GO. Task 3P backend work and narrowed Task 5A are
+now separately routable. Tasks 3B, 4, Task 5B onward, Task 6, and production
+activation keep the explicit gates below.
 
-**Goal:** Deliver a narrow, Korean-first `direct_sales` PPL offer decision
-engine. It records owner-confirmed terms and scenarios, seals deterministic
-`BUY | NEGOTIATE | TEST | SKIP | NEEDS_INFO` calculations on the server, and
-keeps the owners' separate decision final. It is not a general chatbot and it
-never buys autonomously.
+**Goal:** Deliver a Korean-first product-selling decision: select a product,
+compare real offered home-shopping slots, compare a linked PPL placement or
+explicit no-PPL for each slot, and seal one deterministic
+`BUY | NEGOTIATE | TEST | SKIP | NEEDS_INFO` package recommendation on the
+server. The existing PPL offer engine remains a reusable sub-contract. The
+owners' separate decision stays final; the program never buys autonomously.
 
 **Authoritative backend:** Postgres/Supabase owns authorization, immutable
 revisions, receipts, calculations, policy, evidence, and decisions. Ordinary
@@ -31,14 +33,19 @@ client remains present and supported but receives no new PPL workflow.
 
 **Frozen contract:** `docs/domain/ppl-offer-api-v1.md`, SHA-256
 `1c0f4f58632e14243f373c36abb3a78b08807cdd9dccd54eeb3cc8a16d5503a6`.
-Every Task 1–6 plan pins that value. A mismatch blocks dispatch until the API
-and all dependent plans are deliberately reviewed together.
+**Additive contract:** `docs/domain/selling-package-api-v1.md`, SHA-256
+`cc4d6d552ae75afca04fd2a5e2bb2e92b26812192b0668408908af60a1cf086d`.
+Every dependent backend/PWA task pins both applicable values. A mismatch blocks
+dispatch until the changed API and its dependent plans are reviewed together.
 
 **Binding designs:**
 
 - `docs/superpowers/specs/2026-07-17-ppl-offer-decision-engine-design.md`
 - `docs/superpowers/specs/2026-07-17-ppl-offer-windows-pwa-design.md`
-- ADR-008, ADR-009, and ADR-010 in `DECISIONS.md`
+- `docs/superpowers/specs/2026-07-18-product-first-selling-package-design.md`
+- `docs/domain/selling-package-api-v1.md`
+- `docs/superpowers/plans/2026-07-18-product-first-selling-package-backend.md`
+- ADR-008 through ADR-011 in `DECISIONS.md`
 
 ---
 
@@ -54,6 +61,9 @@ and all dependent plans are deliberately reviewed together.
 - deterministic five-action output and separate owner action;
 - server-sealed snapshots, hashes, reasons, missing fields, warnings, and
   evidence before display;
+- revisioned real HS offers and joint
+  `(product, HS offer, PPL offer | no-PPL)` package evaluations;
+- one persisted winner plus deterministic ranked alternatives;
 - manual PWA entry;
 - signed CSV/XLSX only if Gate D selects that branch;
 - bounded cursor pagination on every collection; and
@@ -141,8 +151,9 @@ or market-data schema is authorized.
 | 2 — revisioned domain | Complete at `19f5c4f` | `2026-07-17-ppl-offer-task2-domain.md` | one reviewed local commit |
 | 3A — generic engine | Complete at `a93d071`; policy-inert | `2026-07-17-ppl-offer-task3-engine.md` | one reviewed infrastructure commit |
 | 3B — formula/policy | Blocked on Gates B/C | same Task-3 plan | separately authorized formula-doc commit; private operations stay untracked |
+| 3P — product-first package | Docs-contract GO; separately routed implementation may remain policy-inert | `2026-07-18-product-first-selling-package-backend.md` | three reviewed local commits |
 | 4 — signed import | Blocked on Gate D | `2026-07-17-ppl-offer-task4-import.md` | skip or one reviewed local commit |
-| 5A — web foundation/wire | Next; dependency lock blocked on separately authorized registry access | `2026-07-17-ppl-offer-task5-windows-pwa.md` | one reviewed local commit |
+| 5A — web foundation/wire | Dependency and contract gates complete; narrowed adapter slice separately routable | `2026-07-17-ppl-offer-task5-windows-pwa.md` | one reviewed local commit |
 | 5B — session/recovery | Wait for Task 3 GO + Gate D | same Task-5 plan | one reviewed local commit |
 | 5C — workflow/UI | Wait for 5B | same Task-5 plan | one reviewed local commit |
 | 5D — PWA/security/CI | Wait for 5C | same Task-5 plan | one reviewed local commit |
@@ -163,12 +174,14 @@ wire decoders, and implementation commands.
   review reruns the full suites against the submitted truth-sync head.
 - The frozen API SHA-256 remains
   `1c0f4f58632e14243f373c36abb3a78b08807cdd9dccd54eeb3cc8a16d5503a6`.
+  The independently reviewed additive API SHA-256 is
+  `cc4d6d552ae75afca04fd2a5e2bb2e92b26812192b0668408908af60a1cf086d`.
   The exact Task-3A range
   `e1c74d683ead132eb3e98e230195c47c7b18c7d1..a93d07196dd8622d753cdd5f8617af7df29eb1cf`
   contains 12 paths, with clean diff and staged scope at the checkpoint.
-- Task 3B remains blocked on Gates B/C, Task 4 remains blocked on Gate D, and
-  Task 5A cannot generate or prove its lockfile until registry access is both
-  available and separately authorized.
+- Task 3B remains blocked on Gates B/C and Task 4 remains blocked on Gate D.
+  Task 5A's lockfile, local dependency graph, and additive contract are accepted;
+  its narrowed two-adapter work is ready for a separate implementation route.
 
 ---
 
