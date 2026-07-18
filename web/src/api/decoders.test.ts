@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   decodeCommandRequest,
   decodeCommandResponse,
+  decodeReadRequest,
   decodeReadResponse,
   decodeSellingPackageCommandRequest,
   decodeSellingPackageCommandResponse,
@@ -15,6 +16,7 @@ import {
   packageCommandData,
   pplCommand,
   pplCommandData,
+  pplCapabilities,
   pplComparison,
   readEnvelope,
 } from "../test/synthetic-wire";
@@ -31,6 +33,55 @@ describe("strict PPL decoders", () => {
     const malformed = structuredClone(pplComparison);
     Object.assign(first(malformed.data.items), { extra: "must fail" });
     expect(() => decodeReadResponse("get_ppl_offer_comparison", malformed)).toThrow("응답 형식");
+  });
+
+  it("rejects channel filters for unrelated PPL reference kinds", () => {
+    expect(() => decodeReadRequest("list_ppl_reference_data", { schema_version: 1, kind: "vendor", filters: { query: null, channel_id: 9 }, limit: 10, after: null })).toThrow();
+  });
+
+  it("enforces PPL reference response kind echo", () => {
+    const vendor = readEnvelope({ kind: "vendor", snapshot_at: "2026-01-02T03:04:05Z", items: [{ id: 1, revision_id: 2, key: "vendor_demo", label_ko: "합성 공급자", channel_id: null, product_id: null, slot_at: null, commission_model: null }], next_cursor: null });
+    expect(decodeReadResponse("list_ppl_reference_data", vendor, { reference_kind: "vendor" })).toEqual(vendor);
+    expect(() => decodeReadResponse("list_ppl_reference_data", vendor, { reference_kind: "channel" })).toThrow();
+  });
+
+  it("enforces PPL reference kind-specific item shapes", () => {
+    const vendor = readEnvelope({ kind: "vendor", snapshot_at: "2026-01-02T03:04:05Z", items: [{ id: 1, revision_id: 2, key: "vendor_demo", label_ko: "합성 공급자", channel_id: null, product_id: null, slot_at: null, commission_model: null }], next_cursor: null });
+    const badVendor = structuredClone(vendor);
+    (first(badVendor.data.items) as { revision_id: number | null }).revision_id = null;
+    expect(() => decodeReadResponse("list_ppl_reference_data", badVendor, { reference_kind: "vendor" })).toThrow();
+
+    const badSlot = readEnvelope({ kind: "eligible_slot", snapshot_at: "2026-01-02T03:04:05Z", items: [{ id: 1, revision_id: null, key: null, label_ko: "합성 슬롯", channel_id: 2, product_id: null, slot_at: "2026-01-02T03:04:05Z", commission_model: "정률" }], next_cursor: null });
+    expect(() => decodeReadResponse("list_ppl_reference_data", badSlot, { reference_kind: "eligible_slot" })).toThrow();
+
+    const badChannel = readEnvelope({ kind: "channel", snapshot_at: "2026-01-02T03:04:05Z", items: [{ id: 1, revision_id: null, key: "channel_demo", label_ko: "합성 채널", channel_id: 2, product_id: null, slot_at: null, commission_model: null }], next_cursor: null });
+    expect(() => decodeReadResponse("list_ppl_reference_data", badChannel, { reference_kind: "channel" })).toThrow();
+  });
+
+  it("enforces capability denial state", () => {
+    const denied = structuredClone(pplCapabilities);
+    denied.data.member_state = "nonmember";
+    expect(() => decodeReadResponse("get_ppl_decision_capabilities", denied)).toThrow();
+
+    const revokedWithId = structuredClone(pplCapabilities);
+    revokedWithId.data.member_state = "revoked";
+    revokedWithId.data.can_read = false;
+    revokedWithId.data.can_mutate = false;
+    revokedWithId.data.can_approve_policy = false;
+    (revokedWithId.data as { active_formula_version_id: number | null }).active_formula_version_id = 9;
+    expect(() => decodeReadResponse("get_ppl_decision_capabilities", revokedWithId)).toThrow();
+
+  });
+
+  it("rejects bookings on incompatible owner decisions", () => {
+    const declineBooking = structuredClone(pplComparison);
+    (declineBooking.data as { owner_decision: unknown }).owner_decision = { owner_decision_id: 1, owner_action: "decline", reason: "합성 거절", created_at: "2026-01-02T03:04:05Z", booking: { booking_id: 2, booking_mode: "full", created_at: "2026-01-02T03:04:05Z" } };
+    expect(() => decodeReadResponse("get_ppl_offer_comparison", declineBooking)).toThrow();
+  });
+
+  it("rejects booking data on incompatible owner-decision command results", () => {
+    const commandDeclineBooking = commandEnvelope({ ...pplCommandData.record_ppl_owner_decision, owner_action: "decline", booking: { booking_id: 2, booking_mode: "full", created_at: "2026-01-02T03:04:05Z" } });
+    expect(() => decodeCommandResponse("record_ppl_owner_decision", commandDeclineBooking)).toThrow();
   });
 
   it("rejects missing, mistyped, unsafe numeric, unsorted, and M1 probability values", () => {

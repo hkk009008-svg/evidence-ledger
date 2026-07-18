@@ -38,6 +38,9 @@ async function finishRead(name: Parameters<typeof decodeReadResponse>[0], reques
     if (name === "get_ppl_offer_evidence" && typeof request === "object" && request !== null && "section" in request && typeof request.section === "string") {
       return decodeReadResponse(name, result.data, { section: request.section });
     }
+    if (name === "list_ppl_reference_data" && typeof request === "object" && request !== null && "kind" in request && typeof request.kind === "string") {
+      return decodeReadResponse(name, result.data, { reference_kind: request.kind });
+    }
     return decodeReadResponse(name, result.data);
   } catch (error: unknown) {
     if (error instanceof PplInternalError) throw error;

@@ -90,15 +90,38 @@ function sortedMissing(codes: readonly string[]) {
   };
 }
 
-const capabilities = exactObject({
+const capabilitiesShape = exactObject({
   contract_version: literal("ppl-offer-api-v1"), feature_status: oneOf(["infrastructure_only", "policy_inactive", "active"] as const),
   member_state: oneOf(["owner", "viewer", "nonmember", "revoked"] as const), can_read: bool, can_mutate: bool, can_approve_policy: bool,
   active_formula_version_id: nullableId, active_risk_policy_id: nullableId, active_policy_activation_id: nullableId,
   initial_format_status: oneOf(["owner_ruling_required", "manual_only", "manual_csv_xlsx"] as const),
 });
+const capabilities = (value: unknown) => {
+  const decoded = capabilitiesShape(value);
+  if (["nonmember", "revoked"].includes(decoded.member_state)) {
+    if (decoded.can_read || decoded.can_mutate || decoded.can_approve_policy || decoded.active_formula_version_id !== null || decoded.active_risk_policy_id !== null || decoded.active_policy_activation_id !== null) failWire();
+  }
+  return decoded;
+};
 
 const referenceItem = exactObject({ id: positiveId, revision_id: nullableId, key: nullable(stringValue), label_ko: (value: unknown) => text(value, 120), channel_id: nullableId, product_id: nullableId, slot_at: nullableUtc, commission_model: nullable(oneOf(commissionModels)) });
-const referenceData = exactObject({ kind: oneOf(["product", "eligible_slot", "vendor", "channel", "tv_show"] as const), snapshot_at: utcTimestamp, items: arrayOf(referenceItem, 0, 50), next_cursor: nullableCursor });
+const referenceDataShape = exactObject({ kind: oneOf(["product", "eligible_slot", "vendor", "channel", "tv_show"] as const), snapshot_at: utcTimestamp, items: arrayOf(referenceItem, 0, 50), next_cursor: nullableCursor });
+const referenceData = (value: unknown) => {
+  const decoded = referenceDataShape(value);
+  for (const item of decoded.items) {
+    if (decoded.kind === "vendor") {
+      if (item.revision_id === null || item.key === null || item.channel_id !== null || item.product_id !== null || item.slot_at !== null || item.commission_model !== null) failWire();
+      keyString(item.key);
+    } else if (decoded.kind === "eligible_slot") {
+      if (item.revision_id !== null || item.key !== null || item.channel_id === null || item.product_id === null || item.commission_model === null) failWire();
+    } else if (decoded.kind === "channel") {
+      if (item.revision_id !== null || item.key === null || item.channel_id !== null || item.product_id !== null || item.slot_at !== null || item.commission_model !== null) failWire();
+    } else if (decoded.kind === "tv_show") {
+      if (item.revision_id !== null || item.key !== null || item.product_id !== null || item.slot_at !== null || item.commission_model !== null) failWire();
+    } else if (item.revision_id !== null || item.key !== null || item.channel_id !== null || item.product_id !== null || item.slot_at !== null || item.commission_model !== null) failWire();
+  }
+  return decoded;
+};
 const scenarioItem = exactObject({ target_id: nullableId, slot_id: nullableId, rule_id: positiveId, commission_model: nullable(oneOf(commissionModels)), formula_kind: oneOf(["linear_rate", "per_settled_unit", "direct_campaign_contribution"] as const), metric_code: keyString, unit_code: keyString, scale: (value: unknown) => boundedInteger(value, 0, 12), rounding_mode: oneOf(["half_up", "half_even", "truncate"] as const), rounding_point: oneOf(["per_line", "final_only"] as const), input_allowed: bool, blocked_reason_code: nullable(oneOf(reasonCodes)) });
 const scenarioRequirements = (value: unknown) => {
   const decoded = exactObject({ feature_status: oneOf(["infrastructure_only", "policy_inactive", "active"] as const), formula_version_id: nullableId, formula_label: nullable(keyString), scenario_mode: nullable(oneOf(["target_lines", "direct_campaign_contribution"] as const)), counterfactual_method: nullable(oneOf(["owner_manual_without_ppl", "matched_internal", "pre_post_window", "other_owner_approved"] as const)), scenario_input_scale: nullable((entry: unknown) => boundedInteger(entry, 0, 12)), snapshot_at: utcTimestamp, items: arrayOf(scenarioItem, 0, 50), next_cursor: nullableCursor })(value);
@@ -112,7 +135,12 @@ const scenarioRequirements = (value: unknown) => {
 
 const cardItem = exactObject({ choice_set_id: positiveId, choice_set_revision_id: positiveId, choice_set_key: keyString, title: (value: unknown) => text(value, 120), vendor_id: positiveId, vendor_revision_id: positiveId, vendor_name_ko: (value: unknown) => text(value, 120), product_id: positiveId, product_name_ko: (value: unknown) => text(value, 120), objective: oneOf(["direct_sales", "brand_awareness", "hybrid"] as const), lifecycle_status: oneOf(lifecycle), option_count: (value: unknown) => boundedInteger(value, 0, 50), latest_batch_id: nullableId, latest_manual_policy_action: nullable(oneOf(actions)), latest_owner_action: nullable(oneOf(ownerActions)), decision_deadline: nullableUtc, created_at: utcTimestamp });
 const booking = exactObject({ booking_id: positiveId, booking_mode: oneOf(["full", "pilot"] as const), created_at: utcTimestamp });
-const ownerDecision = exactObject({ owner_decision_id: positiveId, owner_action: oneOf(ownerActions), reason: (value: unknown) => text(value, 1000), created_at: utcTimestamp, booking: nullable(booking) });
+const ownerDecisionShape = exactObject({ owner_decision_id: positiveId, owner_action: oneOf(ownerActions), reason: (value: unknown) => text(value, 1000), created_at: utcTimestamp, booking: nullable(booking) });
+const ownerDecision = (value: unknown) => {
+  const decoded = ownerDecisionShape(value);
+  if (decoded.booking !== null && decoded.owner_action !== "accept_buy" && decoded.owner_action !== "accept_test") failWire();
+  return decoded;
+};
 const comparisonItem = (value: unknown) => {
   const decoded = exactObject({ offer_evaluation_id: positiveId, option_id: positiveId, option_key: keyString, offer_revision_id: positiveId, scenario_set_id: nullableId, quoted_base_amount: nullableDecimal, nonrecoverable_vat_amount: nullableDecimal, agency_fee: nullableDecimal, production_cost: nullableDecimal, other_cost: nullableDecimal, all_in_cost: nullableDecimal, downside_contribution: nullableDecimal, base_contribution: nullableDecimal, upside_contribution: nullableDecimal, downside_profit: nullableDecimal, base_profit: nullableDecimal, upside_profit: nullableDecimal, downside_loss: nullableDecimal, required_contribution_to_break_even: nullableDecimal, break_even_incremental_settled_sales: nullableDecimal, break_even_incremental_settled_units: nullableDecimal, scenario_based_quote_ceiling: nullableDecimal, manual_policy_action: oneOf(actions), reason_codes: sortedUnique(oneOf(reasonCodes), 0, 100), missing_fields: sortedMissing(missingCodes), probability_of_profit: literal(null), quantile_low: literal(null), quantile_high: literal(null), created_at: utcTimestamp })(value);
   const missingScenario = decoded.missing_fields.some((item) => item.code === "missing_scenario");
@@ -165,9 +193,15 @@ const historyData = (value: unknown) => {
   return decoded;
 };
 
+const referenceRequest = (value: unknown) => {
+  const decoded = exactObject({ kind: oneOf(["product", "eligible_slot", "vendor", "channel", "tv_show"] as const), filters: exactObject({ query: nullable((entry: unknown) => text(entry, 100)), channel_id: nullableId }), ...pagedRequestBase })(value);
+  if (decoded.filters.channel_id !== null && decoded.kind !== "eligible_slot" && decoded.kind !== "tv_show") failWire();
+  return decoded;
+};
+
 const pplReadRequestDecoders: Partial<Record<PplReadRpcName, Decoder<unknown>>> = {
   get_ppl_command_result: exactObject({ schema_version: literal(1), operation: oneOf(PPL_COMMAND_OPERATIONS), request_id: canonicalUuid }),
-  list_ppl_reference_data: exactObject({ kind: oneOf(["product", "eligible_slot", "vendor", "channel", "tv_show"] as const), filters: exactObject({ query: nullable((value: unknown) => text(value, 100)), channel_id: nullableId }), ...pagedRequestBase }),
+  list_ppl_reference_data: referenceRequest,
   get_ppl_scenario_requirements: exactObject({ schema_version: literal(1), choice_set_revision_id: positiveId, offer_revision_id: positiveId, limit: pagedRequestBase.limit, after: nullableCursor }),
   list_ppl_choice_set_cards: exactObject({ schema_version: literal(1), statuses: nullable(sortedUnique(oneOf(lifecycle), 0, 10)), limit: pagedRequestBase.limit, after: nullableCursor }),
   get_ppl_offer_comparison: exactObject({ schema_version: literal(1), evaluation_batch_id: positiveId, limit: pagedRequestBase.limit, after: nullableCursor }),
@@ -291,7 +325,12 @@ const deliverableId = exactObject({ client_ref: keyString, deliverable_id: posit
 const offerResult = exactObject({ choice_set_id: positiveId, option_id: positiveId, offer_revision_id: positiveId, revision_no: (value: unknown) => boundedInteger(value, 1, Number.MAX_SAFE_INTEGER), state: oneOf(offerStates), deliverable_ids: arrayOf(deliverableId, 1, 20), constraint_fact_ids: sortedUnique(positiveId, 1, 200) });
 const baselineId = exactObject({ client_ref: keyString, baseline_id: positiveId });
 const scenarioResult = exactObject({ scenario_set_id: positiveId, choice_set_revision_id: positiveId, offer_revision_id: positiveId, formula_version_id: positiveId, scenario_mode: oneOf(["target_lines", "direct_campaign_contribution"] as const), baseline_ids: arrayOf(baselineId, 1, 20), scenario_value_ids: arrayOf(positiveId, 3, 60) });
-const ownerDecisionResult = exactObject({ owner_decision_id: positiveId, evaluation_batch_id: positiveId, offer_evaluation_id: positiveId, offer_revision_id: positiveId, owner_action: oneOf(ownerActions), booking: nullable(booking), lifecycle_status: oneOf(lifecycle) });
+const ownerDecisionResultShape = exactObject({ owner_decision_id: positiveId, evaluation_batch_id: positiveId, offer_evaluation_id: positiveId, offer_revision_id: positiveId, owner_action: oneOf(ownerActions), booking: nullable(booking), lifecycle_status: oneOf(lifecycle) });
+const ownerDecisionResult = (value: unknown) => {
+  const decoded = ownerDecisionResultShape(value);
+  if (decoded.booking !== null && decoded.owner_action !== "accept_buy" && decoded.owner_action !== "accept_test") failWire();
+  return decoded;
+};
 const sealResult = exactObject({ evaluation_batch_id: positiveId, choice_set_id: positiveId, choice_set_revision_id: positiveId, formula_version_id: positiveId, risk_policy_id: positiveId, policy_activation_id: positiveId, decision_cutoff_at: utcTimestamp, snapshot_sha256: sha256, snapshot_hash_contract: literal("pg-jsonb-text-v1"), evidence_mode: literal("manual_scenarios"), stale: bool, owner_decision: nullable(ownerDecision), items: arrayOf(comparisonItem, 0, 50) });
 
 const pplResultDecoders: Record<PplCommandOperation, Decoder<unknown>> = {
@@ -309,9 +348,13 @@ export function decodeCommandResponse(operation: PplCommandOperation, value: unk
   return commandEnvelope(pplResultDecoders[operation])(value);
 }
 
-export function decodeReadResponse(name: PplReadRpcName, value: unknown, requestContext?: { operation: PplCommandOperation; request_id: string } | { section: string }) {
+export function decodeReadResponse(name: PplReadRpcName, value: unknown, requestContext?: { operation: PplCommandOperation; request_id: string } | { section: string } | { reference_kind: string }) {
   if (name === "get_ppl_decision_capabilities") return readEnvelope(capabilities)(value);
-  if (name === "list_ppl_reference_data") return readEnvelope(referenceData)(value);
+  if (name === "list_ppl_reference_data") {
+    const decoded = readEnvelope(referenceData)(value);
+    if (requestContext && "reference_kind" in requestContext && isRecord(decoded.data) && decoded.data.kind !== requestContext.reference_kind) failWire();
+    return decoded;
+  }
   if (name === "get_ppl_scenario_requirements") return readEnvelope(scenarioRequirements)(value);
   if (name === "list_ppl_choice_set_cards") return readEnvelope(exactObject({ ...pageBase, items: arrayOf(cardItem, 0, 50) }))(value);
   if (name === "get_ppl_offer_comparison") return readEnvelope(comparisonData)(value);
@@ -464,16 +507,24 @@ export function decodeSellingPackageCommandResponse(operation: SellingPackageCom
   return commandEnvelope(packageResultDecoders[operation], bool, true)(value);
 }
 
-export function decodeSellingPackageReadResponse(name: SellingPackageReadRpcName, value: unknown, requestContext?: { operation: SellingPackageCommandOperation; request_id: string }) {
+export function decodeSellingPackageReadResponse(name: SellingPackageReadRpcName, value: unknown, requestContext?: { operation: SellingPackageCommandOperation; request_id: string } | { section: string } | { kind: string }) {
   if (name === "get_selling_package_capabilities") return readEnvelope(packageCapabilities, true)(value);
   if (name === "list_selling_products") return readEnvelope(exactObject({ snapshot_at: utcTimestamp, items: arrayOf(productItem, 0, 50), next_cursor: nullableCursor }), true)(value);
   if (name === "list_selling_case_cards") return readEnvelope(exactObject({ snapshot_at: utcTimestamp, items: arrayOf(sellingCaseItem, 0, 50), next_cursor: nullableCursor }), true)(value);
   if (name === "list_hs_offer_cards") return readEnvelope(exactObject({ selling_case_id: positiveId, selling_case_revision_id: positiveId, snapshot_at: utcTimestamp, items: arrayOf(hsOfferItem, 0, 50), next_cursor: nullableCursor }), true)(value);
   if (name === "get_selling_package_scenario_requirements") return readEnvelope(packageRequirements, true)(value);
   if (name === "get_selling_package_recommendation") return readEnvelope(recommendationData, true)(value);
-  if (name === "get_selling_package_evidence") return readEnvelope(packageEvidenceData, true)(value);
-  if (name === "get_selling_package_revision_history") return readEnvelope(packageHistoryData, true)(value);
-  if (!requestContext) failWire();
+  if (name === "get_selling_package_evidence") {
+    const decoded = readEnvelope(packageEvidenceData, true)(value);
+    if (requestContext && "section" in requestContext && isRecord(decoded.data) && decoded.data.section !== requestContext.section) failWire();
+    return decoded;
+  }
+  if (name === "get_selling_package_revision_history") {
+    const decoded = readEnvelope(packageHistoryData, true)(value);
+    if (requestContext && "kind" in requestContext && isRecord(decoded.data) && decoded.data.kind !== requestContext.kind) failWire();
+    return decoded;
+  }
+  if (!requestContext || !("operation" in requestContext)) failWire();
   const recovery = (input: unknown) => {
     const decoded = exactObject({ state: oneOf(["applied", "confirmed_absent"] as const), response: nullable(commandEnvelope(packageResultDecoders[requestContext.operation], literal(true), true)) })(input);
     if ((decoded.state === "applied") !== (decoded.response !== null)) failWire();

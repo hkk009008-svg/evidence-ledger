@@ -30,6 +30,12 @@ async function finishRead(name: Parameters<typeof decodeSellingPackageReadRespon
     if (name === "get_selling_package_command_result" && request !== undefined && typeof request === "object" && request !== null && "operation" in request && "request_id" in request && typeof request.operation === "string" && typeof request.request_id === "string") {
       return decodeSellingPackageReadResponse(name, result.data, { operation: request.operation as SellingPackageCommandOperation, request_id: request.request_id });
     }
+    if (name === "get_selling_package_evidence" && typeof request === "object" && request !== null && "section" in request && typeof request.section === "string") {
+      return decodeSellingPackageReadResponse(name, result.data, { section: request.section });
+    }
+    if (name === "get_selling_package_revision_history" && typeof request === "object" && request !== null && "kind" in request && typeof request.kind === "string") {
+      return decodeSellingPackageReadResponse(name, result.data, { kind: request.kind });
+    }
     return decodeSellingPackageReadResponse(name, result.data);
   } catch { throw new PplInternalError(); }
 }

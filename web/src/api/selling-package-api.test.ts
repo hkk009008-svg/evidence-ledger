@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { PplInternalError } from "./errors";
 import { createSellingPackageApi, type RpcInvoker, type SellingPackageCommandOperation } from "./selling-package-api";
 import { UTC, UUID, commandEnvelope, packageCommand, packageCommandData, readEnvelope } from "../test/synthetic-wire";
 
@@ -46,5 +47,17 @@ describe("selling-package literal adapter", () => {
     for (const [method, , request] of readCases) await (api[method] as (request?: unknown) => Promise<unknown>)(request);
     for (const operation of Object.keys(packageCommandData) as SellingPackageCommandOperation[]) await api.command(operation, packageCommand(operation));
     expect(rpc.mock.calls.map(([name]) => name)).toEqual([...readCases.map((entry) => entry[1]), ...Object.keys(packageCommandData)]);
+  });
+
+  it("rejects evidence responses that do not echo request context", async () => {
+    const evidenceRpc = vi.fn().mockResolvedValue({ data: readEnvelope({ evaluation_batch_id: 1, package_evaluation_id: null, section: "ranking", snapshot_at: UTC, items: [], next_cursor: null }), error: null });
+    const evidenceApi = createSellingPackageApi({ rpc: evidenceRpc });
+    await expect(evidenceApi.evidence({ schema_version: 1, evaluation_batch_id: 1, package_evaluation_id: null, section: "input_bindings", limit: 10, after: null })).rejects.toBeInstanceOf(PplInternalError);
+  });
+
+  it("rejects history responses that do not echo request context", async () => {
+    const historyRpc = vi.fn().mockResolvedValue({ data: readEnvelope({ selling_case_id: 1, kind: "evaluation", snapshot_at: UTC, items: [], next_cursor: null }), error: null });
+    const historyApi = createSellingPackageApi({ rpc: historyRpc });
+    await expect(historyApi.revisionHistory({ schema_version: 1, selling_case_id: 1, kind: "selling_case", limit: 10, after: null })).rejects.toBeInstanceOf(PplInternalError);
   });
 });

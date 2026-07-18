@@ -71,6 +71,12 @@ describe("PPL literal adapter", () => {
     expect(String(caught)).not.toContain(secret);
   });
 
+  it("rejects a reference response whose kind does not echo the request", async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: readEnvelope({ kind: "vendor", snapshot_at: "2026-01-02T03:04:05Z", items: [], next_cursor: null }), error: null });
+    const api = createPplApi({ rpc });
+    await expect(api.referenceData({ schema_version: 1, kind: "channel", filters: { query: null, channel_id: null }, limit: 10, after: null })).rejects.toBeInstanceOf(PplInternalError);
+  });
+
   it("keeps all production RPC calls in the two literal adapters", () => {
     const root = join(process.cwd(), "src");
     const calls: Array<{ file: string; name: string }> = [];
