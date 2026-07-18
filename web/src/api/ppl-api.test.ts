@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import { PplExpectedError, PplInternalError } from "./errors";
 import { createPplApi, createSellingWorkflowPplApi, type PplCommandOperation, type RpcInvoker } from "./ppl-api";
+import { PPL_COMMAND_OPERATIONS, PPL_READ_RPC_NAMES } from "../domain/ppl-wire";
+import { SELLING_PACKAGE_COMMAND_OPERATIONS, SELLING_PACKAGE_READ_RPC_NAMES } from "../domain/selling-package-wire";
 import { UTC, UUID, commandEnvelope, pplCapabilities, pplCommand, pplCommandData, pplComparison, readEnvelope } from "../test/synthetic-wire";
 
 const reads = [
@@ -112,6 +114,8 @@ describe("PPL literal adapter", () => {
     }
     expect(calls.every(({ file }) => file === "api/ppl-api.ts" || file === "api/selling-package-api.ts")).toBe(true);
     const pplNames = calls.filter(({ file }) => file === "api/ppl-api.ts").map(({ name }) => name);
-    expect(pplNames).toEqual([...reads.map((entry) => entry[1]), ...Object.keys(pplCommandData)]);
+    const packageNames = calls.filter(({ file }) => file === "api/selling-package-api.ts").map(({ name }) => name);
+    expect(pplNames).toEqual([...PPL_READ_RPC_NAMES, ...PPL_COMMAND_OPERATIONS]);
+    expect(packageNames).toEqual([...SELLING_PACKAGE_READ_RPC_NAMES, ...SELLING_PACKAGE_COMMAND_OPERATIONS]);
   });
 });

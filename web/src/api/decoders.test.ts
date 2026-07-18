@@ -204,8 +204,14 @@ describe("strict PPL decoders", () => {
     const duplicateBaselines = commandEnvelope({ ...pplCommandData.record_ppl_manual_scenarios, baseline_ids: [pplCommandData.record_ppl_manual_scenarios.baseline_ids[0], pplCommandData.record_ppl_manual_scenarios.baseline_ids[0]] });
     expect(() => decodeCommandResponse("record_ppl_manual_scenarios", duplicateBaselines)).toThrow();
 
-    const unorderedScenarioValues = commandEnvelope({ ...pplCommandData.record_ppl_manual_scenarios, scenario_value_ids: [7, 6, 8] });
-    expect(() => decodeCommandResponse("record_ppl_manual_scenarios", unorderedScenarioValues)).toThrow();
+    const opaqueOrderedScenarioValues = commandEnvelope({ ...pplCommandData.record_ppl_manual_scenarios, scenario_value_ids: [7, 6, 8] });
+    expect(() => decodeCommandResponse("record_ppl_manual_scenarios", opaqueOrderedScenarioValues)).not.toThrow();
+
+    const duplicateScenarioValues = commandEnvelope({ ...pplCommandData.record_ppl_manual_scenarios, scenario_value_ids: [7, 7, 8] });
+    expect(() => decodeCommandResponse("record_ppl_manual_scenarios", duplicateScenarioValues)).toThrow();
+
+    const wrongScenarioValueCount = commandEnvelope({ ...pplCommandData.record_ppl_manual_scenarios, scenario_value_ids: [7, 6, 8, 9] });
+    expect(() => decodeCommandResponse("record_ppl_manual_scenarios", wrongScenarioValueCount)).toThrow();
   });
 
   it("enforces choice-set aggregate invariants", () => {
@@ -285,6 +291,16 @@ describe("strict PPL decoders", () => {
     expect(() => decodeReadResponse("get_ppl_revision_history", wrongHistoryState)).toThrow();
   });
 
+  it("binds PPL scenario input permission to blocked reason posture", () => {
+    const active = readEnvelope({ feature_status: "active", formula_version_id: 1, formula_label: "formula_demo", scenario_mode: "target_lines", counterfactual_method: "owner_manual_without_ppl", scenario_input_scale: 2, snapshot_at: UTC, items: [{ target_id: 2, slot_id: 3, rule_id: 4, commission_model: "정률", formula_kind: "linear_rate", metric_code: "settled_sales", unit_code: "krw", scale: 2, rounding_mode: "half_up", rounding_point: "final_only", input_allowed: true, blocked_reason_code: "policy_inactive" }], next_cursor: null });
+    expect(() => decodeReadResponse("get_ppl_scenario_requirements", active)).toThrow();
+
+    const blockedWithoutReason = structuredClone(active);
+    first(blockedWithoutReason.data.items).input_allowed = false;
+    (first(blockedWithoutReason.data.items) as { blocked_reason_code: string | null }).blocked_reason_code = null;
+    expect(() => decodeReadResponse("get_ppl_scenario_requirements", blockedWithoutReason)).toThrow();
+  });
+
   it("rejects revision metadata on append-only history entities", () => {
     const appendOnly = readEnvelope({ entity_type: "booking", entity_id: 1, snapshot_at: "2026-01-02T03:04:05Z", items: [{ id: 2, revision_no: null, supersedes_id: 3, reason: "합성 예약", state: "booked", source_ref: null, snapshot_sha256: null, created_at: "2026-01-02T03:04:05Z", created_by_member: true }], next_cursor: null });
     expect(() => decodeReadResponse("get_ppl_revision_history", appendOnly)).toThrow();
@@ -339,6 +355,11 @@ describe("strict selling-package decoders", () => {
     const wrongCaseCard = structuredClone(cards);
     first(wrongCaseCard.data.items).selling_case_id = 9;
     expect(() => decodeSellingPackageReadResponse("list_hs_offer_cards", wrongCaseCard, { selling_case_revision_id: 2, state: null, limit: 10 })).toThrow();
+  });
+
+  it("allows an included package evidence item to retain a nullable reason code", () => {
+    const evidence = readEnvelope({ evaluation_batch_id: 1, package_evaluation_id: null, section: "input_bindings", snapshot_at: UTC, items: [{ evidence_item_id: 2, fact_key: "fact_demo", display_value: null, entity_kind: "selling_case", entity_id: 3, revision_id: null, source_ref: null, evidence_id: null, disposition: "included", reason_code: "calculation_available", cutoff_at: UTC, evidence_grade: "owner_confirmed" }], next_cursor: null });
+    expect(() => decodeSellingPackageReadResponse("get_selling_package_evidence", evidence, { evaluation_batch_id: 1, package_evaluation_id: null, section: "input_bindings", limit: 10 })).not.toThrow();
   });
 
   it("enforces no-PPL recommendation invariants and exact nested keys", () => {

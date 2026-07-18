@@ -58,8 +58,8 @@ export function canonicalUuid(value: unknown): CanonicalUuid {
 
 export function utcTimestamp(value: unknown): UtcTimestamp {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(value)) fail();
-  const parsed = Date.parse(value);
-  if (!Number.isFinite(parsed)) fail();
+  canonicalDate(value.slice(0, 10));
+  if (value.slice(11, 13) > "23" || value.slice(14, 16) > "59" || value.slice(17, 19) > "59") fail();
   return value as UtcTimestamp;
 }
 
@@ -82,6 +82,13 @@ export function keyString(value: unknown): KeyString {
 }
 
 export function text(value: unknown, maximum: number, minimum = 1): string {
-  if (typeof value !== "string" || value.includes("\0") || value.length < minimum || value.length > maximum || value.trim() !== value) fail();
+  if (typeof value !== "string" || value.includes("\0") || value.trim() !== value) fail();
+  let scalarCount = 0;
+  for (const scalar of value) {
+    const codePoint = scalar.codePointAt(0);
+    if (codePoint === undefined || (codePoint >= 0xd800 && codePoint <= 0xdfff)) fail();
+    scalarCount += 1;
+  }
+  if (scalarCount < minimum || scalarCount > maximum) fail();
   return value;
 }

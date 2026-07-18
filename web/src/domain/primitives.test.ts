@@ -8,6 +8,7 @@ import {
   krwMoney,
   positiveId,
   sha256,
+  text,
   utcTimestamp,
 } from "./primitives";
 
@@ -44,9 +45,18 @@ describe("wire primitives", () => {
     expect(keyString("synthetic_key-1")).toBe("synthetic_key-1");
 
     for (const value of ["2026-02-30", "2026-2-01"]) expect(() => canonicalDate(value)).toThrow();
-    for (const value of ["2026-01-02T03:04:05+09:00", "2026-01-02 03:04:05Z"]) expect(() => utcTimestamp(value)).toThrow();
+    expect(utcTimestamp("2024-02-29T23:59:59.123456Z")).toBe("2024-02-29T23:59:59.123456Z");
+    for (const value of ["2026-01-02T03:04:05+09:00", "2026-01-02 03:04:05Z", "2026-02-29T03:04:05Z", "2026-04-31T03:04:05Z"]) expect(() => utcTimestamp(value)).toThrow();
     expect(() => sha256("A".repeat(64))).toThrow();
     expect(() => canonicalUuid("11111111-1111-4111-8111-11111111111A")).toThrow();
     expect(() => keyString(" Synthetic")).toThrow();
+  });
+
+  it("counts text limits by Unicode scalar and rejects invalid scalar strings", () => {
+    const astralMax = "😀".repeat(120);
+    expect(text(astralMax, 120)).toBe(astralMax);
+    expect(() => text(`${astralMax}😀`, 120)).toThrow();
+    expect(() => text("\ud800", 120)).toThrow();
+    expect(() => text("\udc00", 120)).toThrow();
   });
 });

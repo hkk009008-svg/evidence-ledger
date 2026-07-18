@@ -1,7 +1,11 @@
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { PplInternalError } from "./errors";
 import { createSellingPackageApi, type RpcInvoker, type SellingPackageCommandOperation } from "./selling-package-api";
+import { PPL_COMMAND_OPERATIONS, PPL_READ_RPC_NAMES } from "../domain/ppl-wire";
+import { SELLING_PACKAGE_COMMAND_OPERATIONS, SELLING_PACKAGE_READ_RPC_NAMES } from "../domain/selling-package-wire";
 import { UTC, UUID, commandEnvelope, packageCommand, packageCommandData, readEnvelope } from "../test/synthetic-wire";
 
 const readCases = [
@@ -15,6 +19,13 @@ const readCases = [
   ["evidence", "get_selling_package_evidence", { schema_version: 1, evaluation_batch_id: 1, package_evaluation_id: null, section: "input_bindings", limit: 10, after: null }, readEnvelope({ evaluation_batch_id: 1, package_evaluation_id: null, section: "input_bindings", snapshot_at: UTC, items: [], next_cursor: null })],
   ["revisionHistory", "get_selling_package_revision_history", { schema_version: 1, selling_case_id: 1, kind: "selling_case", limit: 10, after: null }, readEnvelope({ selling_case_id: 1, kind: "selling_case", snapshot_at: UTC, items: [], next_cursor: null })],
 ] as const;
+
+function filesUnder(path: string): string[] {
+  return readdirSync(path).flatMap((name) => {
+    const full = join(path, name);
+    return statSync(full).isDirectory() ? filesUnder(full) : [full];
+  });
+}
 
 describe("selling-package literal adapter", () => {
   it("uses zero arguments for capabilities and exact p_request wrappers", async () => {
@@ -47,6 +58,24 @@ describe("selling-package literal adapter", () => {
     for (const [method, , request] of readCases) await (api[method] as (request?: unknown) => Promise<unknown>)(request);
     for (const operation of Object.keys(packageCommandData) as SellingPackageCommandOperation[]) await api.command(operation, packageCommand(operation));
     expect(rpc.mock.calls.map(([name]) => name)).toEqual([...readCases.map((entry) => entry[1]), ...Object.keys(packageCommandData)]);
+  });
+
+  it("recursively confines every production RPC to its exact literal adapter inventory", () => {
+    const root = join(process.cwd(), "src");
+    const calls: Array<{ file: string; name: string }> = [];
+    for (const file of filesUnder(root).filter((path) => /\.tsx?$/.test(path) && !/\.test\./.test(path))) {
+      const source = readFileSync(file, "utf8");
+      expect(source).not.toContain([".", "from", "("].join(""));
+      for (const match of source.matchAll(/\.rpc\(\s*["']([^"']+)["']/g)) calls.push({ file: relative(root, file), name: match[1] ?? "" });
+      const total = [...source.matchAll(/\.rpc\(/g)].length;
+      const literal = [...source.matchAll(/\.rpc\(\s*["'][^"']+["']/g)].length;
+      expect(literal).toBe(total);
+    }
+    expect(calls.every(({ file }) => file === "api/ppl-api.ts" || file === "api/selling-package-api.ts")).toBe(true);
+    const pplNames = calls.filter(({ file }) => file === "api/ppl-api.ts").map(({ name }) => name);
+    const packageNames = calls.filter(({ file }) => file === "api/selling-package-api.ts").map(({ name }) => name);
+    expect(pplNames).toEqual([...PPL_READ_RPC_NAMES, ...PPL_COMMAND_OPERATIONS]);
+    expect(packageNames).toEqual([...SELLING_PACKAGE_READ_RPC_NAMES, ...SELLING_PACKAGE_COMMAND_OPERATIONS]);
   });
 
   it("rejects evidence responses that do not echo request context", async () => {
