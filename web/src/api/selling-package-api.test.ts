@@ -1,0 +1,50 @@
+import { describe, expect, it, vi } from "vitest";
+
+import { createSellingPackageApi, type RpcInvoker, type SellingPackageCommandOperation } from "./selling-package-api";
+import { UTC, UUID, commandEnvelope, packageCommand, packageCommandData, readEnvelope } from "../test/synthetic-wire";
+
+const readCases = [
+  ["capabilities", "get_selling_package_capabilities", undefined, readEnvelope({ contract_id: "selling-package-api-v1", feature_status: "design_only", member_state: "owner", can_read: true, can_mutate: false, ppl_contract_id: "ppl-offer-api-v1", active_formula_version_id: null, active_risk_policy_id: null, active_policy_activation_id: null, owner_ruling_required: true })],
+  ["commandResult", "get_selling_package_command_result", { schema_version: 1, operation: "create_selling_case", request_id: UUID }, readEnvelope({ state: "confirmed_absent", response: null })],
+  ["products", "list_selling_products", { schema_version: 1, query: null, limit: 10, after: null }, readEnvelope({ snapshot_at: UTC, items: [], next_cursor: null })],
+  ["caseCards", "list_selling_case_cards", { schema_version: 1, product_id: null, query: null, limit: 10, after: null }, readEnvelope({ snapshot_at: UTC, items: [], next_cursor: null })],
+  ["hsOfferCards", "list_hs_offer_cards", { schema_version: 1, selling_case_revision_id: 1, state: null, limit: 10, after: null }, readEnvelope({ selling_case_id: 1, selling_case_revision_id: 2, snapshot_at: UTC, items: [], next_cursor: null })],
+  ["scenarioRequirements", "get_selling_package_scenario_requirements", { schema_version: 1, selling_case_revision_id: 1, limit: 10, after: null }, readEnvelope({ feature_status: "policy_inactive", formula_version_id: null, risk_policy_id: null, policy_activation_id: null, snapshot_at: UTC, items: [], next_cursor: null })],
+  ["recommendation", "get_selling_package_recommendation", { schema_version: 1, evaluation_batch_id: 1, limit: 10, after: null }, readEnvelope({ evaluation_batch_id: 1, selling_case_id: 2, selling_case_revision_id: 3, formula_version_id: 4, risk_policy_id: 5, policy_activation_id: 6, decision_cutoff_at: UTC, snapshot_at: UTC, snapshot_sha256: "a".repeat(64), snapshot_hash_contract: "pg-jsonb-text-v1", stale: false, winner: null, items: [], next_cursor: null })],
+  ["evidence", "get_selling_package_evidence", { schema_version: 1, evaluation_batch_id: 1, package_evaluation_id: null, section: "input_bindings", limit: 10, after: null }, readEnvelope({ evaluation_batch_id: 1, package_evaluation_id: null, section: "input_bindings", snapshot_at: UTC, items: [], next_cursor: null })],
+  ["revisionHistory", "get_selling_package_revision_history", { schema_version: 1, selling_case_id: 1, kind: "selling_case", limit: 10, after: null }, readEnvelope({ selling_case_id: 1, kind: "selling_case", snapshot_at: UTC, items: [], next_cursor: null })],
+] as const;
+
+describe("selling-package literal adapter", () => {
+  it("uses zero arguments for capabilities and exact p_request wrappers", async () => {
+    for (const [method, name, request, response] of readCases) {
+      const rpc = vi.fn().mockResolvedValue({ data: response, error: null });
+      const api = createSellingPackageApi({ rpc } satisfies RpcInvoker);
+      await (api[method] as (request?: unknown) => Promise<unknown>)(request);
+      expect(rpc).toHaveBeenCalledExactlyOnceWith(...(request === undefined ? [name] : [name, { p_request: request }]));
+    }
+  });
+
+  it("uses one exact p_command wrapper for all seven commands", async () => {
+    for (const operation of Object.keys(packageCommandData) as SellingPackageCommandOperation[]) {
+      const rpc = vi.fn().mockResolvedValue({ data: commandEnvelope(packageCommandData[operation]), error: null });
+      const api = createSellingPackageApi({ rpc } satisfies RpcInvoker);
+      const command = packageCommand(operation);
+      await api.command(operation, command);
+      expect(rpc).toHaveBeenCalledExactlyOnceWith(operation, { p_command: command });
+    }
+  });
+
+  it("contains the exact frozen literal inventory once", async () => {
+    const rpc = vi.fn(async (name: string) => {
+      const read = readCases.find((entry) => entry[1] === name);
+      if (read) return { data: read[3], error: null };
+      const op = name as SellingPackageCommandOperation;
+      return { data: commandEnvelope(packageCommandData[op]), error: null };
+    });
+    const api = createSellingPackageApi({ rpc });
+    for (const [method, , request] of readCases) await (api[method] as (request?: unknown) => Promise<unknown>)(request);
+    for (const operation of Object.keys(packageCommandData) as SellingPackageCommandOperation[]) await api.command(operation, packageCommand(operation));
+    expect(rpc.mock.calls.map(([name]) => name)).toEqual([...readCases.map((entry) => entry[1]), ...Object.keys(packageCommandData)]);
+  });
+});
