@@ -52,6 +52,13 @@ describe("PPL literal adapter", () => {
     expect(rpc).toHaveBeenCalledExactlyOnceWith("create_ppl_vendor", { p_command: pplCommand("create_ppl_vendor") });
   });
 
+  it("rejects non-workflow recovery before invoking the PPL adapter", async () => {
+    const rpc = vi.fn();
+    const facade = createSellingWorkflowPplApi(createPplApi({ rpc }));
+    await expect(facade.commandResult({ schema_version: 1, operation: "record_ppl_owner_decision", request_id: UUID })).rejects.toBeInstanceOf(PplInternalError);
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
   it("maps only valid documented errors and redacts everything else", async () => {
     const expected = { code: "P0001", details: JSON.stringify({ code: "PPL_STALE_HEAD", detail: null, message_ko: "악의적 서버 문구", path: "/expected_head_id" }), hint: "ppl-offer-api-v1", message: "PPL_STALE_HEAD" };
     const api = createPplApi({ rpc: vi.fn().mockResolvedValue({ data: null, error: expected }) });

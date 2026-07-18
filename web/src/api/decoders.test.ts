@@ -62,6 +62,101 @@ describe("strict PPL decoders", () => {
     }
   });
 
+  it("rejects partial offer revision identifiers in both modes", () => {
+    const create = structuredClone(pplCommand("record_ppl_offer_revision"));
+    create.body.option_id = 1;
+    expect(() => decodeCommandRequest("record_ppl_offer_revision", create)).toThrow();
+
+    const revise = structuredClone(pplCommand("record_ppl_offer_revision"));
+    revise.body.mode = "revise";
+    revise.body.option_id = null;
+    revise.body.offer_revision_id = 9;
+    revise.expected_head_id = 9;
+    expect(() => decodeCommandRequest("record_ppl_offer_revision", revise)).toThrow();
+  });
+
+  it("enforces choice-set aggregate invariants", () => {
+    const validWeights = structuredClone(pplCommand("create_ppl_choice_set"));
+    first(validWeights.body.targets).weight = "0.5";
+    validWeights.body.targets.push({ ...structuredClone(first(validWeights.body.targets)), client_ref: "target_two", weight: "0.5", primary_target: false });
+    expect(() => decodeCommandRequest("create_ppl_choice_set", validWeights)).not.toThrow();
+
+    const scalePreservingOne = structuredClone(pplCommand("create_ppl_choice_set"));
+    first(scalePreservingOne.body.targets).weight = "1.0";
+    expect(() => decodeCommandRequest("create_ppl_choice_set", scalePreservingOne)).not.toThrow();
+
+    const duplicate = structuredClone(pplCommand("create_ppl_choice_set"));
+    duplicate.body.targets.push(structuredClone(first(duplicate.body.targets)));
+    expect(() => decodeCommandRequest("create_ppl_choice_set", duplicate)).toThrow();
+
+    const mixedWeights = structuredClone(pplCommand("create_ppl_choice_set"));
+    first(mixedWeights.body.targets).weight = "0.5";
+    mixedWeights.body.targets.push({ ...structuredClone(first(mixedWeights.body.targets)), client_ref: "target_two", weight: null, primary_target: false });
+    expect(() => decodeCommandRequest("create_ppl_choice_set", mixedWeights)).toThrow();
+
+    const wrongSum = structuredClone(pplCommand("create_ppl_choice_set"));
+    first(wrongSum.body.targets).weight = "0.4";
+    wrongSum.body.targets.push({ ...structuredClone(first(wrongSum.body.targets)), client_ref: "target_two", weight: "0.5", primary_target: false });
+    expect(() => decodeCommandRequest("create_ppl_choice_set", wrongSum)).toThrow();
+
+    const multiplePrimary = structuredClone(pplCommand("create_ppl_choice_set"));
+    multiplePrimary.body.targets.push({ ...structuredClone(first(multiplePrimary.body.targets)), client_ref: "target_two" });
+    expect(() => decodeCommandRequest("create_ppl_choice_set", multiplePrimary)).toThrow();
+
+    const reversedWindow = structuredClone(pplCommand("create_ppl_choice_set"));
+    reversedWindow.body.target_window_end = reversedWindow.body.target_window_start;
+    expect(() => decodeCommandRequest("create_ppl_choice_set", reversedWindow)).toThrow();
+  });
+
+  it("enforces complete PPL manual-scenario triples and bindings", () => {
+    const mismatchedIds = structuredClone(pplCommand("record_ppl_manual_scenarios"));
+    first(mismatchedIds.body.baselines).formula_rule_id = null;
+    expect(() => decodeCommandRequest("record_ppl_manual_scenarios", mismatchedIds)).toThrow();
+
+    const duplicateBaseline = structuredClone(pplCommand("record_ppl_manual_scenarios"));
+    duplicateBaseline.body.baselines.push(structuredClone(first(duplicateBaseline.body.baselines)));
+    expect(() => decodeCommandRequest("record_ppl_manual_scenarios", duplicateBaseline)).toThrow();
+
+    const missingScenario = structuredClone(pplCommand("record_ppl_manual_scenarios"));
+    missingScenario.body.values.pop();
+    expect(() => decodeCommandRequest("record_ppl_manual_scenarios", missingScenario)).toThrow();
+
+    const unknownBaseline = structuredClone(pplCommand("record_ppl_manual_scenarios"));
+    first(unknownBaseline.body.values).baseline_client_ref = "unknown_base";
+    expect(() => decodeCommandRequest("record_ppl_manual_scenarios", unknownBaseline)).toThrow();
+
+    const descending = structuredClone(pplCommand("record_ppl_manual_scenarios"));
+    first(descending.body.values).value = "30";
+    expect(() => decodeCommandRequest("record_ppl_manual_scenarios", descending)).toThrow();
+  });
+
+  it("enforces inactive scenario, evidence-section, and history-state invariants", () => {
+    const inactive = readEnvelope({ feature_status: "policy_inactive", formula_version_id: 1, formula_label: null, scenario_mode: null, counterfactual_method: null, scenario_input_scale: null, snapshot_at: "2026-01-02T03:04:05Z", items: [], next_cursor: null });
+    expect(() => decodeReadResponse("get_ppl_scenario_requirements", inactive)).toThrow();
+
+    const wrongSection = readEnvelope({ evaluation_batch_id: 1, section: "constraints", snapshot_at: "2026-01-02T03:04:05Z", items: [{ id: 2, kind: "offer_revision", revision_id: 3, scope_id: 4, code: null, value_text: null, source_ref: null, confirmed_by_member: true, confirmed_at: "2026-01-02T03:04:05Z", content_sha256: null, chain_hash: null, created_at: "2026-01-02T03:04:05Z" }], next_cursor: null });
+    expect(() => decodeReadResponse("get_ppl_offer_evidence", wrongSection)).toThrow();
+
+    const inconsistentEvidence = structuredClone(wrongSection);
+    inconsistentEvidence.data.section = "input_bindings";
+    (first(inconsistentEvidence.data.items) as { confirmed_at: string | null }).confirmed_at = null;
+    expect(() => decodeReadResponse("get_ppl_offer_evidence", inconsistentEvidence)).toThrow();
+
+    const partialDigest = readEnvelope({ evaluation_batch_id: 1, section: "input_bindings", snapshot_at: "2026-01-02T03:04:05Z", items: [{ id: 2, kind: "offer_revision", revision_id: 3, scope_id: 4, code: null, value_text: null, source_ref: null, confirmed_by_member: true, confirmed_at: "2026-01-02T03:04:05Z", content_sha256: "a".repeat(64), chain_hash: null, created_at: "2026-01-02T03:04:05Z" }], next_cursor: null });
+    expect(() => decodeReadResponse("get_ppl_offer_evidence", partialDigest)).toThrow();
+
+    const wrongEcho = readEnvelope({ evaluation_batch_id: 1, section: "constraints", snapshot_at: "2026-01-02T03:04:05Z", items: [{ id: 2, kind: "constraint", revision_id: null, scope_id: 4, code: "inventory_available", value_text: "pass", source_ref: null, confirmed_by_member: true, confirmed_at: "2026-01-02T03:04:05Z", content_sha256: null, chain_hash: null, created_at: "2026-01-02T03:04:05Z" }], next_cursor: null });
+    expect(() => decodeReadResponse("get_ppl_offer_evidence", wrongEcho, { section: "input_bindings" })).toThrow();
+
+    const wrongHistoryState = readEnvelope({ entity_type: "vendor", entity_id: 1, snapshot_at: "2026-01-02T03:04:05Z", items: [{ id: 2, revision_no: 1, supersedes_id: null, reason: "합성 기록", state: "booked", source_ref: null, snapshot_sha256: null, created_at: "2026-01-02T03:04:05Z", created_by_member: true }], next_cursor: null });
+    expect(() => decodeReadResponse("get_ppl_revision_history", wrongHistoryState)).toThrow();
+  });
+
+  it("rejects revision metadata on append-only history entities", () => {
+    const appendOnly = readEnvelope({ entity_type: "booking", entity_id: 1, snapshot_at: "2026-01-02T03:04:05Z", items: [{ id: 2, revision_no: null, supersedes_id: 3, reason: "합성 예약", state: "booked", source_ref: null, snapshot_sha256: null, created_at: "2026-01-02T03:04:05Z", created_by_member: true }], next_cursor: null });
+    expect(() => decodeReadResponse("get_ppl_revision_history", appendOnly)).toThrow();
+  });
+
   it("decodes recovery by the requested operation and rejects a mismatched result", () => {
     const applied = readEnvelope({ state: "applied", response: commandEnvelope(pplCommandData.create_ppl_vendor, true) });
     expect(decodeReadResponse("get_ppl_command_result", applied, { operation: "create_ppl_vendor", request_id: UUID })).toEqual(applied);
@@ -101,5 +196,36 @@ describe("strict selling-package decoders", () => {
     const bad = structuredClone(recommendation);
     first(bad.data.items).ppl_all_in_cost = "1";
     expect(() => decodeSellingPackageReadResponse("get_selling_package_recommendation", bad)).toThrow();
+  });
+
+  it("rejects partial HS revision identifiers", () => {
+    const create = structuredClone(packageCommand("record_hs_offer_revision"));
+    create.body.hs_offer_id = 1;
+    expect(() => decodeSellingPackageCommandRequest("record_hs_offer_revision", create)).toThrow();
+
+    const revise = structuredClone(packageCommand("record_hs_offer_revision"));
+    revise.body.mode = "revise";
+    revise.body.hs_offer_id = null;
+    revise.body.hs_offer_revision_id = 2;
+    revise.expected_head_id = 2;
+    expect(() => decodeSellingPackageCommandRequest("record_hs_offer_revision", revise)).toThrow();
+  });
+
+  it("enforces package candidate and manual-scenario aggregates", () => {
+    const duplicateLink = structuredClone(packageCommand("record_selling_package_candidate_links"));
+    duplicateLink.body.links.push(structuredClone(first(duplicateLink.body.links)));
+    expect(() => decodeSellingPackageCommandRequest("record_selling_package_candidate_links", duplicateLink)).toThrow();
+
+    const duplicateBaseline = structuredClone(packageCommand("record_selling_package_manual_scenarios"));
+    duplicateBaseline.body.baselines.push(structuredClone(first(duplicateBaseline.body.baselines)));
+    expect(() => decodeSellingPackageCommandRequest("record_selling_package_manual_scenarios", duplicateBaseline)).toThrow();
+
+    const missingScenario = structuredClone(packageCommand("record_selling_package_manual_scenarios"));
+    missingScenario.body.values.pop();
+    expect(() => decodeSellingPackageCommandRequest("record_selling_package_manual_scenarios", missingScenario)).toThrow();
+
+    const descending = structuredClone(packageCommand("record_selling_package_manual_scenarios"));
+    first(descending.body.values).value = "30";
+    expect(() => decodeSellingPackageCommandRequest("record_selling_package_manual_scenarios", descending)).toThrow();
   });
 });

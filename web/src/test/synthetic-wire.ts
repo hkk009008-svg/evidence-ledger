@@ -129,13 +129,15 @@ export const packageCommandData = {
   record_selling_package_owner_decision: { owner_decision_id: 1, evaluation_batch_id: 2, package_evaluation_id: null },
 } as const;
 
-export function pplCommand(operation: keyof typeof pplCommandBodies) {
+type DeepMutable<T> = T extends readonly (infer Item)[] ? DeepMutable<Item>[] : T extends object ? { -readonly [Key in keyof T]: DeepMutable<T[Key]> } : unknown;
+
+export function pplCommand<Operation extends keyof typeof pplCommandBodies>(operation: Operation): { schema_version: number; request_id: string; expected_head_id: number | null; body: DeepMutable<(typeof pplCommandBodies)[Operation]> } {
   const expected = operation === "revise_ppl_vendor" ? 2 : operation === "revise_ppl_choice_set" ? 2 : operation === "record_ppl_manual_scenarios" ? 3 : operation === "seal_ppl_offer_evaluation" ? 2 : operation === "record_ppl_owner_decision" ? 1 : null;
-  return { schema_version: 1, request_id: UUID, expected_head_id: expected, body: pplCommandBodies[operation] };
+  return { schema_version: 1, request_id: UUID, expected_head_id: expected, body: structuredClone(pplCommandBodies[operation]) as DeepMutable<(typeof pplCommandBodies)[Operation]> };
 }
 
-export function packageCommand(operation: keyof typeof packageCommandBodies) {
+export function packageCommand<Operation extends keyof typeof packageCommandBodies>(operation: Operation): { schema_version: number; request_id: string; expected_head_id: number | null; body: DeepMutable<(typeof packageCommandBodies)[Operation]> } {
   const body = packageCommandBodies[operation];
   const expected = operation === "revise_selling_case" ? 2 : operation === "seal_selling_package_evaluation" ? 2 : operation === "record_selling_package_owner_decision" ? 3 : null;
-  return { schema_version: 1, request_id: UUID, expected_head_id: expected, body };
+  return { schema_version: 1, request_id: UUID, expected_head_id: expected, body: structuredClone(body) as DeepMutable<(typeof packageCommandBodies)[Operation]> };
 }

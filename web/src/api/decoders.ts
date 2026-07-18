@@ -1,7 +1,7 @@
 import { EXPECTED_ERROR_MESSAGES, PplExpectedError, WireContractError, type PplErrorCode } from "./errors";
 import { arrayOf, bool, exactObject, failWire, isRecord, jsonPointer, literal, nullable, oneOf, sortedUnique, stringValue, type Decoder } from "./strict";
 import { boundedInteger, canonicalDate, canonicalDecimal, canonicalUuid, keyString, krwMoney, nonnegativeDecimal, nonnegativeInteger, positiveId, sha256, text, utcTimestamp } from "../domain/primitives";
-import { PPL_COMMAND_OPERATIONS, type PplCommandOperation, type PplReadRpcName, type PplWarning } from "../domain/ppl-wire";
+import { PPL_COMMAND_OPERATIONS, SELLING_WORKFLOW_PPL_OPERATIONS, type PplCommandOperation, type PplReadRpcName, type PplWarning } from "../domain/ppl-wire";
 import { SELLING_PACKAGE_COMMAND_OPERATIONS, type SellingPackageCommandOperation, type SellingPackageReadRpcName } from "../domain/selling-package-wire";
 
 const warningCodes = ["PPL_WARNING_KEEP_RAW_PROGRAM", "PPL_WARNING_MISSING_OPTIONAL_TERM", "PPL_WARNING_POLICY_INACTIVE", "PPL_WARNING_STALE_DISPLAY_ONLY", "PPL_WARNING_UNSUPPORTED_OBJECTIVE"] as const;
@@ -24,6 +24,33 @@ const nullableDecimal = nullable(canonicalDecimal);
 const nullableNonnegativeDecimal = nullable(nonnegativeDecimal);
 const nullableSha = nullable(sha256);
 const nullableCursor = nullable(cursor);
+
+function hasUniqueKeys<T>(items: T[], key: (item: T) => string): boolean {
+  const values = items.map(key);
+  return new Set(values).size === values.length;
+}
+
+function scaledUnitWeight(value: string): bigint {
+  if (/^1(?:\.0+)?$/.test(value)) return 100_000_000n;
+  const fraction = value.startsWith("0.") ? value.slice(2) : "";
+  return BigInt(fraction.padEnd(8, "0"));
+}
+
+function compareCanonicalDecimals(left: string, right: string): number {
+  const leftNegative = left.startsWith("-");
+  const rightNegative = right.startsWith("-");
+  if (leftNegative !== rightNegative) return leftNegative ? -1 : 1;
+  const [leftInteger = "0", leftFraction = ""] = (leftNegative ? left.slice(1) : left).split(".");
+  const [rightInteger = "0", rightFraction = ""] = (rightNegative ? right.slice(1) : right).split(".");
+  const sign = leftNegative ? -1 : 1;
+  if (leftInteger.length !== rightInteger.length) return leftInteger.length < rightInteger.length ? -sign : sign;
+  if (leftInteger !== rightInteger) return leftInteger < rightInteger ? -sign : sign;
+  const width = Math.max(leftFraction.length, rightFraction.length);
+  const leftPadded = leftFraction.padEnd(width, "0");
+  const rightPadded = rightFraction.padEnd(width, "0");
+  if (leftPadded === rightPadded) return 0;
+  return leftPadded < rightPadded ? -sign : sign;
+}
 
 const warning = (codes: readonly string[]) => exactObject({
   code: oneOf(codes),
@@ -76,7 +103,9 @@ const scenarioItem = exactObject({ target_id: nullableId, slot_id: nullableId, r
 const scenarioRequirements = (value: unknown) => {
   const decoded = exactObject({ feature_status: oneOf(["infrastructure_only", "policy_inactive", "active"] as const), formula_version_id: nullableId, formula_label: nullable(keyString), scenario_mode: nullable(oneOf(["target_lines", "direct_campaign_contribution"] as const)), counterfactual_method: nullable(oneOf(["owner_manual_without_ppl", "matched_internal", "pre_post_window", "other_owner_approved"] as const)), scenario_input_scale: nullable((entry: unknown) => boundedInteger(entry, 0, 12)), snapshot_at: utcTimestamp, items: arrayOf(scenarioItem, 0, 50), next_cursor: nullableCursor })(value);
   const activeValues = [decoded.formula_version_id, decoded.formula_label, decoded.scenario_mode, decoded.counterfactual_method, decoded.scenario_input_scale];
-  if ((decoded.feature_status === "active") !== activeValues.every((entry) => entry !== null)) failWire();
+  const allPresent = activeValues.every((entry) => entry !== null);
+  const allNull = activeValues.every((entry) => entry === null);
+  if (decoded.feature_status === "active" ? !allPresent : !allNull) failWire();
   if (decoded.feature_status !== "active" && decoded.items.length !== 0) failWire();
   return decoded;
 };
@@ -94,9 +123,47 @@ const comparisonData = exactObject({ evaluation_batch_id: positiveId, choice_set
 
 const evidenceKinds = ["vendor_revision", "choice_set_revision", "offer_revision", "target", "deliverable", "constraint", "formula_rule", "risk_policy", "scenario_baseline", "scenario_value", "booking_spend", "trust_evidence"] as const;
 const evidenceItem = exactObject({ id: positiveId, kind: oneOf(evidenceKinds), revision_id: nullableId, scope_id: nullableId, code: nullable(stringValue), value_text: nullable(stringValue), source_ref: nullableText500, confirmed_by_member: bool, confirmed_at: nullableUtc, content_sha256: nullableSha, chain_hash: nullableSha, created_at: utcTimestamp });
-const evidenceData = exactObject({ evaluation_batch_id: positiveId, section: oneOf(["input_bindings", "constraints", "scenarios", "ledger"] as const), snapshot_at: utcTimestamp, items: arrayOf(evidenceItem, 0, 50), next_cursor: nullableCursor });
+const evidenceDataShape = exactObject({ evaluation_batch_id: positiveId, section: oneOf(["input_bindings", "constraints", "scenarios", "ledger"] as const), snapshot_at: utcTimestamp, items: arrayOf(evidenceItem, 0, 50), next_cursor: nullableCursor });
+const evidenceData = (value: unknown) => {
+  const decoded = evidenceDataShape(value);
+  const sectionKinds = {
+    input_bindings: new Set<string>(["vendor_revision", "choice_set_revision", "offer_revision", "target", "deliverable"]),
+    constraints: new Set<string>(["constraint"]),
+    scenarios: new Set<string>(["formula_rule", "risk_policy", "scenario_baseline", "scenario_value"]),
+    ledger: new Set<string>(["booking_spend", "trust_evidence"]),
+  } as const;
+  const revisionKinds = new Set(["vendor_revision", "choice_set_revision", "offer_revision"]);
+  const codeNullKinds = new Set(["vendor_revision", "choice_set_revision", "offer_revision", "target", "deliverable"]);
+  const digestKinds = new Set(["booking_spend", "trust_evidence"]);
+  for (const item of decoded.items) {
+    if (!sectionKinds[decoded.section].has(item.kind)) failWire();
+    if (revisionKinds.has(item.kind) !== (item.revision_id !== null)) failWire();
+    if (item.kind !== "trust_evidence" && item.scope_id === null) failWire();
+    if (codeNullKinds.has(item.kind) !== (item.code === null)) failWire();
+    if (item.confirmed_by_member !== (item.confirmed_at !== null)) failWire();
+    const bothDigestsPresent = item.content_sha256 !== null && item.chain_hash !== null;
+    const bothDigestsNull = item.content_sha256 === null && item.chain_hash === null;
+    if (digestKinds.has(item.kind) ? !bothDigestsPresent : !bothDigestsNull) failWire();
+  }
+  return decoded;
+};
 const historyItem = exactObject({ id: positiveId, revision_no: nullable((value: unknown) => boundedInteger(value, 1, Number.MAX_SAFE_INTEGER)), supersedes_id: nullableId, reason: (value: unknown) => text(value, 1000), state: stringValue, source_ref: nullableText500, snapshot_sha256: nullableSha, created_at: utcTimestamp, created_by_member: bool });
-const historyData = exactObject({ entity_type: oneOf(["vendor", "choice_set", "offer", "scenario", "evaluation", "owner_decision", "booking"] as const), entity_id: positiveId, snapshot_at: utcTimestamp, items: arrayOf(historyItem, 0, 50), next_cursor: nullableCursor });
+const historyDataShape = exactObject({ entity_type: oneOf(["vendor", "choice_set", "offer", "scenario", "evaluation", "owner_decision", "booking"] as const), entity_id: positiveId, snapshot_at: utcTimestamp, items: arrayOf(historyItem, 0, 50), next_cursor: nullableCursor });
+const historyData = (value: unknown) => {
+  const decoded = historyDataShape(value);
+  const states = {
+    vendor: new Set<string>(["active", "inactive"]), choice_set: new Set<string>(lifecycle), offer: new Set<string>(offerStates), scenario: new Set<string>(["confirmed"]),
+    evaluation: new Set<string>(["sealed", "stale"]), owner_decision: new Set<string>(ownerActions), booking: new Set<string>(["booked"]),
+  } as const;
+  const revisioned = new Set(["vendor", "choice_set", "offer", "scenario"]);
+  for (const item of decoded.items) {
+    if (!states[decoded.entity_type].has(item.state)) failWire();
+    if (revisioned.has(decoded.entity_type) !== (item.revision_no !== null)) failWire();
+    if (!revisioned.has(decoded.entity_type) && item.supersedes_id !== null) failWire();
+    if ((decoded.entity_type === "evaluation") !== (item.snapshot_sha256 !== null)) failWire();
+  }
+  return decoded;
+};
 
 const pplReadRequestDecoders: Partial<Record<PplReadRpcName, Decoder<unknown>>> = {
   get_ppl_command_result: exactObject({ schema_version: literal(1), operation: oneOf(PPL_COMMAND_OPERATIONS), request_id: canonicalUuid }),
@@ -114,19 +181,36 @@ export function decodeReadRequest(name: Exclude<PplReadRpcName, "get_ppl_decisio
   return decoder(value);
 }
 
+export function decodeSellingWorkflowPplCommandResultRequest(value: unknown) {
+  return exactObject({ schema_version: literal(1), operation: oneOf(SELLING_WORKFLOW_PPL_OPERATIONS), request_id: canonicalUuid })(value);
+}
+
 const target = (value: unknown) => {
   const decoded = exactObject({ client_ref: keyString, slot_id: nullableId, window_label: nullable((entry: unknown) => text(entry, 120)), weight: nullableNonnegativeDecimal, primary_target: bool, commission_model_assumption: nullable(oneOf(commissionModels)), source_ref: nullableText500, confirmation_reason: (entry: unknown) => text(entry, 500) })(value);
   if ((decoded.slot_id === null) === (decoded.window_label === null)) failWire();
   if (decoded.slot_id !== null && decoded.commission_model_assumption !== null) failWire();
   if (decoded.weight !== null) {
+    const one = /^1(?:\.0{1,8})?$/.test(decoded.weight);
     const fraction = decoded.weight.startsWith("0.") ? decoded.weight.slice(2) : null;
-    if (decoded.weight !== "1" && (fraction === null || fraction.length > 8 || !/[1-9]/.test(fraction))) failWire();
+    if (!one && (fraction === null || fraction.length > 8 || !/[1-9]/.test(fraction))) failWire();
   }
   return decoded;
 };
 
-const choiceSetCreateBody = exactObject({ choice_set_key: keyString, vendor_id: positiveId, product_id: positiveId, title: (value: unknown) => text(value, 120), objective: oneOf(["direct_sales", "brand_awareness", "hybrid"] as const), target_window_start: utcTimestamp, target_window_end: utcTimestamp, decision_deadline: nullableUtc, choice_set_budget_amount: nullable(krwMoney), downside_limit_amount: nullable(krwMoney), experimental_allowed: bool, target_audience_description: nullableText1000, source_ref: nullableText500, confirmation_reason: (value: unknown) => text(value, 500), targets: arrayOf(target, 1, 20) });
-const choiceSetReviseBody = exactObject({ title: (value: unknown) => text(value, 120), objective: oneOf(["direct_sales", "brand_awareness", "hybrid"] as const), target_window_start: utcTimestamp, target_window_end: utcTimestamp, decision_deadline: nullableUtc, choice_set_budget_amount: nullable(krwMoney), downside_limit_amount: nullable(krwMoney), experimental_allowed: bool, target_audience_description: nullableText1000, source_ref: nullableText500, confirmation_reason: (value: unknown) => text(value, 500), targets: arrayOf(target, 1, 20), choice_set_id: positiveId, choice_set_revision_id: positiveId, reopen: bool, revision_reason: (value: unknown) => text(value, 500) });
+function validateChoiceSetAggregate<T extends { target_window_start: string; target_window_end: string; targets: Array<{ client_ref: string; weight: string | null; primary_target: boolean }> }>(decoded: T): T {
+  if (Date.parse(decoded.target_window_end) <= Date.parse(decoded.target_window_start)) failWire();
+  if (!hasUniqueKeys(decoded.targets, (entry) => entry.client_ref)) failWire();
+  const presentWeights = decoded.targets.filter((entry) => entry.weight !== null);
+  if (presentWeights.length !== 0 && presentWeights.length !== decoded.targets.length) failWire();
+  if (presentWeights.length > 0 && presentWeights.reduce((sum, entry) => sum + scaledUnitWeight(entry.weight ?? "0"), 0n) !== 100_000_000n) failWire();
+  if (decoded.targets.filter((entry) => entry.primary_target).length > 1) failWire();
+  return decoded;
+}
+
+const choiceSetCreateShape = exactObject({ choice_set_key: keyString, vendor_id: positiveId, product_id: positiveId, title: (value: unknown) => text(value, 120), objective: oneOf(["direct_sales", "brand_awareness", "hybrid"] as const), target_window_start: utcTimestamp, target_window_end: utcTimestamp, decision_deadline: nullableUtc, choice_set_budget_amount: nullable(krwMoney), downside_limit_amount: nullable(krwMoney), experimental_allowed: bool, target_audience_description: nullableText1000, source_ref: nullableText500, confirmation_reason: (value: unknown) => text(value, 500), targets: arrayOf(target, 1, 20) });
+const choiceSetCreateBody = (value: unknown) => validateChoiceSetAggregate(choiceSetCreateShape(value));
+const choiceSetReviseShape = exactObject({ title: (value: unknown) => text(value, 120), objective: oneOf(["direct_sales", "brand_awareness", "hybrid"] as const), target_window_start: utcTimestamp, target_window_end: utcTimestamp, decision_deadline: nullableUtc, choice_set_budget_amount: nullable(krwMoney), downside_limit_amount: nullable(krwMoney), experimental_allowed: bool, target_audience_description: nullableText1000, source_ref: nullableText500, confirmation_reason: (value: unknown) => text(value, 500), targets: arrayOf(target, 1, 20), choice_set_id: positiveId, choice_set_revision_id: positiveId, reopen: bool, revision_reason: (value: unknown) => text(value, 500) });
+const choiceSetReviseBody = (value: unknown) => validateChoiceSetAggregate(choiceSetReviseShape(value));
 
 const program = (value: unknown) => {
   const decoded = exactObject({ mode: oneOf(["canonical", "keep_raw"] as const), program_id: nullableId, raw_title: nullable((entry: unknown) => text(entry, 120)), reason: nullableText500 })(value);
@@ -146,11 +230,39 @@ const constraint = (value: unknown) => {
 };
 const offerBody = (value: unknown) => {
   const decoded = exactObject({ mode: oneOf(["create", "revise"] as const), choice_set_id: positiveId, option_id: nullableId, offer_revision_id: nullableId, option_key: keyString, quote_expiry: nullable(canonicalDate), source_quoted_amount: nullable(krwMoney), quoted_base_amount: nullable(krwMoney), quote_vat_basis: oneOf(["included", "excluded", "not_applicable", "unknown"] as const), quoted_vat_amount: nullable(krwMoney), nonrecoverable_vat_amount: nullable(krwMoney), agency_fee: nullable(krwMoney), production_cost: nullable(krwMoney), other_cost: nullable(krwMoney), currency: literal("KRW"), state: oneOf(offerStates), source_document_sha256: nullableSha, source_ref: nullableText500, revision_reason: (entry: unknown) => text(entry, 500), deliverables: arrayOf(deliverable, 1, 20), constraint_facts: arrayOf(constraint, 1, 200) })(value);
-  if ((decoded.mode === "create") !== (decoded.option_id === null && decoded.offer_revision_id === null)) failWire();
+  const bothNull = decoded.option_id === null && decoded.offer_revision_id === null;
+  const bothPresent = decoded.option_id !== null && decoded.offer_revision_id !== null;
+  if (decoded.mode === "create" ? !bothNull : !bothPresent) failWire();
   return decoded;
 };
-const baseline = exactObject({ client_ref: keyString, target_id: nullableId, formula_rule_id: nullableId, counterfactual_method: oneOf(["owner_manual_without_ppl", "matched_internal", "pre_post_window", "other_owner_approved"] as const), metric_code: keyString, unit_code: keyString, source_ref: nullableText500, assumption_rationale: (value: unknown) => text(value, 1000) });
+const baseline = (value: unknown) => {
+  const decoded = exactObject({ client_ref: keyString, target_id: nullableId, formula_rule_id: nullableId, counterfactual_method: oneOf(["owner_manual_without_ppl", "matched_internal", "pre_post_window", "other_owner_approved"] as const), metric_code: keyString, unit_code: keyString, source_ref: nullableText500, assumption_rationale: (entry: unknown) => text(entry, 1000) })(value);
+  if ((decoded.target_id === null) !== (decoded.formula_rule_id === null)) failWire();
+  return decoded;
+};
 const scenarioValue = exactObject({ baseline_client_ref: keyString, scenario: oneOf(["downside", "base", "upside"] as const), value: canonicalDecimal });
+
+function validateScenarioAggregate<T extends { baselines: Array<{ client_ref: string }>; values: Array<{ baseline_client_ref: string; scenario: string; value: string }> }>(decoded: T): T {
+  if (!hasUniqueKeys(decoded.baselines, (entry) => entry.client_ref)) failWire();
+  const baselineRefs = new Set(decoded.baselines.map((entry) => entry.client_ref));
+  if (decoded.values.some((entry) => !baselineRefs.has(entry.baseline_client_ref))) failWire();
+  for (const baselineEntry of decoded.baselines) {
+    const values = decoded.values.filter((entry) => entry.baseline_client_ref === baselineEntry.client_ref);
+    if (values.length !== 3 || !hasUniqueKeys(values, (entry) => entry.scenario)) failWire();
+    const downside = values.find((entry) => entry.scenario === "downside");
+    const base = values.find((entry) => entry.scenario === "base");
+    const upside = values.find((entry) => entry.scenario === "upside");
+    if (!downside || !base || !upside || compareCanonicalDecimals(downside.value, base.value) > 0 || compareCanonicalDecimals(base.value, upside.value) > 0) failWire();
+  }
+  return decoded;
+}
+
+const pplScenarioBody = (value: unknown) => {
+  const decoded = exactObject({ choice_set_revision_id: positiveId, offer_revision_id: positiveId, formula_version_id: positiveId, scenario_mode: oneOf(["target_lines", "direct_campaign_contribution"] as const), uncertainty_rationale: (entry: unknown) => text(entry, 1000), baselines: arrayOf(baseline, 1, 20), values: arrayOf(scenarioValue, 3, 60), confirmation_reason: (entry: unknown) => text(entry, 500) })(value);
+  const direct = decoded.scenario_mode === "direct_campaign_contribution";
+  if (decoded.baselines.some((entry) => direct !== (entry.target_id === null && entry.formula_rule_id === null))) failWire();
+  return validateScenarioAggregate(decoded);
+};
 
 const pplBodyDecoders: Record<PplCommandOperation, Decoder<unknown>> = {
   create_ppl_vendor: exactObject({ vendor_key: keyString, name_ko: (value: unknown) => text(value, 120), vendor_type: oneOf(["broadcaster", "producer", "agency", "other"] as const), contact_note: nullableText500, source_ref: nullableText500, confirmation_reason: (value: unknown) => text(value, 500) }),
@@ -158,7 +270,7 @@ const pplBodyDecoders: Record<PplCommandOperation, Decoder<unknown>> = {
   create_ppl_choice_set: choiceSetCreateBody,
   revise_ppl_choice_set: choiceSetReviseBody,
   record_ppl_offer_revision: offerBody,
-  record_ppl_manual_scenarios: exactObject({ choice_set_revision_id: positiveId, offer_revision_id: positiveId, formula_version_id: positiveId, scenario_mode: oneOf(["target_lines", "direct_campaign_contribution"] as const), uncertainty_rationale: (value: unknown) => text(value, 1000), baselines: arrayOf(baseline, 1, 20), values: arrayOf(scenarioValue, 3, 60), confirmation_reason: (value: unknown) => text(value, 500) }),
+  record_ppl_manual_scenarios: pplScenarioBody,
   seal_ppl_offer_evaluation: exactObject({ choice_set_id: positiveId, choice_set_revision_id: positiveId }),
   record_ppl_owner_decision: exactObject({ evaluation_batch_id: positiveId, offer_evaluation_id: positiveId, offer_revision_id: positiveId, owner_action: oneOf(ownerActions), reason: (value: unknown) => text(value, 1000) }),
 };
@@ -197,15 +309,19 @@ export function decodeCommandResponse(operation: PplCommandOperation, value: unk
   return commandEnvelope(pplResultDecoders[operation])(value);
 }
 
-export function decodeReadResponse(name: PplReadRpcName, value: unknown, requestContext?: { operation: PplCommandOperation; request_id: string }) {
+export function decodeReadResponse(name: PplReadRpcName, value: unknown, requestContext?: { operation: PplCommandOperation; request_id: string } | { section: string }) {
   if (name === "get_ppl_decision_capabilities") return readEnvelope(capabilities)(value);
   if (name === "list_ppl_reference_data") return readEnvelope(referenceData)(value);
   if (name === "get_ppl_scenario_requirements") return readEnvelope(scenarioRequirements)(value);
   if (name === "list_ppl_choice_set_cards") return readEnvelope(exactObject({ ...pageBase, items: arrayOf(cardItem, 0, 50) }))(value);
   if (name === "get_ppl_offer_comparison") return readEnvelope(comparisonData)(value);
-  if (name === "get_ppl_offer_evidence") return readEnvelope(evidenceData)(value);
+  if (name === "get_ppl_offer_evidence") {
+    const decoded = readEnvelope(evidenceData)(value);
+    if (requestContext && "section" in requestContext && isRecord(decoded.data) && decoded.data.section !== requestContext.section) failWire();
+    return decoded;
+  }
   if (name === "get_ppl_revision_history") return readEnvelope(historyData)(value);
-  if (!requestContext) failWire();
+  if (!requestContext || !("operation" in requestContext)) failWire();
   const recovery = (input: unknown) => {
     const decoded = exactObject({ state: oneOf(["applied", "confirmed_absent"] as const), response: nullable(commandEnvelope(pplResultDecoders[requestContext.operation], literal(true))) })(input);
     if ((decoded.state === "applied") !== (decoded.response !== null)) failWire();
@@ -287,7 +403,9 @@ const sellingCaseReviseBody = exactObject({ selling_case_id: positiveId, selling
 const hsOfferBody = (value: unknown) => {
   const decoded = exactObject({ mode: oneOf(["create", "revise"] as const), selling_case_id: positiveId, hs_offer_id: nullableId, hs_offer_revision_id: nullableId, offer_key: keyString, channel_id: positiveId, proposed_start: utcTimestamp, proposed_end: utcTimestamp, quote_expiry: nullable(canonicalDate), commission_model: oneOf(commissionModels), commission_rate: nullableNonnegativeDecimal, fixed_fee: nullableNonnegativeDecimal, per_settled_unit_fee: nullableNonnegativeDecimal, settlement_days: nullable((entry: unknown) => boundedInteger(entry, 0, 365)), returns_terms: nullableText500, cancellation_terms: nullableText500, make_good_terms: nullableText500, inventory_terms: nullableText500, exclusivity_terms: nullableText500, other_terms: nullableText1000, state: oneOf(offerStates), source_document_sha256: nullableSha, source_ref: nullableText500, confirmation_reason: (entry: unknown) => text(entry, 500), revision_reason: (entry: unknown) => text(entry, 500) })(value);
   if (Date.parse(decoded.proposed_end) <= Date.parse(decoded.proposed_start)) failWire();
-  if ((decoded.mode === "create") !== (decoded.hs_offer_id === null && decoded.hs_offer_revision_id === null)) failWire();
+  const bothNull = decoded.hs_offer_id === null && decoded.hs_offer_revision_id === null;
+  const bothPresent = decoded.hs_offer_id !== null && decoded.hs_offer_revision_id !== null;
+  if (decoded.mode === "create" ? !bothNull : !bothPresent) failWire();
   return decoded;
 };
 const packageLink = exactObject({ client_ref: keyString, hs_offer_revision_id: positiveId, ppl_choice_set_revision_id: positiveId, ppl_offer_revision_id: positiveId, ppl_deliverable_ids: sortedUnique(positiveId, 1, 20), source_ref: nullableText500 });
@@ -296,12 +414,21 @@ const packageBaseline = (value: unknown) => {
   if ((decoded.ppl_mode === "no_ppl") !== (decoded.ppl_offer_revision_id === null)) failWire();
   return decoded;
 };
+const packageLinksBody = (value: unknown) => {
+  const decoded = exactObject({ selling_case_revision_id: positiveId, prior_link_set_id: nullableId, links: arrayOf(packageLink, 0, 200), confirmation_reason: (entry: unknown) => text(entry, 500) })(value);
+  if (!hasUniqueKeys(decoded.links, (entry) => entry.client_ref)) failWire();
+  return decoded;
+};
+const packageScenarioBody = (value: unknown) => {
+  const decoded = exactObject({ selling_case_revision_id: positiveId, prior_scenario_set_id: nullableId, formula_version_id: positiveId, scenario_mode: literal("owner_manual_package"), baselines: arrayOf(packageBaseline, 1, 400), values: arrayOf(scenarioValue, 3, 1200), confirmation_reason: (entry: unknown) => text(entry, 500) })(value);
+  return validateScenarioAggregate(decoded);
+};
 const packageBodyDecoders: Record<SellingPackageCommandOperation, Decoder<unknown>> = {
   create_selling_case: sellingCaseCreateBody,
   revise_selling_case: sellingCaseReviseBody,
   record_hs_offer_revision: hsOfferBody,
-  record_selling_package_candidate_links: exactObject({ selling_case_revision_id: positiveId, prior_link_set_id: nullableId, links: arrayOf(packageLink, 0, 200), confirmation_reason: (value: unknown) => text(value, 500) }),
-  record_selling_package_manual_scenarios: exactObject({ selling_case_revision_id: positiveId, prior_scenario_set_id: nullableId, formula_version_id: positiveId, scenario_mode: literal("owner_manual_package"), baselines: arrayOf(packageBaseline, 1, 400), values: arrayOf(scenarioValue, 3, 1200), confirmation_reason: (value: unknown) => text(value, 500) }),
+  record_selling_package_candidate_links: packageLinksBody,
+  record_selling_package_manual_scenarios: packageScenarioBody,
   seal_selling_package_evaluation: exactObject({ selling_case_id: positiveId, selling_case_revision_id: positiveId }),
   record_selling_package_owner_decision: (value: unknown) => {
     const decoded = exactObject({ selling_case_id: positiveId, selling_case_revision_id: positiveId, evaluation_batch_id: positiveId, package_evaluation_id: nullableId, owner_action: oneOf(["accept", "negotiate", "test", "skip", "request_info"] as const), reason: (entry: unknown) => text(entry, 500) })(value);

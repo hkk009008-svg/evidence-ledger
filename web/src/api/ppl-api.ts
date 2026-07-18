@@ -1,5 +1,5 @@
 import { PplInternalError } from "./errors";
-import { decodeCommandRequest, decodeCommandResponse, decodePostgrestError, decodeReadRequest, decodeReadResponse } from "./decoders";
+import { decodeCommandRequest, decodeCommandResponse, decodePostgrestError, decodeReadRequest, decodeReadResponse, decodeSellingWorkflowPplCommandResultRequest } from "./decoders";
 import { SELLING_WORKFLOW_PPL_OPERATIONS, type PplCommandOperation, type SellingWorkflowPplCommandOperation } from "../domain/ppl-wire";
 export type { PplCommandOperation, PplReadRpcName, SellingWorkflowPplCommandOperation } from "../domain/ppl-wire";
 
@@ -19,7 +19,8 @@ export interface PplApi {
   command<O extends PplCommandOperation>(operation: O, command: unknown): Promise<unknown>;
 }
 
-export interface SellingWorkflowPplApi extends Omit<PplApi, "command"> {
+export interface SellingWorkflowPplApi extends Omit<PplApi, "command" | "commandResult"> {
+  commandResult(request: unknown): Promise<unknown>;
   command<O extends SellingWorkflowPplCommandOperation>(operation: O, command: unknown): Promise<unknown>;
 }
 
@@ -33,6 +34,9 @@ async function finishRead(name: Parameters<typeof decodeReadResponse>[0], reques
       if (typeof decoded === "object" && decoded !== null && "operation" in decoded && "request_id" in decoded && typeof decoded.operation === "string" && typeof decoded.request_id === "string") {
         return decodeReadResponse(name, result.data, { operation: decoded.operation as PplCommandOperation, request_id: decoded.request_id });
       }
+    }
+    if (name === "get_ppl_offer_evidence" && typeof request === "object" && request !== null && "section" in request && typeof request.section === "string") {
+      return decodeReadResponse(name, result.data, { section: request.section });
     }
     return decodeReadResponse(name, result.data);
   } catch (error: unknown) {
@@ -97,7 +101,9 @@ export function createPplApi(invoker: RpcInvoker): PplApi {
 
 export function createSellingWorkflowPplApi(api: PplApi): SellingWorkflowPplApi {
   return {
-    capabilities: () => api.capabilities(), commandResult: (request) => api.commandResult(request), referenceData: (request) => api.referenceData(request),
+    capabilities: () => api.capabilities(), commandResult: async (request) => {
+      try { return await api.commandResult(decodeSellingWorkflowPplCommandResultRequest(request)); } catch (error: unknown) { if (error instanceof PplInternalError || (error instanceof Error && error.name === "PplExpectedError")) throw error; throw new PplInternalError(); }
+    }, referenceData: (request) => api.referenceData(request),
     scenarioRequirements: (request) => api.scenarioRequirements(request), choiceSetCards: (request) => api.choiceSetCards(request), comparison: (request) => api.comparison(request),
     evidence: (request) => api.evidence(request), revisionHistory: (request) => api.revisionHistory(request),
     command: (operation, command) => {
