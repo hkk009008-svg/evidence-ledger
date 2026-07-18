@@ -6,9 +6,11 @@
 > Work only in the authorized isolated worktree and prefix git commands with
 > `env -u GIT_INDEX_FILE`.
 
-**Status:** Reconciled execution map. Task 1 is reviewed and committed. Task 2
-is the next implementation task. Task 3A may follow only after Task 2 reviewed
-GO. Tasks 3B, 4, active Task 5 workflow, Task 6, and production activation keep
+**Status:** Reconciled through Task 3A. Task 2 is complete at `19f5c4f` and
+Task 3A is complete at `a93d071`; the generic engine remains policy-inert.
+Task 5A is the next code slice, but deterministic dependency-lock generation
+remains blocked until npm registry access is separately available and
+authorized. Tasks 3B, 4, Task 5B onward, Task 6, and production activation keep
 the explicit gates below.
 
 **Goal:** Deliver a narrow, Korean-first `direct_sales` PPL offer decision
@@ -136,11 +138,11 @@ or market-data schema is authorized.
 |---|---|---|---|
 | 0 — contract/design | Complete and reconciled | this plan + two designs + API | planning commits already recorded |
 | 1 — membership/auth | Reviewed GO at `9a50d8e` | `2026-07-17-ppl-offer-task1-auth.md` | one existing commit; do not rewrite |
-| 2 — revisioned domain | Next, dispatchable | `2026-07-17-ppl-offer-task2-domain.md` | one reviewed local commit |
-| 3A — generic engine | Wait for Task 2 GO | `2026-07-17-ppl-offer-task3-engine.md` | one reviewed infrastructure commit |
+| 2 — revisioned domain | Complete at `19f5c4f` | `2026-07-17-ppl-offer-task2-domain.md` | one reviewed local commit |
+| 3A — generic engine | Complete at `a93d071`; policy-inert | `2026-07-17-ppl-offer-task3-engine.md` | one reviewed infrastructure commit |
 | 3B — formula/policy | Blocked on Gates B/C | same Task-3 plan | separately authorized formula-doc commit; private operations stay untracked |
 | 4 — signed import | Blocked on Gate D | `2026-07-17-ppl-offer-task4-import.md` | skip or one reviewed local commit |
-| 5A — web foundation/wire | Wait for Task 2 GO | `2026-07-17-ppl-offer-task5-windows-pwa.md` | one reviewed local commit |
+| 5A — web foundation/wire | Next; dependency lock blocked on separately authorized registry access | `2026-07-17-ppl-offer-task5-windows-pwa.md` | one reviewed local commit |
 | 5B — session/recovery | Wait for Task 3 GO + Gate D | same Task-5 plan | one reviewed local commit |
 | 5C — workflow/UI | Wait for 5B | same Task-5 plan | one reviewed local commit |
 | 5D — PWA/security/CI | Wait for 5C | same Task-5 plan | one reviewed local commit |
@@ -148,6 +150,25 @@ or market-data schema is authorized.
 
 The detailed child plan, not this summary, owns exact DDL, test bodies, files,
 wire decoders, and implementation commands.
+
+### 2026-07-18 reconciliation checkpoint
+
+- Task 2 is durably complete at
+  `19f5c4ff24e95ef3768bbf0fb242b2de4d43f33c`; Task 3A is durably complete at
+  `a93d07196dd8622d753cdd5f8617af7df29eb1cf` and remains fail-closed without
+  separately authorized owner policy approval and activation.
+- The recorded backend checkpoint is DB `433 passed`, import `126 passed`,
+  unit `91 passed`, project smoke `OK`, and clean architecture and operations
+  anchor checks. These are the checkpoint results; the cumulative independent
+  review reruns the full suites against the submitted truth-sync head.
+- The frozen API SHA-256 remains
+  `1c0f4f58632e14243f373c36abb3a78b08807cdd9dccd54eeb3cc8a16d5503a6`.
+  The exact Task-3A range
+  `e1c74d683ead132eb3e98e230195c47c7b18c7d1..a93d07196dd8622d753cdd5f8617af7df29eb1cf`
+  contains 12 paths, with clean diff and staged scope at the checkpoint.
+- Task 3B remains blocked on Gates B/C, Task 4 remains blocked on Gate D, and
+  Task 5A cannot generate or prove its lockfile until registry access is both
+  available and separately authorized.
 
 ---
 
