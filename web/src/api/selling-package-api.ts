@@ -30,11 +30,20 @@ async function finishRead(name: Parameters<typeof decodeSellingPackageReadRespon
     if (name === "get_selling_package_command_result" && request !== undefined && typeof request === "object" && request !== null && "operation" in request && "request_id" in request && typeof request.operation === "string" && typeof request.request_id === "string") {
       return decodeSellingPackageReadResponse(name, result.data, { operation: request.operation as SellingPackageCommandOperation, request_id: request.request_id });
     }
-    if (name === "get_selling_package_evidence" && typeof request === "object" && request !== null && "section" in request && typeof request.section === "string") {
-      return decodeSellingPackageReadResponse(name, result.data, { section: request.section });
-    }
-    if (name === "get_selling_package_revision_history" && typeof request === "object" && request !== null && "kind" in request && typeof request.kind === "string") {
-      return decodeSellingPackageReadResponse(name, result.data, { kind: request.kind });
+    if (typeof request === "object" && request !== null && "limit" in request && typeof request.limit === "number") {
+      if (name === "list_hs_offer_cards" && "selling_case_revision_id" in request && typeof request.selling_case_revision_id === "number" && "state" in request && (typeof request.state === "string" || request.state === null)) {
+        return decodeSellingPackageReadResponse(name, result.data, { selling_case_revision_id: request.selling_case_revision_id, state: request.state, limit: request.limit });
+      }
+      if (name === "get_selling_package_recommendation" && "evaluation_batch_id" in request && typeof request.evaluation_batch_id === "number") {
+        return decodeSellingPackageReadResponse(name, result.data, { evaluation_batch_id: request.evaluation_batch_id, limit: request.limit });
+      }
+      if (name === "get_selling_package_evidence" && "evaluation_batch_id" in request && typeof request.evaluation_batch_id === "number" && "package_evaluation_id" in request && (typeof request.package_evaluation_id === "number" || request.package_evaluation_id === null) && "section" in request && typeof request.section === "string") {
+        return decodeSellingPackageReadResponse(name, result.data, { evaluation_batch_id: request.evaluation_batch_id, package_evaluation_id: request.package_evaluation_id, section: request.section, limit: request.limit });
+      }
+      if (name === "get_selling_package_revision_history" && "selling_case_id" in request && typeof request.selling_case_id === "number" && "kind" in request && typeof request.kind === "string") {
+        return decodeSellingPackageReadResponse(name, result.data, { selling_case_id: request.selling_case_id, kind: request.kind, limit: request.limit });
+      }
+      return decodeSellingPackageReadResponse(name, result.data, { limit: request.limit });
     }
     return decodeSellingPackageReadResponse(name, result.data);
   } catch { throw new PplInternalError(); }

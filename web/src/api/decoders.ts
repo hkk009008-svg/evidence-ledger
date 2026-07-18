@@ -30,6 +30,22 @@ function hasUniqueKeys<T>(items: T[], key: (item: T) => string): boolean {
   return new Set(values).size === values.length;
 }
 
+function hasSortedUniqueClientRefs<T extends { client_ref: string }>(items: T[]): boolean {
+  return items.every((item, index) => {
+    const previous = items[index - 1];
+    return index === 0 || (previous !== undefined && previous.client_ref < item.client_ref);
+  });
+}
+
+function bindPageLimit<T extends { data: { items: unknown[] } }>(decoded: T, requestContext?: { limit: number }): T {
+  if (requestContext && decoded.data.items.length > requestContext.limit) failWire();
+  return decoded;
+}
+
+function equalNullableDecimals(left: string | null, right: string | null): boolean {
+  return left === null || right === null ? left === right : compareCanonicalDecimals(left, right) === 0;
+}
+
 function scaledUnitWeight(value: string): bigint {
   if (/^1(?:\.0+)?$/.test(value)) return 100_000_000n;
   const fraction = value.startsWith("0.") ? value.slice(2) : "";
@@ -68,7 +84,7 @@ function sortedWarnings(codes: readonly string[]): Decoder<PplWarning[]> {
   };
 }
 
-function readEnvelope(data: Decoder<unknown>, packageMode = false): Decoder<{ schema_version: 1; data: unknown; warnings: PplWarning[] }> {
+function readEnvelope<T>(data: Decoder<T>, packageMode = false): Decoder<{ schema_version: 1; data: T; warnings: PplWarning[] }> {
   return exactObject({ schema_version: literal(1), data, warnings: sortedWarnings(packageMode ? packageWarningCodes : warningCodes) });
 }
 
@@ -101,6 +117,9 @@ const capabilities = (value: unknown) => {
   if (["nonmember", "revoked"].includes(decoded.member_state)) {
     if (decoded.can_read || decoded.can_mutate || decoded.can_approve_policy || decoded.active_formula_version_id !== null || decoded.active_risk_policy_id !== null || decoded.active_policy_activation_id !== null) failWire();
   }
+  if (decoded.member_state !== "owner" && (decoded.can_mutate || decoded.can_approve_policy)) failWire();
+  if ((decoded.can_mutate || decoded.can_approve_policy) && decoded.feature_status !== "active") failWire();
+  if (decoded.active_policy_activation_id !== null && (decoded.active_formula_version_id === null || decoded.active_risk_policy_id === null)) failWire();
   return decoded;
 };
 
@@ -113,7 +132,7 @@ const referenceData = (value: unknown) => {
       if (item.revision_id === null || item.key === null || item.channel_id !== null || item.product_id !== null || item.slot_at !== null || item.commission_model !== null) failWire();
       keyString(item.key);
     } else if (decoded.kind === "eligible_slot") {
-      if (item.revision_id !== null || item.key !== null || item.channel_id === null || item.product_id === null || item.commission_model === null) failWire();
+      if (item.revision_id !== null || item.key !== null || item.channel_id === null || item.product_id === null || item.slot_at === null || item.commission_model === null) failWire();
     } else if (decoded.kind === "channel") {
       if (item.revision_id !== null || item.key === null || item.channel_id !== null || item.product_id !== null || item.slot_at !== null || item.commission_model !== null) failWire();
     } else if (decoded.kind === "tv_show") {
@@ -267,6 +286,29 @@ const offerBody = (value: unknown) => {
   const bothNull = decoded.option_id === null && decoded.offer_revision_id === null;
   const bothPresent = decoded.option_id !== null && decoded.offer_revision_id !== null;
   if (decoded.mode === "create" ? !bothNull : !bothPresent) failWire();
+  const sourceAmount = decoded.source_quoted_amount;
+  const baseAmount = decoded.quoted_base_amount;
+  const quotedVatAmount = decoded.quoted_vat_amount;
+  const nonrecoverableVatAmount = decoded.nonrecoverable_vat_amount;
+  const completeVatTuple = sourceAmount !== null && baseAmount !== null && quotedVatAmount !== null && nonrecoverableVatAmount !== null;
+  if (decoded.quote_vat_basis !== "unknown" && !completeVatTuple) failWire();
+  if (sourceAmount !== null && baseAmount !== null && quotedVatAmount !== null && nonrecoverableVatAmount !== null) {
+    const source = BigInt(sourceAmount);
+    const base = BigInt(baseAmount);
+    const quotedVat = BigInt(quotedVatAmount);
+    const nonrecoverableVat = BigInt(nonrecoverableVatAmount);
+    if (decoded.quote_vat_basis === "included" && source !== base + quotedVat) failWire();
+    if (decoded.quote_vat_basis === "excluded" && source !== base) failWire();
+    if (decoded.quote_vat_basis === "not_applicable" && (source !== base || quotedVat !== 0n || nonrecoverableVat !== 0n)) failWire();
+    if (nonrecoverableVat > quotedVat) failWire();
+  } else if (decoded.quoted_vat_amount !== null && decoded.nonrecoverable_vat_amount !== null && BigInt(decoded.nonrecoverable_vat_amount) > BigInt(decoded.quoted_vat_amount)) failWire();
+  if (!hasUniqueKeys(decoded.deliverables, (entry) => entry.client_ref)) failWire();
+  const deliverableRefs = new Set(decoded.deliverables.map((entry) => entry.client_ref));
+  if (decoded.constraint_facts.some((entry) => entry.scope_type === "deliverable" && (entry.deliverable_client_ref === null || !deliverableRefs.has(entry.deliverable_client_ref)))) failWire();
+  if (!hasUniqueKeys(decoded.constraint_facts, (entry) => {
+    const scopeId = entry.scope_type === "offer" ? "offer" : entry.scope_type === "target" ? String(entry.target_id) : entry.deliverable_client_ref ?? failWire();
+    return `${entry.constraint_code}\0${entry.scope_type}\0${scopeId}`;
+  })) failWire();
   return decoded;
 };
 const baseline = (value: unknown) => {
@@ -318,13 +360,29 @@ function commandRequest(operation: PplCommandOperation, value: unknown) {
   return decoded;
 }
 
+const createVendorResult = exactObject({ vendor_id: positiveId, vendor_revision_id: positiveId, revision_no: literal(1), vendor_key: keyString, active: literal(true) });
 const vendorResult = exactObject({ vendor_id: positiveId, vendor_revision_id: positiveId, revision_no: (value: unknown) => boundedInteger(value, 1, Number.MAX_SAFE_INTEGER), vendor_key: keyString, active: bool });
 const targetId = exactObject({ client_ref: keyString, target_id: positiveId });
-const choiceSetResult = exactObject({ choice_set_id: positiveId, choice_set_revision_id: positiveId, revision_no: (value: unknown) => boundedInteger(value, 1, Number.MAX_SAFE_INTEGER), lifecycle_status: oneOf(["opened", "revised", "reopened"] as const), target_ids: arrayOf(targetId, 1, 20) });
+const choiceSetResultShape = exactObject({ choice_set_id: positiveId, choice_set_revision_id: positiveId, revision_no: (value: unknown) => boundedInteger(value, 1, Number.MAX_SAFE_INTEGER), lifecycle_status: oneOf(["opened", "revised", "reopened"] as const), target_ids: arrayOf(targetId, 1, 20) });
+const choiceSetResult = (value: unknown) => {
+  const decoded = choiceSetResultShape(value);
+  if (!hasSortedUniqueClientRefs(decoded.target_ids)) failWire();
+  return decoded;
+};
 const deliverableId = exactObject({ client_ref: keyString, deliverable_id: positiveId });
-const offerResult = exactObject({ choice_set_id: positiveId, option_id: positiveId, offer_revision_id: positiveId, revision_no: (value: unknown) => boundedInteger(value, 1, Number.MAX_SAFE_INTEGER), state: oneOf(offerStates), deliverable_ids: arrayOf(deliverableId, 1, 20), constraint_fact_ids: sortedUnique(positiveId, 1, 200) });
+const offerResultShape = exactObject({ choice_set_id: positiveId, option_id: positiveId, offer_revision_id: positiveId, revision_no: (value: unknown) => boundedInteger(value, 1, Number.MAX_SAFE_INTEGER), state: oneOf(offerStates), deliverable_ids: arrayOf(deliverableId, 1, 20), constraint_fact_ids: sortedUnique(positiveId, 1, 200) });
+const offerResult = (value: unknown) => {
+  const decoded = offerResultShape(value);
+  if (!hasSortedUniqueClientRefs(decoded.deliverable_ids)) failWire();
+  return decoded;
+};
 const baselineId = exactObject({ client_ref: keyString, baseline_id: positiveId });
-const scenarioResult = exactObject({ scenario_set_id: positiveId, choice_set_revision_id: positiveId, offer_revision_id: positiveId, formula_version_id: positiveId, scenario_mode: oneOf(["target_lines", "direct_campaign_contribution"] as const), baseline_ids: arrayOf(baselineId, 1, 20), scenario_value_ids: arrayOf(positiveId, 3, 60) });
+const scenarioResultShape = exactObject({ scenario_set_id: positiveId, choice_set_revision_id: positiveId, offer_revision_id: positiveId, formula_version_id: positiveId, scenario_mode: oneOf(["target_lines", "direct_campaign_contribution"] as const), baseline_ids: arrayOf(baselineId, 1, 20), scenario_value_ids: sortedUnique(positiveId, 3, 60) });
+const scenarioResult = (value: unknown) => {
+  const decoded = scenarioResultShape(value);
+  if (!hasSortedUniqueClientRefs(decoded.baseline_ids)) failWire();
+  return decoded;
+};
 const ownerDecisionResultShape = exactObject({ owner_decision_id: positiveId, evaluation_batch_id: positiveId, offer_evaluation_id: positiveId, offer_revision_id: positiveId, owner_action: oneOf(ownerActions), booking: nullable(booking), lifecycle_status: oneOf(lifecycle) });
 const ownerDecisionResult = (value: unknown) => {
   const decoded = ownerDecisionResultShape(value);
@@ -334,7 +392,7 @@ const ownerDecisionResult = (value: unknown) => {
 const sealResult = exactObject({ evaluation_batch_id: positiveId, choice_set_id: positiveId, choice_set_revision_id: positiveId, formula_version_id: positiveId, risk_policy_id: positiveId, policy_activation_id: positiveId, decision_cutoff_at: utcTimestamp, snapshot_sha256: sha256, snapshot_hash_contract: literal("pg-jsonb-text-v1"), evidence_mode: literal("manual_scenarios"), stale: bool, owner_decision: nullable(ownerDecision), items: arrayOf(comparisonItem, 0, 50) });
 
 const pplResultDecoders: Record<PplCommandOperation, Decoder<unknown>> = {
-  create_ppl_vendor: vendorResult, revise_ppl_vendor: vendorResult,
+  create_ppl_vendor: createVendorResult, revise_ppl_vendor: vendorResult,
   create_ppl_choice_set: choiceSetResult, revise_ppl_choice_set: choiceSetResult,
   record_ppl_offer_revision: offerResult, record_ppl_manual_scenarios: scenarioResult,
   seal_ppl_offer_evaluation: sealResult, record_ppl_owner_decision: ownerDecisionResult,
@@ -348,22 +406,42 @@ export function decodeCommandResponse(operation: PplCommandOperation, value: unk
   return commandEnvelope(pplResultDecoders[operation])(value);
 }
 
-export function decodeReadResponse(name: PplReadRpcName, value: unknown, requestContext?: { operation: PplCommandOperation; request_id: string } | { section: string } | { reference_kind: string }) {
+type PplReadContext = { operation: PplCommandOperation; request_id: string } | {
+  limit?: number;
+  reference_kind?: string;
+  evaluation_batch_id?: number;
+  section?: string;
+  entity_type?: string;
+  entity_id?: number;
+};
+
+export function decodeReadResponse(name: PplReadRpcName, value: unknown, requestContext?: PplReadContext) {
+  const pageContext = requestContext && "limit" in requestContext && typeof requestContext.limit === "number" ? { limit: requestContext.limit } : undefined;
   if (name === "get_ppl_decision_capabilities") return readEnvelope(capabilities)(value);
   if (name === "list_ppl_reference_data") {
     const decoded = readEnvelope(referenceData)(value);
-    if (requestContext && "reference_kind" in requestContext && isRecord(decoded.data) && decoded.data.kind !== requestContext.reference_kind) failWire();
-    return decoded;
+    if (requestContext && "reference_kind" in requestContext && requestContext.reference_kind !== undefined && decoded.data.kind !== requestContext.reference_kind) failWire();
+    return bindPageLimit(decoded, pageContext);
   }
-  if (name === "get_ppl_scenario_requirements") return readEnvelope(scenarioRequirements)(value);
-  if (name === "list_ppl_choice_set_cards") return readEnvelope(exactObject({ ...pageBase, items: arrayOf(cardItem, 0, 50) }))(value);
-  if (name === "get_ppl_offer_comparison") return readEnvelope(comparisonData)(value);
+  if (name === "get_ppl_scenario_requirements") return bindPageLimit(readEnvelope(scenarioRequirements)(value), pageContext);
+  if (name === "list_ppl_choice_set_cards") return bindPageLimit(readEnvelope(exactObject({ ...pageBase, items: arrayOf(cardItem, 0, 50) }))(value), pageContext);
+  if (name === "get_ppl_offer_comparison") {
+    const decoded = readEnvelope(comparisonData)(value);
+    if (requestContext && "evaluation_batch_id" in requestContext && requestContext.evaluation_batch_id !== undefined && decoded.data.evaluation_batch_id !== requestContext.evaluation_batch_id) failWire();
+    return bindPageLimit(decoded, pageContext);
+  }
   if (name === "get_ppl_offer_evidence") {
     const decoded = readEnvelope(evidenceData)(value);
-    if (requestContext && "section" in requestContext && isRecord(decoded.data) && decoded.data.section !== requestContext.section) failWire();
-    return decoded;
+    if (requestContext && "evaluation_batch_id" in requestContext && requestContext.evaluation_batch_id !== undefined && decoded.data.evaluation_batch_id !== requestContext.evaluation_batch_id) failWire();
+    if (requestContext && "section" in requestContext && requestContext.section !== undefined && decoded.data.section !== requestContext.section) failWire();
+    return bindPageLimit(decoded, pageContext);
   }
-  if (name === "get_ppl_revision_history") return readEnvelope(historyData)(value);
+  if (name === "get_ppl_revision_history") {
+    const decoded = readEnvelope(historyData)(value);
+    if (requestContext && "entity_type" in requestContext && requestContext.entity_type !== undefined && decoded.data.entity_type !== requestContext.entity_type) failWire();
+    if (requestContext && "entity_id" in requestContext && requestContext.entity_id !== undefined && decoded.data.entity_id !== requestContext.entity_id) failWire();
+    return bindPageLimit(decoded, pageContext);
+  }
   if (!requestContext || !("operation" in requestContext)) failWire();
   const recovery = (input: unknown) => {
     const decoded = exactObject({ state: oneOf(["applied", "confirmed_absent"] as const), response: nullable(commandEnvelope(pplResultDecoders[requestContext.operation], literal(true))) })(input);
@@ -374,7 +452,15 @@ export function decodeReadResponse(name: PplReadRpcName, value: unknown, request
   return readEnvelope(recovery)(value);
 }
 
-const packageCapabilities = exactObject({ contract_id: literal("selling-package-api-v1"), feature_status: oneOf(["design_only", "policy_inactive", "active"] as const), member_state: oneOf(["owner", "viewer", "nonmember", "revoked"] as const), can_read: bool, can_mutate: bool, ppl_contract_id: literal("ppl-offer-api-v1"), active_formula_version_id: nullableId, active_risk_policy_id: nullableId, active_policy_activation_id: nullableId, owner_ruling_required: bool });
+const packageCapabilitiesShape = exactObject({ contract_id: literal("selling-package-api-v1"), feature_status: oneOf(["design_only", "policy_inactive", "active"] as const), member_state: oneOf(["owner", "viewer", "nonmember", "revoked"] as const), can_read: bool, can_mutate: bool, ppl_contract_id: literal("ppl-offer-api-v1"), active_formula_version_id: nullableId, active_risk_policy_id: nullableId, active_policy_activation_id: nullableId, owner_ruling_required: bool });
+const packageCapabilities = (value: unknown) => {
+  const decoded = packageCapabilitiesShape(value);
+  if (["nonmember", "revoked"].includes(decoded.member_state) && (decoded.can_read || decoded.can_mutate || decoded.active_formula_version_id !== null || decoded.active_risk_policy_id !== null || decoded.active_policy_activation_id !== null)) failWire();
+  if (decoded.member_state !== "owner" && decoded.can_mutate) failWire();
+  if (decoded.can_mutate && decoded.feature_status !== "active") failWire();
+  if (decoded.active_policy_activation_id !== null && (decoded.active_formula_version_id === null || decoded.active_risk_policy_id === null)) failWire();
+  return decoded;
+};
 const productItem = exactObject({ product_id: positiveId, name_ko: (value: unknown) => text(value, 120), created_at: utcTimestamp });
 const sellingCaseItem = exactObject({ selling_case_id: positiveId, selling_case_revision_id: positiveId, case_key: keyString, product_id: positiveId, product_name_ko: (value: unknown) => text(value, 120), title: (value: unknown) => text(value, 120), sale_price: nonnegativeDecimal, unit_or_set_cost: nonnegativeDecimal, available_units: nullable((value: unknown) => boundedInteger(value, 1, Number.MAX_SAFE_INTEGER)), promotion_description: nullableText500, other_constraints: nullableText1000, decision_deadline: nullableUtc, source_ref: nullableText500, confirmation_reason: (value: unknown) => text(value, 500), revision_reason: (value: unknown) => text(value, 500), latest_link_set_id: nullableId, latest_scenario_set_id: nullableId, latest_evaluation_batch_id: nullableId, created_at: utcTimestamp });
 const hsOfferItem = (value: unknown) => {
@@ -397,7 +483,8 @@ const packageRequirementItem = (value: unknown) => {
 const packageRequirements = (value: unknown) => {
   const decoded = exactObject({ feature_status: oneOf(["design_only", "policy_inactive", "active"] as const), formula_version_id: nullableId, risk_policy_id: nullableId, policy_activation_id: nullableId, snapshot_at: utcTimestamp, items: arrayOf(packageRequirementItem, 0, 50), next_cursor: nullableCursor })(value);
   const idsPresent = decoded.formula_version_id !== null && decoded.risk_policy_id !== null && decoded.policy_activation_id !== null;
-  if ((decoded.feature_status === "active") !== idsPresent) failWire();
+  const idsNull = decoded.formula_version_id === null && decoded.risk_policy_id === null && decoded.policy_activation_id === null;
+  if (decoded.feature_status === "active" ? !idsPresent : !idsNull) failWire();
   return decoded;
 };
 const tieBreak = exactObject({ action_precedence: (value: unknown) => boundedInteger(value, 1, 5), base_profit: nullableDecimal, downside_profit: nullableDecimal, total_committed_cost: nullableDecimal, hs_start: utcTimestamp, hs_offer_revision_id: positiveId, ppl_offer_revision_id_or_zero: (value: unknown) => nonnegativeInteger(value) });
@@ -412,6 +499,10 @@ const packageEvaluationItem = (value: unknown) => {
   if (noPpl !== (decoded.ppl_offer_revision_id === null) || noPpl !== (decoded.ppl_channel_id === null) || noPpl !== (decoded.ppl_start === null) || noPpl !== (decoded.ppl_end === null) || noPpl !== (decoded.ppl_timing_hours === null)) failWire();
   if (noPpl && (decoded.ppl_program_id !== null || decoded.ppl_all_in_cost !== "0" || decoded.tie_break.ppl_offer_revision_id_or_zero !== 0)) failWire();
   if (!noPpl && decoded.tie_break.ppl_offer_revision_id_or_zero !== decoded.ppl_offer_revision_id) failWire();
+  const precedence = { BUY: 1, NEGOTIATE: 2, TEST: 3, NEEDS_INFO: 4, SKIP: 5 } as const;
+  if (decoded.tie_break.action_precedence !== precedence[decoded.manual_policy_action]) failWire();
+  if (!equalNullableDecimals(decoded.tie_break.base_profit, decoded.base_profit) || !equalNullableDecimals(decoded.tie_break.downside_profit, decoded.downside_profit) || !equalNullableDecimals(decoded.tie_break.total_committed_cost, decoded.total_committed_cost) || decoded.tie_break.hs_start !== decoded.hs_start || decoded.tie_break.hs_offer_revision_id !== decoded.hs_offer_revision_id) failWire();
+  if (["BUY", "NEGOTIATE", "TEST"].includes(decoded.manual_policy_action) && (decoded.base_profit === null || decoded.downside_profit === null || decoded.total_committed_cost === null)) failWire();
   return decoded;
 };
 const recommendationData = exactObject({ evaluation_batch_id: positiveId, selling_case_id: positiveId, selling_case_revision_id: positiveId, formula_version_id: positiveId, risk_policy_id: positiveId, policy_activation_id: positiveId, decision_cutoff_at: utcTimestamp, snapshot_at: utcTimestamp, snapshot_sha256: sha256, snapshot_hash_contract: literal("pg-jsonb-text-v1"), stale: bool, winner: nullable(packageWinner), items: arrayOf(packageEvaluationItem, 0, 50), next_cursor: nullableCursor });
@@ -451,7 +542,7 @@ const hsOfferBody = (value: unknown) => {
   if (decoded.mode === "create" ? !bothNull : !bothPresent) failWire();
   return decoded;
 };
-const packageLink = exactObject({ client_ref: keyString, hs_offer_revision_id: positiveId, ppl_choice_set_revision_id: positiveId, ppl_offer_revision_id: positiveId, ppl_deliverable_ids: sortedUnique(positiveId, 1, 20), source_ref: nullableText500 });
+const packageLink = exactObject({ client_ref: keyString, hs_offer_revision_id: positiveId, ppl_choice_set_revision_id: positiveId, ppl_offer_revision_id: positiveId, ppl_deliverable_ids: sortedUnique(positiveId, 1), source_ref: nullableText500 });
 const packageBaseline = (value: unknown) => {
   const decoded = exactObject({ client_ref: keyString, hs_offer_revision_id: positiveId, ppl_offer_revision_id: nullableId, ppl_mode: oneOf(["ppl", "no_ppl"] as const), formula_rule_id: positiveId, metric_code: keyString, unit_code: keyString, source_ref: nullableText500, assumption_rationale: (entry: unknown) => text(entry, 1000) })(value);
   if ((decoded.ppl_mode === "no_ppl") !== (decoded.ppl_offer_revision_id === null)) failWire();
@@ -507,22 +598,47 @@ export function decodeSellingPackageCommandResponse(operation: SellingPackageCom
   return commandEnvelope(packageResultDecoders[operation], bool, true)(value);
 }
 
-export function decodeSellingPackageReadResponse(name: SellingPackageReadRpcName, value: unknown, requestContext?: { operation: SellingPackageCommandOperation; request_id: string } | { section: string } | { kind: string }) {
+type SellingPackageReadContext = { operation: SellingPackageCommandOperation; request_id: string } | {
+  limit?: number;
+  selling_case_revision_id?: number;
+  state?: string | null;
+  evaluation_batch_id?: number;
+  package_evaluation_id?: number | null;
+  section?: string;
+  selling_case_id?: number;
+  kind?: string;
+};
+
+export function decodeSellingPackageReadResponse(name: SellingPackageReadRpcName, value: unknown, requestContext?: SellingPackageReadContext) {
+  const pageContext = requestContext && "limit" in requestContext && typeof requestContext.limit === "number" ? { limit: requestContext.limit } : undefined;
   if (name === "get_selling_package_capabilities") return readEnvelope(packageCapabilities, true)(value);
-  if (name === "list_selling_products") return readEnvelope(exactObject({ snapshot_at: utcTimestamp, items: arrayOf(productItem, 0, 50), next_cursor: nullableCursor }), true)(value);
-  if (name === "list_selling_case_cards") return readEnvelope(exactObject({ snapshot_at: utcTimestamp, items: arrayOf(sellingCaseItem, 0, 50), next_cursor: nullableCursor }), true)(value);
-  if (name === "list_hs_offer_cards") return readEnvelope(exactObject({ selling_case_id: positiveId, selling_case_revision_id: positiveId, snapshot_at: utcTimestamp, items: arrayOf(hsOfferItem, 0, 50), next_cursor: nullableCursor }), true)(value);
-  if (name === "get_selling_package_scenario_requirements") return readEnvelope(packageRequirements, true)(value);
-  if (name === "get_selling_package_recommendation") return readEnvelope(recommendationData, true)(value);
+  if (name === "list_selling_products") return bindPageLimit(readEnvelope(exactObject({ snapshot_at: utcTimestamp, items: arrayOf(productItem, 0, 50), next_cursor: nullableCursor }), true)(value), pageContext);
+  if (name === "list_selling_case_cards") return bindPageLimit(readEnvelope(exactObject({ snapshot_at: utcTimestamp, items: arrayOf(sellingCaseItem, 0, 50), next_cursor: nullableCursor }), true)(value), pageContext);
+  if (name === "list_hs_offer_cards") {
+    const decoded = readEnvelope(exactObject({ selling_case_id: positiveId, selling_case_revision_id: positiveId, snapshot_at: utcTimestamp, items: arrayOf(hsOfferItem, 0, 50), next_cursor: nullableCursor }), true)(value);
+    if (requestContext && "selling_case_revision_id" in requestContext && requestContext.selling_case_revision_id !== undefined && decoded.data.selling_case_revision_id !== requestContext.selling_case_revision_id) failWire();
+    if (decoded.data.items.some((item) => item.selling_case_id !== decoded.data.selling_case_id)) failWire();
+    if (requestContext && "state" in requestContext && requestContext.state !== undefined && requestContext.state !== null && decoded.data.items.some((item) => item.state !== requestContext.state)) failWire();
+    return bindPageLimit(decoded, pageContext);
+  }
+  if (name === "get_selling_package_scenario_requirements") return bindPageLimit(readEnvelope(packageRequirements, true)(value), pageContext);
+  if (name === "get_selling_package_recommendation") {
+    const decoded = readEnvelope(recommendationData, true)(value);
+    if (requestContext && "evaluation_batch_id" in requestContext && requestContext.evaluation_batch_id !== undefined && decoded.data.evaluation_batch_id !== requestContext.evaluation_batch_id) failWire();
+    return bindPageLimit(decoded, pageContext);
+  }
   if (name === "get_selling_package_evidence") {
     const decoded = readEnvelope(packageEvidenceData, true)(value);
-    if (requestContext && "section" in requestContext && isRecord(decoded.data) && decoded.data.section !== requestContext.section) failWire();
-    return decoded;
+    if (requestContext && "evaluation_batch_id" in requestContext && requestContext.evaluation_batch_id !== undefined && decoded.data.evaluation_batch_id !== requestContext.evaluation_batch_id) failWire();
+    if (requestContext && "package_evaluation_id" in requestContext && requestContext.package_evaluation_id !== undefined && decoded.data.package_evaluation_id !== requestContext.package_evaluation_id) failWire();
+    if (requestContext && "section" in requestContext && requestContext.section !== undefined && decoded.data.section !== requestContext.section) failWire();
+    return bindPageLimit(decoded, pageContext);
   }
   if (name === "get_selling_package_revision_history") {
     const decoded = readEnvelope(packageHistoryData, true)(value);
-    if (requestContext && "kind" in requestContext && isRecord(decoded.data) && decoded.data.kind !== requestContext.kind) failWire();
-    return decoded;
+    if (requestContext && "selling_case_id" in requestContext && requestContext.selling_case_id !== undefined && decoded.data.selling_case_id !== requestContext.selling_case_id) failWire();
+    if (requestContext && "kind" in requestContext && requestContext.kind !== undefined && decoded.data.kind !== requestContext.kind) failWire();
+    return bindPageLimit(decoded, pageContext);
   }
   if (!requestContext || !("operation" in requestContext)) failWire();
   const recovery = (input: unknown) => {

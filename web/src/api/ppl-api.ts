@@ -35,11 +35,20 @@ async function finishRead(name: Parameters<typeof decodeReadResponse>[0], reques
         return decodeReadResponse(name, result.data, { operation: decoded.operation as PplCommandOperation, request_id: decoded.request_id });
       }
     }
-    if (name === "get_ppl_offer_evidence" && typeof request === "object" && request !== null && "section" in request && typeof request.section === "string") {
-      return decodeReadResponse(name, result.data, { section: request.section });
-    }
-    if (name === "list_ppl_reference_data" && typeof request === "object" && request !== null && "kind" in request && typeof request.kind === "string") {
-      return decodeReadResponse(name, result.data, { reference_kind: request.kind });
+    if (typeof request === "object" && request !== null && "limit" in request && typeof request.limit === "number") {
+      if (name === "list_ppl_reference_data" && "kind" in request && typeof request.kind === "string") {
+        return decodeReadResponse(name, result.data, { reference_kind: request.kind, limit: request.limit });
+      }
+      if (name === "get_ppl_offer_comparison" && "evaluation_batch_id" in request && typeof request.evaluation_batch_id === "number") {
+        return decodeReadResponse(name, result.data, { evaluation_batch_id: request.evaluation_batch_id, limit: request.limit });
+      }
+      if (name === "get_ppl_offer_evidence" && "evaluation_batch_id" in request && typeof request.evaluation_batch_id === "number" && "section" in request && typeof request.section === "string") {
+        return decodeReadResponse(name, result.data, { evaluation_batch_id: request.evaluation_batch_id, section: request.section, limit: request.limit });
+      }
+      if (name === "get_ppl_revision_history" && "entity_type" in request && typeof request.entity_type === "string" && "entity_id" in request && typeof request.entity_id === "number") {
+        return decodeReadResponse(name, result.data, { entity_type: request.entity_type, entity_id: request.entity_id, limit: request.limit });
+      }
+      return decodeReadResponse(name, result.data, { limit: request.limit });
     }
     return decodeReadResponse(name, result.data);
   } catch (error: unknown) {

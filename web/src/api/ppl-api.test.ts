@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { PplExpectedError, PplInternalError } from "./errors";
 import { createPplApi, createSellingWorkflowPplApi, type PplCommandOperation, type RpcInvoker } from "./ppl-api";
-import { UUID, commandEnvelope, pplCapabilities, pplCommand, pplCommandData, readEnvelope } from "../test/synthetic-wire";
+import { UTC, UUID, commandEnvelope, pplCapabilities, pplCommand, pplCommandData, pplComparison, readEnvelope } from "../test/synthetic-wire";
 
 const reads = [
   ["capabilities", "get_ppl_decision_capabilities", undefined, pplCapabilities],
@@ -75,6 +75,28 @@ describe("PPL literal adapter", () => {
     const rpc = vi.fn().mockResolvedValue({ data: readEnvelope({ kind: "vendor", snapshot_at: "2026-01-02T03:04:05Z", items: [], next_cursor: null }), error: null });
     const api = createPplApi({ rpc });
     await expect(api.referenceData({ schema_version: 1, kind: "channel", filters: { query: null, channel_id: null }, limit: 10, after: null })).rejects.toBeInstanceOf(PplInternalError);
+  });
+
+  it("rejects PPL read responses that do not echo complete request identity", async () => {
+    const comparisonApi = createPplApi({ rpc: vi.fn().mockResolvedValue({ data: pplComparison, error: null }) });
+    await expect(comparisonApi.comparison({ schema_version: 1, evaluation_batch_id: 99, limit: 10, after: null })).rejects.toBeInstanceOf(PplInternalError);
+
+    const evidenceResponse = readEnvelope({ evaluation_batch_id: 1, section: "input_bindings", snapshot_at: UTC, items: [], next_cursor: null });
+    const evidenceApi = createPplApi({ rpc: vi.fn().mockResolvedValue({ data: evidenceResponse, error: null }) });
+    await expect(evidenceApi.evidence({ schema_version: 1, evaluation_batch_id: 2, section: "input_bindings", limit: 10, after: null })).rejects.toBeInstanceOf(PplInternalError);
+
+    const historyResponse = readEnvelope({ entity_type: "vendor", entity_id: 1, snapshot_at: UTC, items: [], next_cursor: null });
+    const historyApi = createPplApi({ rpc: vi.fn().mockResolvedValue({ data: historyResponse, error: null }) });
+    await expect(historyApi.revisionHistory({ schema_version: 1, entity_type: "vendor", entity_id: 2, limit: 10, after: null })).rejects.toBeInstanceOf(PplInternalError);
+  });
+
+  it("rejects PPL pages larger than the decoded request limit", async () => {
+    const response = readEnvelope({ kind: "vendor", snapshot_at: UTC, items: [
+      { id: 1, revision_id: 2, key: "vendor_one", label_ko: "합성 공급자 1", channel_id: null, product_id: null, slot_at: null, commission_model: null },
+      { id: 3, revision_id: 4, key: "vendor_two", label_ko: "합성 공급자 2", channel_id: null, product_id: null, slot_at: null, commission_model: null },
+    ], next_cursor: null });
+    const api = createPplApi({ rpc: vi.fn().mockResolvedValue({ data: response, error: null }) });
+    await expect(api.referenceData({ schema_version: 1, kind: "vendor", filters: { query: null, channel_id: null }, limit: 1, after: null })).rejects.toBeInstanceOf(PplInternalError);
   });
 
   it("keeps all production RPC calls in the two literal adapters", () => {

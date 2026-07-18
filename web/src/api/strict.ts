@@ -52,7 +52,9 @@ export function sortedUnique<T extends string | number>(decoder: Decoder<T>, min
   return (value: unknown) => {
     const items = arrayOf(decoder, minimum, maximum)(value);
     for (let index = 1; index < items.length; index += 1) {
-      if (String(items[index - 1]) >= String(items[index])) failWire();
+      const previous = items[index - 1];
+      const current = items[index];
+      if (previous === undefined || current === undefined || (typeof previous === "number" && typeof current === "number" ? previous >= current : String(previous) >= String(current))) failWire();
     }
     return items;
   };
