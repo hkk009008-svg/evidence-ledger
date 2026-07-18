@@ -1477,14 +1477,9 @@ def check_manifest(
 # Commit-SHA reference checking (Tier 2: resolve + reachable + quoted-subject)
 # ---------------------------------------------------------------------------
 
-# Default doc set for SHA-ref checking — the SHA-dense docs (anchors default to
-# ARCHITECTURE.md only).  README/OPERATIONS carry no SHA citations.
-# NOTE: the origin repo also listed docs/protocol/{claude,agents}/director-operator.md
-# (relocated per-rule "Codified SHA:" provenance); those files were not copied into
-# this repo, so they are trimmed here — restore them if the provenance docs arrive.
+# Default doc set for SHA-ref checking — the retained SHA-dense docs. Anchor
+# checking defaults to ARCHITECTURE.md only; README/OPERATIONS carry no SHA citations.
 SHA_DEFAULT_DOCS = [
-    "CLAUDE.md",
-    "AGENTS.md",
     "DECISIONS.md",
     "ARCHITECTURE.md",
 ]
@@ -1847,9 +1842,8 @@ def main(argv=None) -> int:
         nargs="*",
         help=(
             "Markdown doc(s) to check (relative to repo root). Default: ARCHITECTURE.md "
-            "for anchors; for --sha-refs/--show-subjects the SHA-dense set "
-            "(CLAUDE.md, AGENTS.md, DECISIONS.md, ARCHITECTURE.md, and the relocated "
-            "docs/protocol/{claude,agents}/director-operator.md provenance)."
+            "for anchors; for --sha-refs/--show-subjects the retained SHA-dense "
+            "set (DECISIONS.md and ARCHITECTURE.md)."
         ),
     )
     args = parser.parse_args(argv)

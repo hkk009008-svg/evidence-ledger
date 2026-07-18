@@ -15,7 +15,7 @@ at once — which this repo has already near-missed twice (DECISIONS.md ADR-001)
 - Companion primitive: `coordination/bin/claim-lock` / `release-lock` for
   path-scoped mutual exclusion.
 
-This repo runs a single controller session with ephemeral subagents plus
-independent Codex verification (see CLAUDE.md, "Operating model"). Of the
-origin bundle's multi-seat machinery, this directory keeps only the
-collision-signal atom (ADR-001 records what was and wasn't bound).
+This repo uses one controller for the working tree; parallel workers must not
+write the same paths concurrently. This directory retains only the active-writer
+collision signal from the former runtime-specific process bundle. ADR-008
+records that retirement and preserves these coordination primitives.

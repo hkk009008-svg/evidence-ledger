@@ -1,3 +1,4 @@
+import csv
 import datetime
 import pathlib
 import sys
@@ -7,8 +8,10 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from propose_merges import _group, write_checklist, MergeRow  # noqa: E402
 import make_agency_fixture  # noqa: E402
+import parse_agency_schedule as agency_parser  # noqa: E402
 from parse_agency_schedule import (  # noqa: E402
     parse, sheet_snapshot_date, entity_streams, AgencyParseOutput,
+    AgencyPlacementRow,
 )
 
 
@@ -351,6 +354,57 @@ def test_entity_streams_groups_feed_propose_merges_roundtrip(output, tmp_path):
     assert path.exists()
     content = path.read_text(encoding="utf-8-sig")
     assert "entity_type" in content.splitlines()[0]
+
+
+def _cli_row(source_ref, *, item, channel, company, show, agency):
+    return AgencyPlacementRow(
+        source_ref=source_ref,
+        family="PS",
+        item_raw=item,
+        air_date=datetime.date(2026, 1, 3),
+        overnight=False,
+        weekday_ok=True,
+        ppl_show_raw=show,
+        ppl_qualifier=None,
+        channel_raw=channel,
+        start_time_raw="09:00",
+        company_raw=company,
+        issue_raw=None,
+        cost=100,
+        agency_raw=agency,
+        note_raw=None,
+        snapshot_date=datetime.date(2026, 1, 2),
+    )
+
+
+def test_cli_merge_checklist_uses_adr006_policy(tmp_path, monkeypatch, capsys):
+    rows = [
+        _cli_row("PS 0102!r2", item="PS", channel="GS", company="NS 불가",
+                 show="쇼A", agency="유안"),
+        _cli_row("PS 0102!r3", item="미정", channel="NS", company="농",
+                 show="쇼B", agency="이안"),
+    ]
+    parsed = AgencyParseOutput(snapshots=[], collapsed=rows,
+                               anomalies=[], all_rows=rows)
+    monkeypatch.setattr(agency_parser, "parse", lambda _: parsed)
+    out_dir = tmp_path / "agency-out"
+
+    agency_parser.main(["ignored.xlsx", "--out-dir", str(out_dir)])
+
+    with (out_dir / "agency_merges.csv").open(
+            newline="", encoding="utf-8-sig") as handle:
+        checklist = list(csv.DictReader(handle))
+    pairs = {(row["entity_type"], row["variant"]) for row in checklist}
+    assert {row["entity_type"] for row in checklist} == {
+        "channel", "product", "tv_show", "producer",
+    }
+    assert ("channel", "농") in pairs
+    assert ("channel", "NS 불가") not in pairs
+    assert ("product", "PS") in pairs
+    assert ("product", "미정") not in pairs
+    stdout = capsys.readouterr().out
+    assert "홈쇼핑사 열 메모 1종 채널 후보에서 제외" in stdout
+    assert "상품 placeholder 1종 상품 후보에서 제외" in stdout
 
 
 def test_source_ref_convention(output):

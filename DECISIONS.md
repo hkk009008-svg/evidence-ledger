@@ -347,3 +347,36 @@ remain ungranted; imports/service-role calls keep the existing payload-driven
   entry RPCs execute"; direct table writes and resolver RPCs stay denied.
 - Regression coverage lives in `db/tests/test_entry_write_path.py` and the
   flipped pin in `db/tests/test_rls_grants.py`.
+
+---
+
+## ADR-008: Retire Claude-specific process surfaces; retain executable governance (2026-07-18)
+
+**Status:** Accepted
+
+**Context:**
+ADR-001 partially adopted a governance bundle when this repository was operated
+through Claude-specific session hooks and doctrine files. The active workflow
+is now Codex-based. `.claude/`, `CLAUDE.md`, `AGENTS.md`, and the Claude protocol
+documents no longer execute in that workflow, while their retained prose
+duplicates or contradicts the executable gate scripts and current operating
+documentation. The fail-closed scripts, GitHub Actions jobs, and tree-collision
+primitives remain runtime-relevant.
+
+**Decision:**
+Partially supersede ADR-001 for runtime-specific process surfaces. Retire
+`.claude/`, `CLAUDE.md`, `AGENTS.md`, `docs/protocol/claude/`, and
+`docs/PROTOCOL-RULES-LOG.md`. Retain the fail-closed scripts under `scripts/`,
+`.github/workflows/ci.yml`, `RUNBOOK-DAILY.md`, `ARCHITECTURE.md`,
+`OPERATIONS.md`, and the coordination collision primitives. Local session
+startup is explicit: run `.venv/bin/python scripts/ci_smoke.py`; CI remains the
+binding remote enforcement path. ADR-001 remains historical truth for the
+original adoption, but its adoption of the retired files is no longer current.
+
+**Consequences:**
+- No Claude-specific hook runs automatically; local operators must invoke the
+  smoke command explicitly before relying on repository state.
+- Executable gates and all four CI jobs remain unchanged and binding.
+- Live documentation must not route readers to deleted process files.
+- Reintroducing automatic local hooks requires a new runtime-neutral mechanism
+  and a new decision; this ADR does not silently replace them.

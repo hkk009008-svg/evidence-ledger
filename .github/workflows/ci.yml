@@ -8,7 +8,7 @@
 #   - smoke           — governance gates + project runtime smoke (ci_smoke.py).
 #   - pytest-unit     — unit tests for the governance gate scripts, plus the
 #                       --runxfail pin-execution step and the no-ceremony detector.
-#   - import-hermetic — the 3 hermetic import-pipeline suites (no DB required).
+#   - import-hermetic — five hermetic import-pipeline suites (no DB required).
 #   - db-tests        — pytest db/tests against a live local Supabase stack
 #                       (Postgres 54322 + GoTrue 54321 via `supabase start`).
 #
@@ -119,7 +119,7 @@ jobs:
         run: pip install -r import/requirements.txt
 
       - name: Run hermetic import tests
-        # Only the 4 hermetic suites run here (pure parse/match/propose logic
+        # Only the five hermetic suites run here (pure parse/match/propose logic
         # on generated fixtures). test_load_staging.py, test_import_end_to_end.py
         # and test_agency_load.py are EXCLUDED: all hardcode the live local
         # Supabase DSN (postgresql://postgres:postgres@127.0.0.1:54322) and need
@@ -130,6 +130,7 @@ jobs:
           import/tests/test_parse_agency_schedule.py
           import/tests/test_propose_merges.py
           import/tests/test_load_agency_unit.py
+          import/tests/test_profile_agency_workbook.py
           --tb=short -q
 
   db-tests:

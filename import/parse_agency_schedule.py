@@ -27,7 +27,7 @@ import openpyxl
 from openpyxl.utils import column_index_from_string, get_column_letter
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from propose_merges import MergeRow, _group, write_checklist  # noqa: E402
+from propose_merges import write_checklist  # noqa: E402
 
 WEEKDAYS = "월화수목금토일"
 WD = {c: i for i, c in enumerate(WEEKDAYS)}
@@ -613,8 +613,10 @@ def parse(path: pathlib.Path) -> AgencyParseOutput:
 # ---------------------------------------------------------------------------
 
 def entity_streams(output: AgencyParseOutput) -> dict[str, list[str]]:
-    """channel: broadcast-prefix tokens + company codes; producer: 대행사;
-    tv_show: PPL names (qualifier already stripped)."""
+    """Raw compatibility stream: channel includes broadcast-prefix tokens and
+    company codes; producer is 대행사; tv_show is PPL names (qualifier already
+    stripped). It must not generate an owner-signable ADR-006 checklist.
+    """
     channel: list[str] = []
     producer: list[str] = []
     tv_show: list[str] = []
@@ -661,14 +663,24 @@ def main(argv=None) -> None:
 
     output = parse(pathlib.Path(args.workbook))
 
-    streams = entity_streams(output)
-    merges: list[MergeRow] = []
-    for etype, values in streams.items():
-        for canonical, variants in _group(values).items():
-            for v in variants:
-                merges.append(MergeRow(etype, canonical, v,
-                                        note="" if len(variants) > 1 else "단독"))
+    from load_agency import (  # lazy: parser imports stay DB-independent
+        agency_channel_exclusions,
+        agency_product_exclusions,
+        propose_agency,
+    )
+
+    merges = propose_agency(output)
     write_checklist(merges, out_dir / "agency_merges.csv")
+    memos = agency_channel_exclusions(output)
+    if memos:
+        names = ", ".join(f"{v}={n}" for v, n in sorted(memos.items()))
+        print(f"경고: 홈쇼핑사 열 메모 {len(memos)}종 채널 후보에서 제외 "
+              f"({names}) — ADR-006 seam 1")
+    placeholders = agency_product_exclusions(output)
+    if placeholders:
+        names = ", ".join(f"{v}={n}" for v, n in sorted(placeholders.items()))
+        print(f"경고: 상품 placeholder {len(placeholders)}종 상품 후보에서 제외 "
+              f"({names}) — ADR-006 seam 4")
     _write_placements(output.collapsed, out_dir / "agency_placements.csv")
     _write_anomalies(output.anomalies, out_dir / "agency_anomalies.csv")
 

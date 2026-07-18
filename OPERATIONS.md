@@ -13,7 +13,7 @@
 - Docker Desktop — hard requirement for `supabase start` (`README.md:19`). Verified this session: `docker --version` → `Docker version 29.6.1`.
 - supabase CLI **2.109.0** — the version the stack was verified against and the CI pin (`.github/workflows/ci.yml:159`). Verified this session: `supabase --version` → `2.109.0`. Keep local and CI on the same pin.
 - Xcode + xcodegen — iOS lane only (generate `ios/EvidenceLedger/EvidenceLedger.xcodeproj` from `ios/EvidenceLedger/project.yml`). Not needed for the DB/import/governance lanes.
-- codex CLI — repo verification convention: independent (non-Claude) cross-checks at verification decision points; e.g. the Phase-1 final review independently audited the iOS write surface (`docs/HANDOFF-phase1-2026-07-02.md:29-31`).
+- codex CLI — repo verification convention: independent read-only cross-checks at verification decision points; e.g. the Phase-1 final review independently audited the iOS write surface (`docs/HANDOFF-phase1-2026-07-02.md:29-31`).
 
 One-time macOS install (from the quickstart, `README.md:19-23`):
 
@@ -170,11 +170,12 @@ Behavior you must know before running pass 2:
 # prints: 완료 (propose-only): snapshots=… all_rows=… collapsed=… anomalies=… merges=…
 ```
 
-CLI: positional `workbook` + required `--out-dir` (`import/parse_agency_schedule.py:654-657`);
+CLI: positional `workbook` + required `--out-dir` (`import/parse_agency_schedule.py:655-659`);
 writes `agency_merges.csv`, `agency_placements.csv`, `agency_anomalies.csv`
-(`import/parse_agency_schedule.py:671-678`). The module has no DB imports by
-design — the signed agency load is `run_import.py`'s `--agency-workbook` lane
-(above), landed as T14 item 6.
+and prints the complete proposal summary (`import/parse_agency_schedule.py:672-690`).
+The parser has no top-level DB dependency; the CLI lazily imports the canonical
+ADR-006 proposal policy at :666-670. The signed agency load is `run_import.py`'s
+`--agency-workbook` lane (above), landed as T14 item 6.
 
 ### Other entry points
 
@@ -251,30 +252,32 @@ root. Fresh git worktrees have no `.venv`, so there the scripts fail with
 a worktree-local `.venv` (§2 step 3) or run the underlying pytest command with an
 explicit interpreter instead.
 
-| Suite | Command | Expected | Status this session |
+| Suite | Command | Expected | Verification evidence |
 |-------|---------|----------|---------------------|
-| db (live stack) | `.venv/bin/python -m pytest db/tests -q` (or `scripts/db_test.sh`) | 56 passed | **RAN** — `56 passed in 4.31s` |
-| import (live stack; 78 hermetic + 31 live-DB) | `.venv/bin/python -m pytest import/tests -q` (or `scripts/import_test.sh`) | 109 passed | **RAN** — `109 passed in 6.02s` (ADR-006 seams + checklist-coverage guard grew the suite from 92) |
-| governance unit | `.venv/bin/python -m pytest tests/unit -q` | 49 passed | **RAN** — `49 passed in 0.24s` |
-| import hermetic only (no stack; same 4 files as the CI import-hermetic job) | `.venv/bin/python -m pytest import/tests/test_parse_workbook.py import/tests/test_parse_agency_schedule.py import/tests/test_propose_merges.py import/tests/test_load_agency_unit.py -q` | 78 passed | **RAN** — `78 passed in 0.15s` |
-| iOS (7 XCTest) | `SIM_DEVICE="iPhone 17 Pro" scripts/ci_local.sh` (runs db + import first, then xcodebuild) | 7/7 | **RAN in the T14 task-B worktree session** (commit e388576 evidence body); earlier baseline: `docs/HANDOFF-phase1-2026-07-02.md:16-17` and CI run 28669957605 for the Python lanes |
+| db (live stack) | `.venv/bin/python -m pytest db/tests -q` (or `scripts/db_test.sh`) | 78 passed | **Recorded full-lane evidence (2026-07-18)** — `78 passed in 56.78s` |
+| import (live stack; 93 hermetic + 33 live-DB) | `.venv/bin/python -m pytest import/tests -q` (or `scripts/import_test.sh`) | 126 passed | **Recorded full-lane evidence (2026-07-18)** — `126 passed in 33.37s` |
+| governance unit | `.venv/bin/python -m pytest tests/unit -q` | 49 passed | **Recorded full-lane evidence (2026-07-18)** — `49 passed in 0.65s` |
+| CI import-hermetic lane (no stack; five files) | `.venv/bin/python -m pytest import/tests/test_parse_workbook.py import/tests/test_parse_agency_schedule.py import/tests/test_propose_merges.py import/tests/test_load_agency_unit.py import/tests/test_profile_agency_workbook.py -q` | 80 passed | **RAN this review session** — `80 passed in 0.21s` |
+| iOS (7 XCTest) | `env -u GIT_INDEX_FILE xcodebuild -project ios/EvidenceLedger/EvidenceLedger.xcodeproj -scheme EvidenceLedger -destination 'platform=iOS Simulator,name=iPhone 17 Pro' test` | 7/7 | **Recorded direct xcodebuild evidence (2026-07-18)** — `Executed 7 tests, with 0 failures`; `** TEST SUCCEEDED **` |
 | governance smoke (all-in-one) | `.venv/bin/python scripts/ci_smoke.py` | exit 0, final line `OK` | **RAN** — HALF A OK, gates PASS, `OK`, exit 0 |
 
-(The Python RAN rows above were executed 2026-07-08 from a follow-up git
-worktree with a worktree-local `.venv` (§2 step 3 bootstrap); the iOS row is
-from the earlier T14 task-B worktree session.)
+(The DB, full-import, unit, and direct-xcodebuild rows preserve the recorded
+2026-07-18 whole-change verification evidence. Only the five-file hermetic lane
+and governance smoke were rerun for this review fix; `scripts/ci_local.sh` was
+not run in this review session.)
 
 The live-DB tests are hermetic w.r.t. the default database: each test creates
 its own scratch database, applies all `supabase/migrations/*.sql`, and drops it
 WITH (FORCE) in teardown. Four fixtures, four name prefixes — when hunting
 for scratch databases leaked by a crashed run, grep pg for ALL four:
 
-- `test_<12hex>` — db suite (fixture `db/tests/conftest.py:14-31`; name `:16`)
+- `test_<12hex>` — DB suite fixture `db` and scratch-name construction
+  (`db/tests/conftest.py:39-40`)
 - `load_<12hex>` — the 8 loader-dedup live tests (fixture
   `import/tests/test_load_staging.py:19-35`; name `:21`)
-- `import_<12hex>` — the 5 end-to-end import tests (fixture
+- `import_<12hex>` — the 6 end-to-end import tests (fixture
   `import/tests/test_import_end_to_end.py:20-31`; name `:22`)
-- `agency_<12hex>` — the 18 agency-load live tests (fixture
+- `agency_<12hex>` — the 19 agency-load live tests (fixture
   `import/tests/test_agency_load.py:30-40`; name `:31`)
 
 They need the stack up and superuser postgres/postgres on 54322 — nothing else.
@@ -297,8 +300,8 @@ Severity notes: doc-anchor drift hard-fails locally but is WARN-only under
 **This doc is outside every automatic gate.** The smoke's doc-anchor gate runs
 check_doc_claims on ARCHITECTURE.md ONLY (`scripts/ci_smoke.py:203`),
 check_arch_freshness hardcodes ARCHITECTURE.md (`scripts/check_arch_freshness.py:31`),
-and the commit-SHA WARN set is CLAUDE/AGENTS/DECISIONS/ARCHITECTURE
-(`scripts/check_doc_claims.py:1485-1490`). Nothing machine-verifies
+and the commit-SHA WARN set is DECISIONS/ARCHITECTURE
+(`scripts/check_doc_claims.py:1480-1485`). Nothing machine-verifies
 OPERATIONS.md's file:line anchors or its Last-verified footer — they rot
 silently. Whenever you edit this doc (or code it anchors into), re-verify by
 hand and bump the footer yourself:
@@ -317,24 +320,24 @@ hand and bump the footer yourself:
 SIM_DEVICE="iPhone 17 Pro" scripts/ci_local.sh
 ```
 
-Expected: db 54 passed, import 92 passed, then xcodebuild runs the 7 iOS tests
+Expected: db 78 passed, import 126 passed, then xcodebuild runs 7 iOS tests
 (`scripts/ci_local.sh:4-10`; skips iOS with a message if the project is not
-generated). Requires repo-root `.venv`, Docker/stack, Xcode. (Not run in this
-session — xcodebuild unavailable; Python lanes verified directly, see §5.)
+generated). Requires repo-root `.venv`, Docker/stack, and Xcode. The direct
+lane evidence is recorded in §5; `scripts/ci_local.sh` itself was not run in
+this review session.
 
-### Governance smoke at session start (automatic)
+### Governance smoke at session start (explicit)
 
-The SessionStart hook `.claude/hooks/session-smoke.sh` runs
-`scripts/ci_smoke.py` under a Python-enforced 180s timeout and prints a PASS/FAIL
-tail as session context. It is FAIL-OPEN (always exits 0) and SKIPS with a
-bootstrap hint when the repo-root `.venv` is missing (`.claude/hooks/session-smoke.sh:19-23`,
-`:26-44`). Manual equivalent: `.venv/bin/python scripts/ci_smoke.py`.
+Run the smoke directly at the start of each local session:
 
-Known trap: that skip message's bootstrap hint names a repo-root
-`requirements.txt` that does not exist in this repo
-(`.claude/hooks/session-smoke.sh:21`; verified `$ ls requirements.txt` → No
-such file or directory). Do not follow it — the real bootstrap is §2 step 3:
-`.venv/bin/pip install -r import/requirements.txt -r requirements-dev.txt`.
+```bash
+.venv/bin/python scripts/ci_smoke.py
+```
+
+The command prints each gate result and must end with `OK`. There is no
+automatic local enforcement; local operators are responsible for invoking the
+command before relying on repository state. CI remains the binding remote
+enforcement path (ADR-008).
 
 ### CI (GitHub Actions, `.github/workflows/ci.yml`)
 
@@ -347,11 +350,11 @@ jobs, all must pass (maiden green run: 28669957605):
 |-----|--------------|
 | smoke | `python scripts/ci_smoke.py` (fetch-depth 0 so arch-freshness can resolve a merge-base, `.github/workflows/ci.yml:53`; installs BOTH requirements files, `:64`) |
 | pytest-unit | `pytest tests/unit -q`, then `pytest tests/unit --runxfail -q` (executes strict-xfail pins; also satisfies check_no_ceremony R4 — do not remove the flag, `.github/workflows/ci.yml:94-99`), then `check_no_ceremony.py` |
-| import-hermetic | the 4 hermetic import suites only; the three live-DSN files are excluded (`.github/workflows/ci.yml:127-133`) |
-| db-tests | supabase/setup-cli@v1 pinned `2.109.0` + GITHUB_TOKEN (`.github/workflows/ci.yml:153-161`), `supabase start`, `pytest db/tests -q` — no seeded users needed (`:171-180`) |
+| import-hermetic | five hermetic suite files / 80 tests; the three live-DSN files are excluded (`.github/workflows/ci.yml:127-134`) |
+| db-tests | supabase/setup-cli@v1 pinned `2.109.0` + GITHUB_TOKEN (`.github/workflows/ci.yml:155-163`), `supabase start`, `pytest db/tests -q` — no seeded users needed (`:171-182`) |
 
 iOS is intentionally omitted (no paid macOS runner) — commented stub at
-`.github/workflows/ci.yml:182-195`; the iOS lane stays local via ci_local.sh.
+`.github/workflows/ci.yml:184-197`; the iOS lane stays local via ci_local.sh.
 
 ### Placeholder allowlist shrink discipline
 
@@ -423,8 +426,8 @@ first commit that lands the real file must self-police its stamp.
   rollback; `경고: 내부 파서가 N개 행을 드롭했습니다` = parser drop accounting
   (`import/run_import.py:387-392`); `완료: slots=… results=…` /
   `완료 (agency): placements=…` = success summaries.
-- Governance smoke prints per-gate PASS lines and a final `OK`; the SessionStart
-  hook surfaces the tail on failure (`.claude/hooks/session-smoke.sh:38-44`).
+- Governance smoke writes per-gate results directly to stdout and ends with
+  `OK` on success; failures are visible in the same command output.
 - CI: `gh run view RUN_ID` / `gh run watch`; maiden green run 28669957605.
 - Stack introspection: Supabase Studio at `http://127.0.0.1:54323`
   (`supabase/config.toml:97`); captured local email UI at 54324
@@ -484,4 +487,4 @@ first commit that lands the real file must self-police its stamp.
   `ios/EvidenceLedger/Sources/Info.plist:5-9`).
 
 ---
-*Last verified: 2026-07-08 @ 987ce61 (claude/nifty-wilson-17e35f)*
+*Last verified: 2026-07-18 — uncommitted working tree based at 2b6f3c6*

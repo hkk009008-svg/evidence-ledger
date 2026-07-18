@@ -1,12 +1,12 @@
 # ARCHITECTURE.md — evidence-ledger (증거원장)
 
-> **Truth lives here; CLAUDE.md is the process layer.**
+> **Architecture truth lives here; operating process lives in OPERATIONS.md.**
 > All load-bearing facts about this codebase — file:line references, module
-> responsibilities, invariants — are recorded in this file. When CLAUDE.md and
-> this file disagree about a fact, this file wins. Fix staleness in the same
-> commit that exposes it.
+> responsibilities, invariants — are recorded in this file. Executable gates
+> enforce the repository's binding checks. Fix staleness in the same commit
+> that exposes it.
 
-*Last verified: 2026-07-08 @ 6692131*
+*Last verified: 2026-07-18 @ 2b6f3c6*
 
 ---
 
@@ -21,8 +21,8 @@ into a server-side hash-chained evidence ledger (`trust.evidence`), clients can
 SELECT and may mutate only through two auth-stamped entry RPCs, and the
 Excel-history import pipeline turns every silently-dropped or ambiguous source
 row into a loud, evidence-bound anomaly. This tree carries the Phase-1 product
-(GO at `1b6d096`, see `DECISIONS.md:38`) plus the adopted governance kit —
-fail-closed gates, hooks, and CI (commits `fee5207`..`dd23c2b`, ADR-001).
+(GO at `1b6d096`, see `DECISIONS.md:38`) plus the retained governance kit —
+fail-closed gates and CI (commits `fee5207`..`dd23c2b`, ADR-001 and ADR-008).
 
 ---
 
@@ -45,19 +45,19 @@ Excel sources (gitignored; NEVER committed)
                                                 ▼
                      ios/EvidenceLedger — SwiftUI app (방송 / PPL tabs)
 
-  scripts/ + tests/unit/ + .github/workflows/ci.yml + .claude/hooks/ = governance harness
+  scripts/ + tests/unit/ + .github/workflows/ci.yml = governance harness
 ```
 
 **Entry point(s):**
 - `import/run_import.py` — `main` (`import/run_import.py:275`) — one-time Excel-history import CLI (parse → checklist gate → one-transaction load).
-- `import/parse_agency_schedule.py` — `main` (`import/parse_agency_schedule.py:653`) — propose-only agency-workbook CLI (no DB access).
+- `import/parse_agency_schedule.py` — `main` (`import/parse_agency_schedule.py:655`) — propose-only agency-workbook CLI (no DB access).
 - `ios/EvidenceLedger/Sources/EvidenceLedgerApp.swift:3-4` — `@main` SwiftUI app.
 - `scripts/ci_smoke.py` — `main` (`scripts/ci_smoke.py:190`) — the single smoke/gate entry (project smoke + all governance gates).
 
 **Key directories:**
 | Path | Role |
 |------|------|
-| `import/` | Python import pipeline: 2 pure parsers, 2 loaders (internal + agency), merge-checklist, reconciler, orchestrator, profiler, measurement instrument (+ `import/tests/`, 124 tests) |
+| `import/` | Python import pipeline: 2 pure parsers, 2 loaders (internal + agency), merge-checklist, reconciler, orchestrator, profiler, measurement instrument (+ `import/tests/`, 126 tests) |
 | `supabase/` | Schema source of truth: 16 migrations in `supabase/migrations/` + `supabase/config.toml` (local-stack posture pins) |
 | `db/` | `db/tests/` — 78 pytest tests against a live local stack via per-test scratch databases |
 | `ios/` | `ios/EvidenceLedger/` — XcodeGen project, SwiftUI sources, 7 XCTest model/format tests |
@@ -66,7 +66,6 @@ Excel sources (gitignored; NEVER committed)
 | `docs/` | Owner manual (`docs/MANUAL.md`), approved design spec, handoff, data-source analyses |
 | `coordination/` | Tree-collision primitives: `coordination/bin/` claim/release-lock + `coordination/presence/` active-writer signal |
 | `.github/` | `.github/workflows/ci.yml` — 4 parallel Python CI jobs (no macOS/iOS job) |
-| `.claude/` | Session hooks (`session-smoke.sh`, `guard-git-index.sh`), hookify guard rules, checked-in settings |
 | `data/` | Gitignored runtime output (report CSVs, agency CSVs); real workbooks never enter git |
 
 ---
@@ -78,11 +77,12 @@ Excel sources (gitignored; NEVER committed)
 | `parse` | `import/parse_workbook.py:76` | Pure parser, 홈쇼핑분석.xlsx → `BroadcastRow` list + drop accounting; no DB |
 | `parse` | `import/parse_agency_schedule.py:559` | Pure parser, agency 편성공유 workbook family → snapshots/collapsed/anomalies; no DB |
 | `_collapse` | `import/parse_agency_schedule.py:516` | Latest-mention-per-slot-key collapse (plan amendment `b869a83`) |
-| `entity_streams` | `import/parse_agency_schedule.py:615` | Maps agency raw vocab → channel/producer/tv_show checklist streams |
+| `entity_streams` | `import/parse_agency_schedule.py:615` | Raw compatibility stream over agency vocab; it is not owner-signable and must not produce the ADR-006 checklist |
 | `load` | `import/load_staging.py:84` | Drives the two validation RPCs; entity ensure + aliases; 2-pass PPL |
 | `entity_pairs` | `import/load_staging.py:22` | Generator of `(entity_type, raw)` pairs — the single source `_ensure_entities` (DB-write) AND the pre-write coverage guard both consume |
 | `uncovered_variants` | `import/load_staging.py:35` | Sorted `(entity_type, raw)` pairs the signed checklist does not byte-exactly cover — the coverage guard's core |
 | `agency_entity_pairs` | `import/load_agency.py:351` | Agency-lane twin of `entity_pairs`; encodes ADR-006 seam 1 (whitelisted `company_raw` only) + seam 4 (no placeholder products), so its yield-set is EXACTLY the agency write-set |
+| `propose_agency` | `import/load_agency.py:289` | Canonical ADR-006 owner-signable proposal-policy interface for the agency lane |
 | `propose` | `import/propose_merges.py:41` | Entity-merge proposals from parsed rows |
 | `read_checklist` | `import/propose_merges.py:65` | Owner-signed checklist reader; raises on any undecided row |
 | `reconcile` | `import/reconcile.py:18` | Recompute-and-diff `biz.slot_pnl` vs workbook derived cells (0.5% rel. tolerance) |
@@ -152,13 +152,13 @@ report is loud and hash-chained into `trust.evidence`.
 - **Checklist-coverage guard** — BOTH lanes reject a signed import when any `(entity_type, raw)` variant the loader would materialize is absent from the owner-signed checklist (defect confirmed on real data 2026-07-07: an uncovered variant silently became its own canonical entity at signed import). `uncovered_variants` (`import/load_staging.py:35-46`) diffs the loader's pairs against the checklist; the pairs come from the SAME generators each lane's `_ensure_entities` consumes — `entity_pairs` (`import/load_staging.py:22-32`) for the internal lane, `agency_entity_pairs` (`import/load_agency.py:351-376`) for the agency lane — so the guard can never drift from the variants actually written. The agency generator additionally encodes ADR-006 seam 1 (only whitelisted `company_raw` spellings enter the channel stream) and seam 4 (placeholder product tokens are dropped), so memo strings and placeholders the loader deliberately never writes are absent from the pair-set and never trigger a false abort. It runs AFTER `read_checklist` and BEFORE `psycopg.connect` (internal lane `import/run_import.py:304-318`; agency lane `:126-143`), so it needs no DB and cannot write. Coverage is byte-exact: a CRLF-corrupted checklist field no longer byte-matches the parser's LF-clean value and is correctly treated as uncovered (the 2026-07-07 incident). On any miss it prints the Korean `반영 차단(체크리스트 미포함)` abort listing every uncovered pair plus the `--propose-only` fix path, then `raise SystemExit(1)`. Pinned by `import/tests/test_checklist_coverage_unit.py` (13 unit tests) plus one live e2e per lane (`import/tests/test_import_end_to_end.py:208`, `import/tests/test_agency_load.py:677`).
 - **Evidence per run** — 4 rows: import_root with full scan/drop accounting + parse anomalies (`import/run_import.py:339-345`), merge_checklist (:346-347), import_report with UNCAPPED warnings + report-CSV sha256 (:373-377), reconciliation_report with all diffs + CSV sha (:378-382). `_write_report_csv` hashes the same utf-8-sig bytes it writes (:49-63); CSVs land under relative `data/reports/` inside the txn (:364-371, design comment :354-363).
 - **Loud drops (internal parser)** — `WorkbookAnomaly` kinds `missing_required_field` and `unparseable_date` (taxonomy `import/parse_workbook.py:42-59`; emits :114 and :121); a genuinely empty row is quiet by design (:106-107). `ParseOutput` carries rows_scanned/emitted/dropped + dropped_by_reason (:61-69, populated :161-166); run_import prints a per-reason Korean warning when anything dropped (`import/run_import.py:387-392`).
-- **Agency lane** — 8 anomaly kinds documented in the Anomaly docstring (`import/parse_agency_schedule.py:87-109`): year_ambiguous, unparseable_date, missing_date (:433-438 — the row's ONLY trace), column_shift_suspect (:464), noise_channel_token (:355-358; tokens at :47), non_numeric_cost (:444), sheet_unparseable (:584), same_snapshot_date_tie (:601). Collapse = latest MENTION per slot key (air_date, upper(channel), start_time) within a family, deterministic order (snapshot_date, intraday rank, physical position) (`import/parse_agency_schedule.py:506-552`); the ambiguous "latest sheet only" reading produced ~339 rows vs the correct ~765 (docstring :526-529). CLI is propose-only: writes agency_merges / agency_placements / agency_anomalies CSVs (:653-680).
+- **Agency lane** — 8 anomaly kinds documented in the Anomaly docstring (`import/parse_agency_schedule.py:87-109`): year_ambiguous, unparseable_date, missing_date (:433-438 — the row's ONLY trace), column_shift_suspect (:464), noise_channel_token (:355-358; tokens at :47), non_numeric_cost (:444), sheet_unparseable (:584), same_snapshot_date_tie (:601). Collapse = latest MENTION per slot key (air_date, upper(channel), start_time) within a family, deterministic order (snapshot_date, intraday rank, physical position) (`import/parse_agency_schedule.py:506-552`); the ambiguous "latest sheet only" reading produced ~339 rows vs the correct ~765 (docstring :526-529). CLI arguments are defined at :655-659; its canonical ADR-006 proposal policy and all three outputs run at :666-690.
 - **Loader** — writes go through the validation RPCs only (`import/load_staging.py:124` record_slot, :131-135 record_result, stage='provisional', source='excel_import'). Loud per-row rejects: weekday mismatch (:102-103), blank 홈사 channel cell (:108-110), orphan PPL allocation (:179-184). Two-pass PPL: pass 1 materializes one placement per `_placement_key` (canonical show, producer-or-None, month; :194-200), first mention wins, divergent later amounts warn loudly but are NOT stored (:163-168); pass 2 inserts every allocation independent of same-row amount, ON CONFLICT DO NOTHING (:174-190). Entity ensure + aliases with ON CONFLICT DO NOTHING (:49-81).
 - **Checklist gate** — `read_checklist` raises ValueError listing undecided rows (`import/propose_merges.py:65-77`); grouping joins variants on space-stripped equality/prefix or SequenceMatcher ratio >= 0.66 (:24-38).
 - **Agency lane (T14 item 6 build)** — second evidence source: the 루템 (our vendor) placement agency's 편성 공유 workbook. Flow mirrors the internal lane: T17 propose-only CSVs → owner-signed checklist → `import/load_agency.py` (685 LOC) one-transaction load via `run_import.py --agency-workbook` (year inferred from snapshots, no `--year`; `import/run_import.py:277-289`). Owner decisions encoded: 비용 만원×10,000 → KRW (Q1); source='agency_excel_import' + workbook sha256 in import_root evidence (Q2; CHECK extension `supabase/migrations/20260704000900_agency_source_label.sql:17-23`); PS ≠ PS MAX — distinct products via the owner alias flow, never auto-merged (Q3); package deals → ONE placement at FIRST air month, package noted (Q4). Forward-schedule semantics: a costed agency row with no matching internal slot loads its placement but SKIPS the allocation with a loud warning + evidence counter (reviewer-adjudicated design — agency data is a forward schedule, missing internal slots are expected); scope-overlap re-runs are blocked (review round 2). Cross-lane double-count guard: P&L arithmetic counts internal-lane allocations ONLY; agency sums surface as separate reconciliation columns (ADR-002, `supabase/migrations/20260704001000_source_aware_ppl_views.sql:27-94`).
 - **Reconciliation** — recomputes achievement_rate/conversion_rate/operating_profit from `biz.slot_pnl` joined on source_ref vs the workbook's derived cells, relative tolerance 0.005 (`import/reconcile.py:18-40`; skips planned rows :21-22 and rejected rows :30-31).
 
-**Public interface:** the `run_import.py` CLI (`--workbook --year --checklist --entered-by [--db-name] [--propose-only]`, `import/run_import.py:277-283`; DSN hardcoded to 127.0.0.1:54322 at :320) and the `parse_agency_schedule.py` CLI (:653-657).
+**Public interface:** the `run_import.py` CLI (`--workbook --year --checklist --entered-by [--db-name] [--propose-only]`, `import/run_import.py:277-283`; DSN hardcoded to 127.0.0.1:54322 at :320) and the `parse_agency_schedule.py` CLI (arguments `import/parse_agency_schedule.py:655-659`; canonical proposal/output behavior :666-690).
 
 **Sharp edges / known traps:**
 - Report CSVs go to CWD-relative `data/reports/` (`import/run_import.py:364`) — run from the repo root or the files scatter; after a failed run the CSVs exist with no matching evidence row (rewritten next run, comment :354-363).
@@ -168,7 +168,7 @@ report is loud and hash-chained into `trust.evidence`.
 - `import/profile_agency_workbook.py` is an earlier, LOOSER profiler (read-only JSON; its numbers back `docs/data-sources/2026-07-03-agency-schedule-analysis.md`) — do not treat its counts as the parser's collapsed counts.
 - `import/measure_manual_example.py` is the committed measurement instrument behind the `docs/MANUAL.md` §3.5 worked example (scratch DB, create → import → query slot_pnl → DROP WITH (FORCE); `import/measure_manual_example.py:51-102`).
 
-Test coverage: 124 tests — 91 hermetic (agency-parse 39 + workbook 12 + merges 3 + agency-load-unit 24 + checklist-coverage-unit 13) + 33 live-DB (e2e 6 + load_staging 8 + agency-load 19, scratch databases; `import/tests/test_import_end_to_end.py:15-31`, `import/tests/test_load_staging.py:14-35`, `import/tests/test_agency_load.py`). Verified via `$ .venv/bin/python -m pytest import/tests -q` (venv with pytest+psycopg+openpyxl, live stack up) from this worktree → `124 passed in 6.12s`.
+Test coverage: 126 tests — 93 hermetic (agency-parse 40 + workbook 12 + profiler 1 + merges 3 + agency-load-unit 24 + checklist-coverage-unit 13) + 33 live-DB (e2e 6 + load_staging 8 + agency-load 19, scratch databases; `import/tests/test_import_end_to_end.py:15-31`, `import/tests/test_load_staging.py:14-35`, `import/tests/test_agency_load.py`). Verified via `$ .venv/bin/python -m pytest import/tests -q` (venv with pytest+psycopg+openpyxl, live stack up) from this worktree → `126 passed in 33.37s`.
 
 ### §4.3 iOS client (`ios/EvidenceLedger/`)
 
@@ -193,7 +193,7 @@ Test state: 7 XCTest functions (verified via `$ grep -c 'func test' ios/Evidence
 
 ---
 
-## §5 Subsystem — Governance harness (gates, hooks, CI)
+## §5 Subsystem — Governance harness (gates and CI)
 
 **Invariant:** a relied-on green is backed by execution (never a status string),
 skeleton placeholders cannot survive silently, and this file cannot change
@@ -201,19 +201,22 @@ without a Last-verified bump.
 
 **Public interface:** `scripts/ci_smoke.py` is the single entry (exit 0 pass / 1 gate broke; `scripts/ci_smoke.py:45-48`). HALF A = hermetic project smoke `_project_smoke` (`scripts/ci_smoke.py:71`; contract in §N). HALF B = portable gates, individually invocable:
 
-- `scripts/check_doc_claims.py` — verifies file:line anchors (`check_line_anchors`, `scripts/check_doc_claims.py:968`) and commit-SHA refs; default gated doc is ARCHITECTURE.md (`scripts/check_doc_claims.py:1862`); `--fix` auto-repairs fixable drifts. In-smoke behavior: anchor drift hard-fails locally, WARN-only when CI env var is set (`scripts/ci_smoke.py:198-222`); SHA drift is always WARN (:224-237). Coverage gap: this file is the ONLY doc any automatic gate anchors-checks — the smoke call is hardcoded to it (`scripts/ci_smoke.py:203`), and OPERATIONS.md (with its own dense anchor set) is in no gate at all; re-verify it manually with `check_doc_claims.py OPERATIONS.md` after edits (see OPERATIONS.md §5).
+- `scripts/check_doc_claims.py` — verifies file:line anchors (`check_line_anchors`, `scripts/check_doc_claims.py:968`) and commit-SHA refs; default gated doc is ARCHITECTURE.md (`scripts/check_doc_claims.py:1856`); `--fix` auto-repairs fixable drifts. In-smoke behavior: anchor drift hard-fails locally, WARN-only when CI env var is set (`scripts/ci_smoke.py:198-222`); SHA drift is always WARN (:224-237). Coverage gap: this file is the ONLY doc any automatic gate anchors-checks — the smoke call is hardcoded to it (`scripts/ci_smoke.py:203`), and OPERATIONS.md (with its own dense anchor set) is in no gate at all; re-verify it manually with `check_doc_claims.py OPERATIONS.md` after edits (see OPERATIONS.md §5).
 - `scripts/check_placeholders.py` — fail-closed scan for adoption-placeholder tokens; allowlist = `scripts/placeholder_allowlist.txt` (one path per line; filling a skeleton doc means REMOVING its path from the list — file header).
 - `scripts/check_arch_freshness.py` — fails if the ARCHITECTURE.md body changed vs merge-base without a NEW valid stamp; valid = `YYYY-MM-DD @ 7-40-hex-sha` (`_VALID_STAMP_RE`, `scripts/check_arch_freshness.py:38`; pure fn `arch_freshness_violation` :45-76). Inert when the file is absent at base — the first binding commit must self-police the stamp.
 - `scripts/check_no_ceremony.py` — anti-ceremony rules R1-R6 (strict xfail pins, no invisible green, a CI workflow must run pytest --runxfail, reviewer-result rules).
 - `scripts/consume_reviewer_result.py` — reviewer-result schema validation; ci_smoke runs only its schema half, never re-running historical pytest pins (`scripts/ci_smoke.py:248-259`).
 
-**Hooks** (`.claude/settings.json`, checked in): SessionStart → `.claude/hooks/session-smoke.sh` runs ci_smoke under a Python-enforced 180s timeout, FAIL-OPEN (always exit 0; skips with a message when the repo-root venv is missing — `.claude/hooks/session-smoke.sh:18-22`, :29-32, :45). KNOWN TRAP: the skip message's bootstrap hint names a repo-root `requirements.txt` that does not exist (`.claude/hooks/session-smoke.sh:21`; verified `$ ls requirements.txt` → No such file or directory) — the real install is `-r import/requirements.txt -r requirements-dev.txt` (OPERATIONS.md §2). PreToolUse(Bash) → `.claude/hooks/guard-git-index.sh`, inert unless GIT_INDEX_FILE is set (`.claude/hooks/guard-git-index.sh:16`), then blocks git index-mutators and pytest invocations lacking the `env -u GIT_INDEX_FILE` prefix. Six hookify guard rules live at `.claude/hookify.block-force-push.local.md`, `.claude/hookify.block-git-add-all.local.md`, `.claude/hookify.warn-git-push.local.md`, `.claude/hookify.warn-no-verify.local.md`, `.claude/hookify.warn-pytest-without-venv.local.md`, `.claude/hookify.warn-state-asserting-write.local.md`.
+**Local startup:** Run `.venv/bin/python scripts/ci_smoke.py` explicitly and
+require the final `OK` before relying on repository state. No runtime-specific
+local hook invokes it automatically; ADR-008 records that tradeoff. CI remains
+the binding remote enforcement path.
 
 **CI** (`.github/workflows/ci.yml`) — 4 parallel jobs, all required; maiden run green as GitHub Actions run 28669957605 (verified via `$ gh run view 28669957605` → all 4 jobs pass):
 - smoke (`.github/workflows/ci.yml:43`) — fetch-depth 0 (arch-freshness needs a merge-base), then `python scripts/ci_smoke.py` (:67).
 - pytest-unit (:69) — `tests/unit` (49 tests), then `pytest tests/unit --runxfail` (:99, satisfies no-ceremony R4), then check_no_ceremony (:102).
-- import-hermetic (:104) — the 3 hermetic import suites only (live-DSN files excluded).
-- db-tests (:134, timeout 25m) — supabase/setup-cli pinned 2.109.0 with GITHUB_TOKEN (:153; unauthenticated "latest" was rate-limited on the maiden run), `supabase start` (:169), `pytest db/tests` (:180) — needs no seeded users.
+- import-hermetic (:104) — five hermetic suite files, 80 tests (`.github/workflows/ci.yml:127-134`; live-DSN files excluded).
+- db-tests (:136, timeout 25m) — supabase/setup-cli pinned 2.109.0 with GITHUB_TOKEN (:155-163; unauthenticated "latest" was rate-limited on the maiden run), `supabase start` (:171), `pytest db/tests` (:182) — needs no seeded users.
 - iOS is intentionally omitted (no paid macOS runner; commented stub at the bottom of the file).
 
 **Sharp edges / known traps:**
@@ -323,16 +326,17 @@ Auth posture is triple-pinned: `db/tests/test_auth_posture.py:53` (password logi
 ## §10 Performance & Scaling Notes
 
 - No measured throughput, memory, or latency limits are recorded yet — nothing
-  in this repo backs a GO/NO-GO on a performance number. Per R-MEASURE, any
-  future number recorded here must come from a committed instrument plus a
-  persisted artifact.
+  in this repo backs a GO/NO-GO on a performance number. Any performance number
+  used for GO/NO-GO must come from a committed instrument plus a persisted
+  artifact.
 - The one committed measurement instrument is `import/measure_manual_example.py`
   (reproduces the `docs/MANUAL.md` §3.5 worked example on a scratch DB).
 - Structural note (not a measurement): PostgREST responses are capped at
   max_rows = 1000 (`supabase/config.toml:18`), so iOS list views hit a hard
   ceiling there before any performance cliff.
-- Suite wall-times observed this session (informational, not thresholds):
-  db 78 tests ≈ 5.1s, import 124 ≈ 6.1s, unit 49 ≈ 0.3s.
+- Suite wall-times observed in recorded verification sessions (informational,
+  not thresholds):
+  db 78 tests ≈ 5.1s, import 126 ≈ 33.4s, unit 49 ≈ 0.3s.
 
 ---
 
@@ -341,7 +345,8 @@ Auth posture is triple-pinned: `db/tests/test_auth_posture.py:53` (password logi
 Full ADR log: [DECISIONS.md](DECISIONS.md)
 
 Load-bearing ADRs for this codebase:
-- **ADR-001** — Adopt governance bundle, Option B partial bind (`DECISIONS.md:33`): gates + hooks + collision primitives + truth-doc skeletons adopted; seat/mailbox/coordinator machinery SKIPPED (single controller + subagents + independent Codex verification, not four seats). Constraints it imposes: fresh ADR log starting here; no macOS CI job; PROGRAM-MANUAL not copied.
+- **ADR-001** — Adopt governance bundle, Option B partial bind (`DECISIONS.md:33`): historical adoption record. ADR-008 supersedes its Claude-specific process surfaces; the retained scope is gates, CI, collision primitives, and truth documentation. Its other constraints remain: fresh ADR log starting here; no macOS CI job; PROGRAM-MANUAL not copied.
+- **ADR-008** — Retire Claude-specific process surfaces; retain executable governance: local startup is the explicit smoke command, CI remains binding remote enforcement, and the single-controller collision primitives remain live.
 - **ADR-002** — Agency-lane allocations never enter P&L arithmetic (`DECISIONS.md:92`): P&L views count internal-lane allocations only; agency-lane sums ride as reconciliation columns (agency_ppl_allocated / agency_alloc_total) — dual-loading both evidence sources can never double-subtract PPL cost (migration `20260704001000_source_aware_ppl_views.sql`).
 - **Origin-repo provenance** — ADR-numbered comments inside the copied gate scripts (ADR-002 in check_placeholders.py, ADR-003 in check_arch_freshness.py, ADR-027 in ci.yml) refer to the ORIGIN repo's log — `hkk009008-svg/governance-os` — not to this file (`DECISIONS.md:61-66`).
 
@@ -368,9 +373,10 @@ the code:
 
 **Co-evolution contract:** a new smoke invariant lands as ONE commit that adds
 BOTH the assertion in `_project_smoke` AND its row here. Never let this table
-drift from the script — the doc-claims gate verifies the anchors, and R-START
-runs the script itself at session start.
+drift from the script — the doc-claims gate verifies the anchors, and the
+explicit session-start rule runs the smoke script before repository state is
+relied upon.
 
 ---
 
-*Last verified: 2026-07-08 @ 6692131*
+*Last verified: 2026-07-18 @ 2b6f3c6*

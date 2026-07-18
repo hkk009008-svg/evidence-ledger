@@ -132,8 +132,11 @@ def profile(path):
             if (d and kind == "datetime" and wd_s in WD
                     and "->" not in wd_s and "=>" not in wd_s):
                 if d.weekday() != WD[wd_s]:
-                    corr = d.replace(year=d.year + 1)
-                    if corr.weekday() == WD[wd_s]:
+                    try:
+                        corr = d.replace(year=d.year + 1)
+                    except ValueError:
+                        corr = None
+                    if corr is not None and corr.weekday() == WD[wd_s]:
                         year_bugs.append([name, row[0].row, str(d), wd_s, str(corr)])
                         d = corr
                         n_yearbug += 1
