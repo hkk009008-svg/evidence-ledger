@@ -234,6 +234,7 @@ def _seed_package(
     extra_constraint_value: str = "pass",
     ppl_scenarios: tuple[str, str, str] = ("30000", "40000", "50000"),
     no_ppl_scenarios: tuple[str, str, str] = ("15000", "20000", "25000"),
+    missing_ppl_scenario_index: int | None = None,
     suffix: str = "default",
 ) -> dict:
     seeded = _seed_state(
@@ -303,6 +304,8 @@ def _seed_package(
     rule_id = seeded.formula["formula_rule_ids"][0]
     baselines = []
     for index, option in enumerate(ppl):
+        if index == missing_ppl_scenario_index:
+            continue
         baselines.append({
             "client_ref": f"baseline_ppl_{index + 1}",
             "hs_offer_revision_id": hs_offers[0]["hs_offer_revision_id"],
@@ -446,6 +449,46 @@ def test_cross_vendor_ppl_links_generate_independent_joint_candidates(db):
         for row in rows if row["ppl_mode"] == "ppl"
     } == {item["offer_revision_id"] for item in fixture["ppl"]}
     assert sealed["candidate_count"] == 3
+
+
+def test_missing_package_scenario_excludes_only_that_candidate(db):
+    fixture = _seed_package(
+        db,
+        hs_count=2,
+        ppl_count=2,
+        missing_ppl_scenario_index=1,
+        suffix="missing_scenario",
+    )
+    sealed = _seal(db, fixture)
+    rows = _evaluations(db, sealed["evaluation_batch_id"])
+
+    assert sealed["candidate_count"] == 3
+    assert len(rows) == 3
+    assert {
+        row["hs_offer_revision_id"]
+        for row in rows if row["ppl_mode"] == "no_ppl"
+    } == {item["hs_offer_revision_id"] for item in fixture["hs"]}
+    assert {
+        row["ppl_offer_revision_id"]
+        for row in rows if row["ppl_mode"] == "ppl"
+    } == {fixture["ppl"][0]["offer_revision_id"]}
+
+    reset(db)
+    snapshot = db.execute(
+        "select input_snapshot from decision.selling_package_evaluation_batches "
+        "where id=%s",
+        (sealed["evaluation_batch_id"],),
+    ).fetchone()[0]
+    assert snapshot["excluded_candidates"] == [{
+        "hs_offer_revision_id": fixture["hs"][0]["hs_offer_revision_id"],
+        "ppl_mode": "ppl",
+        "ppl_offer_revision_id": fixture["ppl"][1]["offer_revision_id"],
+        "missing_fields": [{
+            "code": "missing_package_scenario",
+            "path": "/scenarios",
+            "scope_id": fixture["ppl"][1]["offer_revision_id"],
+        }],
+    }]
 
 
 def test_withdrawn_expired_stale_and_out_of_window_revisions_are_excluded(db):

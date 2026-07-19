@@ -615,13 +615,8 @@ begin
        where pd.id=any(c.ppl_deliverable_ids)
     ) d on c.ppl_mode='ppl';
 
-  select count(*) into v_count from pg_temp.package_candidates;
-  if exists(select 1 from pg_temp.package_candidates
-             where scenario_baseline_id is null) then
-    perform app.sp_raise_error(
-      'PPL_SCOPE_MISMATCH','현재 패키지 후보의 시나리오 기준선이 없습니다.',
-      '/body/selling_case_revision_id');
-  end if;
+  select count(*) into v_count from pg_temp.package_candidates
+   where scenario_baseline_id is not null;
   select jsonb_build_object(
     'candidates',coalesce(jsonb_agg(jsonb_build_object(
       'hs_offer_revision_id',q.hs_offer_revision_id,
@@ -629,12 +624,25 @@ begin
       'ppl_offer_revision_id',q.ppl_offer_revision_id,
       'scenario_baseline_id',q.scenario_baseline_id)
       order by q.ppl_mode,q.hs_offer_revision_id,
-               coalesce(q.ppl_offer_revision_id,0)),'[]'::jsonb),
+               coalesce(q.ppl_offer_revision_id,0)) filter(
+                 where q.scenario_baseline_id is not null),'[]'::jsonb),
     'formula_version_id',active.formula_version_id,
     'policy_activation_id',active.id,
     'risk_policy_id',active.risk_policy_id,
     'scenario_set_id',v_scenario_set,
-    'selling_case_revision_id',v_case_revision)
+    'selling_case_revision_id',v_case_revision)||
+    case when count(*) filter(where q.scenario_baseline_id is null)>0 then
+      jsonb_build_object('excluded_candidates',jsonb_agg(jsonb_build_object(
+        'hs_offer_revision_id',q.hs_offer_revision_id,
+        'ppl_mode',q.ppl_mode,
+        'ppl_offer_revision_id',q.ppl_offer_revision_id,
+        'missing_fields',jsonb_build_array(jsonb_build_object(
+          'code','missing_package_scenario','path','/scenarios','scope_id',
+          coalesce(q.ppl_offer_revision_id,q.hs_offer_revision_id))))
+        order by q.ppl_mode,q.hs_offer_revision_id,
+                 coalesce(q.ppl_offer_revision_id,0)) filter(
+                   where q.scenario_baseline_id is null))
+    else '{}'::jsonb end
     into v_snapshot from pg_temp.package_candidates q;
   v_snapshot_sha:=encode(
     public.digest(convert_to(v_snapshot::text,'UTF8'),'sha256'),'hex');
@@ -674,6 +682,7 @@ begin
   ) on commit drop;
 
   for v_candidate in select * from pg_temp.package_candidates
+           where scenario_baseline_id is not null
            order by ppl_mode,hs_offer_revision_id,coalesce(ppl_offer_revision_id,0)
   loop
     v_required_contribution:=null; v_quote_ceiling:=null;
