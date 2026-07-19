@@ -8,6 +8,7 @@ import pytest
 
 from test_ppl_decision_policy import OWNER2
 from test_ppl_offer_api_contract import OWNER, add_member, auth, command, reset
+from test_ppl_offer_evaluation import _create_private_composite_policy
 from test_selling_package_evaluation import _rpc, _seal, _seed_package
 
 
@@ -73,8 +74,12 @@ def _page(**values) -> dict:
     return {"schema_version": 1, "limit": 50, "after": None, **values}
 
 
-def _sealed_fixture(db, *, suffix: str = "api", hs_count: int = 2):
-    fixture = _seed_package(db, hs_count=hs_count, suffix=suffix)
+def _sealed_fixture(
+    db, *, policy: tuple[dict, dict, dict], suffix: str = "api", hs_count: int = 2
+):
+    fixture = _seed_package(
+        db, policy=policy, hs_count=hs_count, suffix=suffix
+    )
     sealed = _seal(db, fixture)
     return fixture, sealed
 
@@ -119,7 +124,10 @@ def test_capabilities_are_exact_for_owner_viewer_and_nonmember(db):
 
 
 def test_command_recovery_is_closed_lock_protected_and_actor_scoped(db):
-    fixture, sealed = _sealed_fixture(db, suffix="recovery", hs_count=1)
+    policy = _create_private_composite_policy(db)
+    fixture, sealed = _sealed_fixture(
+        db, policy=policy, suffix="recovery", hs_count=1
+    )
     reset(db)
     request_id, stored = db.execute(
         "select request_id,success_envelope from app.command_receipts "
@@ -164,7 +172,8 @@ def test_command_recovery_is_closed_lock_protected_and_actor_scoped(db):
 
 
 def test_product_case_and_hs_cards_have_fixed_shapes_and_bound_cursors(db):
-    fixture, _ = _sealed_fixture(db, suffix="cards")
+    policy = _create_private_composite_policy(db)
+    fixture, _ = _sealed_fixture(db, policy=policy, suffix="cards")
     case_revision = fixture["case"]["selling_case_revision_id"]
     reset(db)
     product_id, product_name = db.execute(
@@ -236,7 +245,10 @@ def test_product_case_and_hs_cards_have_fixed_shapes_and_bound_cursors(db):
 
 
 def test_requirements_recommendation_and_evidence_share_exact_identity(db):
-    fixture, sealed = _sealed_fixture(db, suffix="read_identity")
+    policy = _create_private_composite_policy(db)
+    fixture, sealed = _sealed_fixture(
+        db, policy=policy, suffix="read_identity"
+    )
     case_revision = fixture["case"]["selling_case_revision_id"]
     requirements = _read(db, "get_selling_package_scenario_requirements", _page(
         selling_case_revision_id=case_revision,
@@ -385,7 +397,10 @@ def test_every_request_read_rejects_extra_keys_before_data_access(db, name, payl
 
 
 def test_revision_history_is_normalized_for_all_six_kinds(db):
-    fixture, sealed = _sealed_fixture(db, suffix="history", hs_count=1)
+    policy = _create_private_composite_policy(db)
+    fixture, sealed = _sealed_fixture(
+        db, policy=policy, suffix="history", hs_count=1
+    )
     reset(db)
     winner_id = db.execute(
         "select winner_package_evaluation_id "

@@ -511,6 +511,9 @@ declare v_case bigint; v_case_revision bigint; active record;
         v_effective_downside_cap numeric; v_choice_exceeded boolean;
         v_month_exceeded boolean; v_experimental_exceeded boolean;
         v_downside_exceeded boolean; v_quote_exceeded boolean;
+        v_needs_info_required boolean; v_hard_skip_required boolean;
+        v_buy_eligible boolean; v_test_eligible boolean;
+        v_negotiate_eligible boolean; v_experimental_allowed boolean;
         v_evidence_grade text;
 begin
   perform app.ppl_reference_snapshot_lock();
@@ -818,9 +821,15 @@ begin
         v_choice_spend:=0; v_month_spend:=0; v_experimental_spend:=0;
         v_effective_choice_cap:=v_policy.choice_set_budget_amount;
         v_effective_downside_cap:=v_policy.downside_limit_amount;
-        if v_candidate.ppl_choice_set_revision_id is not null then
+        v_choice:=null;
+        v_experimental_allowed:=false;
+        if v_candidate.ppl_mode='ppl' then
           select * into v_choice from biz.ppl_choice_set_revisions
            where id=v_candidate.ppl_choice_set_revision_id;
+          if v_choice.id is null then perform app.sp_raise_error(
+            'PPL_SCOPE_MISMATCH','연결된 PPL 선택 개정이 없습니다.',
+            '/selling_package/ppl_choice_set_revision_id'); end if;
+          v_experimental_allowed:=v_choice.experimental_allowed;
           select min(cap) into v_effective_choice_cap from unnest(array[
             v_choice.choice_set_budget_amount,
             v_policy.choice_set_budget_amount]) cap where cap is not null;
@@ -855,7 +864,25 @@ begin
         if not v_policy.manual_buy_allowed then v_reasons:=array_append(
           v_reasons,'manual_buy_disabled'); end if;
         v_reasons:=array_append(v_reasons,'calculation_available');
+        v_needs_info_required:=v_hard_unknown or
+          jsonb_array_length(v_missing)>0;
+        v_hard_skip_required:=v_hard_fail or v_choice_exceeded or
+          v_month_exceeded or v_downside_exceeded;
+        v_buy_eligible:=not v_needs_info_required and not v_hard_skip_required and
+          v_policy.manual_buy_allowed and not coalesce(v_rate>v_quote_ceiling,true);
+        v_test_eligible:=not v_needs_info_required and not v_hard_skip_required and
+          v_policy.pilot_booking_allowed and v_experimental_allowed and
+          v_policy.experimental_budget_amount is not null and
+          not v_experimental_exceeded;
+        v_negotiate_eligible:=not v_needs_info_required and
+          not v_hard_skip_required and v_quote_ceiling is not null and
+          v_quote_ceiling>0 and not v_buy_eligible;
         v_facts:=jsonb_build_object(
+          'needs_info_required',v_needs_info_required,
+          'hard_skip_required',v_hard_skip_required,
+          'buy_eligible',v_buy_eligible,'test_eligible',v_test_eligible,
+          'negotiate_eligible',v_negotiate_eligible,
+          'experimental_allowed',v_experimental_allowed,'always',true,
           'calculation_available',true,
           'hard_constraint_failed',false,'hard_constraint_unknown',false,
           'missing_critical_term',false,'offer_expired',false,
@@ -882,19 +909,15 @@ begin
           'quoted_base_amount',v_rate,
           'scenario_based_quote_ceiling',v_quote_ceiling);
         v_action:=decision._ppl_select_action(active.risk_policy_id,v_facts);
-        if v_action='BUY' and (not v_policy.manual_buy_allowed or
-             v_choice_exceeded or v_month_exceeded or v_downside_exceeded) then
+        if v_action='BUY' and not v_buy_eligible then
           perform app.sp_raise_error(
             'PPL_POLICY_INACTIVE','BUY 규칙이 고정 안전 조건과 충돌합니다.',null);
         end if;
-        if v_action='TEST' and (not v_policy.pilot_booking_allowed or
-             v_policy.experimental_budget_amount is null or
-             v_choice_exceeded or v_month_exceeded or
-             v_experimental_exceeded or v_downside_exceeded) then
+        if v_action='TEST' and not v_test_eligible then
           perform app.sp_raise_error(
             'PPL_POLICY_INACTIVE','TEST 규칙이 고정 안전 조건과 충돌합니다.',null);
         end if;
-        if v_action='NEGOTIATE' and v_quote_ceiling<=0 then
+        if v_action='NEGOTIATE' and not v_negotiate_eligible then
           perform app.sp_raise_error(
             'PPL_POLICY_INACTIVE','NEGOTIATE에는 양수 견적 상한이 필요합니다.',null);
         end if;

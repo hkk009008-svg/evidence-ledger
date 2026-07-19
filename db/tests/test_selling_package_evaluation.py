@@ -16,6 +16,7 @@ from test_ppl_offer_evaluation import (
     EngineCase,
     FIXED_CONSTRAINTS,
     GATE_B_CASES,
+    _create_private_composite_policy,
     _seed_state,
 )
 
@@ -235,6 +236,8 @@ def _seed_package(
     ppl_scenarios: tuple[str, str, str] = ("30000", "40000", "50000"),
     no_ppl_scenarios: tuple[str, str, str] = ("15000", "20000", "25000"),
     missing_ppl_scenario_index: int | None = None,
+    policy: tuple[dict, dict, dict] | None = None,
+    experimental_allowed: bool = True,
     suffix: str = "default",
 ) -> dict:
     seeded = _seed_state(
@@ -242,6 +245,8 @@ def _seed_package(
         owner_ids=(OWNER, OWNER2),
         case=engine_case or _active_case(action),
         suffix=f"package_{suffix}",
+        policy=policy,
+        experimental_allowed=experimental_allowed,
     )
     reset(db)
     product_id, channel_id, show_id = db.execute(
@@ -421,9 +426,60 @@ def test_policy_inactive_creates_no_package_batch(db):
     ).fetchone()[0] == 0
 
 
-def test_each_current_hs_offer_gets_exactly_one_no_ppl_candidate(db):
+def test_package_test_requires_explicit_experimental_choice(db):
+    policy = _create_private_composite_policy(db)
+    disabled_fixture = _seed_package(
+        db,
+        policy=policy,
+        experimental_allowed=False,
+        suffix="experimental_disabled",
+    )
+    enabled_fixture = _seed_package(
+        db,
+        policy=policy,
+        experimental_allowed=True,
+        suffix="experimental_enabled",
+    )
+    disabled_sealed = _seal(db, disabled_fixture)
+    enabled_sealed = _seal(db, enabled_fixture)
+
+    disabled = next(
+        row for row in _evaluations(
+            db, disabled_sealed["evaluation_batch_id"]
+        ) if row["ppl_mode"] == "ppl"
+    )
+    enabled = next(
+        row for row in _evaluations(
+            db, enabled_sealed["evaluation_batch_id"]
+        ) if row["ppl_mode"] == "ppl"
+    )
+
+    assert disabled["manual_policy_action"] != "TEST"
+    assert enabled["manual_policy_action"] == "TEST"
+
+
+def test_no_ppl_candidate_is_never_test_eligible(db):
+    policy = _create_private_composite_policy(db)
     fixture = _seed_package(
         db,
+        policy=policy,
+        experimental_allowed=True,
+        suffix="no_ppl_experimental",
+    )
+    no_ppl = next(
+        row for row in _evaluations(
+            db, _seal(db, fixture)["evaluation_batch_id"]
+        ) if row["ppl_mode"] == "no_ppl"
+    )
+
+    assert no_ppl["manual_policy_action"] != "TEST"
+
+
+def test_each_current_hs_offer_gets_exactly_one_no_ppl_candidate(db):
+    policy = _create_private_composite_policy(db)
+    fixture = _seed_package(
+        db,
+        policy=policy,
         hs_count=2,
         ppl_scenarios=("10000", "11000", "12000"),
         no_ppl_scenarios=("60000", "70000", "80000"),
@@ -441,7 +497,10 @@ def test_each_current_hs_offer_gets_exactly_one_no_ppl_candidate(db):
 
 
 def test_cross_vendor_ppl_links_generate_independent_joint_candidates(db):
-    fixture = _seed_package(db, ppl_count=2, suffix="cross_vendor")
+    policy = _create_private_composite_policy(db)
+    fixture = _seed_package(
+        db, policy=policy, ppl_count=2, suffix="cross_vendor"
+    )
     sealed = _seal(db, fixture)
     rows = _evaluations(db, sealed["evaluation_batch_id"])
     assert {
@@ -452,8 +511,10 @@ def test_cross_vendor_ppl_links_generate_independent_joint_candidates(db):
 
 
 def test_missing_package_scenario_excludes_only_that_candidate(db):
+    policy = _create_private_composite_policy(db)
     fixture = _seed_package(
         db,
+        policy=policy,
         hs_count=2,
         ppl_count=2,
         missing_ppl_scenario_index=1,
@@ -492,7 +553,8 @@ def test_missing_package_scenario_excludes_only_that_candidate(db):
 
 
 def test_withdrawn_expired_stale_and_out_of_window_revisions_are_excluded(db):
-    fixture = _seed_package(db, suffix="stale")
+    policy = _create_private_composite_policy(db)
+    fixture = _seed_package(db, policy=policy, suffix="stale")
     old = fixture["ppl"][0]["offer_revision_id"]
     reset(db)
     option = db.execute(
@@ -535,8 +597,10 @@ def test_hard_fail_precedes_economics_and_unknown_yields_needs_info(db):
         name="package_hard_fail",
         offer_patch={"constraint_facts": fail_constraints},
     )
+    policy = _create_private_composite_policy(db)
     fixture = _seed_package(
         db,
+        policy=policy,
         engine_case=case,
         ppl_count=2,
         extra_constraint_value="unknown",
@@ -557,18 +621,23 @@ def test_hard_fail_precedes_economics_and_unknown_yields_needs_info(db):
 
 
 def test_joint_calculation_binds_hs_and_ppl_costs_once(db):
-    fixture = _seed_package(db, suffix="joint_math")
+    policy = _create_private_composite_policy(db)
+    fixture = _seed_package(db, policy=policy, suffix="joint_math")
     sealed = _seal(db, fixture)
+    rows = _evaluations(db, sealed["evaluation_batch_id"])
     ppl = next(
-        item for item in _evaluations(db, sealed["evaluation_batch_id"])
-        if item["ppl_mode"] == "ppl"
+        item for item in rows if item["ppl_mode"] == "ppl"
     )
     assert (
         ppl["hs_commission_amount"], ppl["hs_fixed_fee"],
         ppl["ppl_all_in_cost"], ppl["total_committed_cost"],
         ppl["base_contribution"], ppl["base_profit"],
     ) == tuple(map(Decimal, ("400", "100", "1000", "1500", "4000", "2500")))
-    assert ppl["winner"] is True
+    assert ppl["manual_policy_action"] == "TEST"
+    assert ppl["winner"] is False
+    winner, = (item for item in rows if item["winner"])
+    assert winner["ppl_mode"] == "no_ppl"
+    assert winner["manual_policy_action"] == "NEGOTIATE"
 
 
 def test_null_economic_operand_yields_needs_info_not_partial_rank(db):
@@ -582,7 +651,10 @@ def test_null_economic_operand_yields_needs_info_not_partial_rank(db):
 
 
 def test_rank_and_winner_use_persisted_deterministic_tie_break(db):
-    fixture = _seed_package(db, hs_count=2, suffix="tie_break")
+    policy = _create_private_composite_policy(db)
+    fixture = _seed_package(
+        db, policy=policy, hs_count=2, suffix="tie_break"
+    )
     sealed = _seal(db, fixture)
     rows = _evaluations(db, sealed["evaluation_batch_id"])
     assert [row["rank"] for row in rows] == list(range(1, len(rows) + 1))
@@ -607,7 +679,8 @@ def test_rank_and_winner_use_persisted_deterministic_tie_break(db):
 
 
 def test_package_owner_decision_records_intent_without_booking_or_spend(db):
-    fixture = _seed_package(db, suffix="intent")
+    policy = _create_private_composite_policy(db)
+    fixture = _seed_package(db, policy=policy, suffix="intent")
     sealed = _seal(db, fixture)
     reset(db)
     before = db.execute(
@@ -649,7 +722,8 @@ def test_no_actionable_candidate_persists_null_winner(db):
 
 
 def test_probability_and_quantile_outputs_are_absent(db):
-    fixture = _seed_package(db, suffix="no_probability")
+    policy = _create_private_composite_policy(db)
+    fixture = _seed_package(db, policy=policy, suffix="no_probability")
     sealed = _seal(db, fixture)
     reset(db)
     columns = {
@@ -672,7 +746,8 @@ def test_probability_and_quantile_outputs_are_absent(db):
 
 
 def test_future_revision_does_not_change_old_sealed_batch(db):
-    fixture = _seed_package(db, suffix="future")
+    policy = _create_private_composite_policy(db)
+    fixture = _seed_package(db, policy=policy, suffix="future")
     sealed = _seal(db, fixture)
     reset(db)
     before = db.execute(
