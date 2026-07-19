@@ -359,6 +359,7 @@ declare case_revision bigint; prior_id bigint; formula_id bigint;
         baseline jsonb; value_row jsonb; baseline_id bigint;
         baseline_map jsonb:='{}'::jsonb; candidate_count integer;
 begin
+  perform app.ppl_reference_snapshot_lock();
   case_revision:=app.ppl_int64(b,'selling_case_revision_id','/body',false);
   prior_id:=app.ppl_int64(b,'prior_scenario_set_id','/body',true);
   formula_id:=app.ppl_int64(b,'formula_version_id','/body',false);
@@ -512,6 +513,7 @@ declare v_case bigint; v_case_revision bigint; active record;
         v_downside_exceeded boolean; v_quote_exceeded boolean;
         v_evidence_grade text;
 begin
+  perform app.ppl_reference_snapshot_lock();
   perform app.ppl_assert_keys(
     b,array['selling_case_id','selling_case_revision_id'],'/body');
   v_case:=app.ppl_int64(b,'selling_case_id','/body',false);
@@ -1004,6 +1006,7 @@ set search_path=decision,biz,app,pg_catalog,pg_temp as $$
 declare v_case bigint; v_revision bigint; v_batch bigint; v_eval bigint;
         v_id bigint;
 begin
+  perform app.ppl_reference_snapshot_lock();
   v_case:=app.ppl_int64(b,'selling_case_id','/body',false);
   v_revision:=app.ppl_int64(b,'selling_case_revision_id','/body',false);
   v_batch:=app.ppl_int64(b,'evaluation_batch_id','/body',false);

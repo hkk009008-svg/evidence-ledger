@@ -510,6 +510,7 @@ create function biz._record_selling_case_revision(
 set search_path=biz,app,pg_catalog,pg_temp as $$
 declare v_case bigint; v_parent bigint; v_revision bigint; v_no integer;
 begin
+  perform app.ppl_reference_snapshot_lock();
   if p_create then
     if p_expected_head_id is not null then perform app.sp_raise_error(
       'PPL_STALE_HEAD','새 기록에는 최신 ID가 없어야 합니다.','/expected_head_id');
@@ -567,6 +568,7 @@ set search_path=biz,app,pg_catalog,pg_temp as $$
 declare v_case bigint; v_case_revision bigint; v_offer bigint;
         v_parent bigint; v_revision bigint; v_no integer; v_mode text;
 begin
+  perform app.ppl_reference_snapshot_lock();
   v_case:=app.ppl_int64(p_body,'selling_case_id','/body',false);
   perform 1 from biz.selling_cases where id=v_case for update;
   if not found then perform app.sp_raise_error(
@@ -648,6 +650,7 @@ declare v_case_revision bigint; v_case bigint; v_product bigint;
         v_hs_start timestamptz; v_hs_end timestamptz;
         v_link_count integer:=0; v_no_ppl_count integer;
 begin
+  perform app.ppl_reference_snapshot_lock();
   v_case_revision:=app.ppl_int64(
     p_body,'selling_case_revision_id','/body',false);
   select c.id,c.product_id into v_case,v_product
