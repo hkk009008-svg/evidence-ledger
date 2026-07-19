@@ -18,7 +18,8 @@ from test_ppl_offer_api_contract import (
     _wait_for_advisory_wait, add_member, auth, command, reset,
 )
 from test_ppl_offer_evaluation import (
-    GATE_B_CASES, SeededOffer, _data, _needs_info_case, _rpc, _seed_state,
+    GATE_B_CASES, SUPPORTED_PACKAGE_ALLOCATION_MODE, SeededOffer, _data,
+    _needs_info_case, _rpc, _seed_state,
 )
 from test_ppl_offer_domain import (
     _mask_sql_noncode, _participating_relations,
@@ -161,6 +162,7 @@ def test_public_seal_waits_for_preexisting_writer_and_uses_post_lock_cutoff(db):
     seeded = _seed_state(
         db, owner_ids=(OWNER, OWNER2), case=_needs_info_case("seal_barrier"),
         suffix="seal_barrier",
+        formula_allocation_mode=SUPPORTED_PACKAGE_ALLOCATION_MODE,
     )
     reset(db)
     writer_ready = threading.Event()
@@ -377,6 +379,7 @@ def build_cutoff_fixture(db) -> CutoffFixture:
     )
     seeded = _seed_state(
         db, owner_ids=(OWNER, OWNER2), case=cutoff_case, suffix="cutoff",
+        formula_allocation_mode=SUPPORTED_PACKAGE_ALLOCATION_MODE,
     )
     reset(db)
     vendor_id, vendor_revision_id = db.execute(
@@ -1143,6 +1146,7 @@ def test_comparison_and_history_staleness_are_frozen_at_cursor_snapshot(db):
     seeded = _seed_state(
         db, owner_ids=(OWNER, OWNER2), case=case,
         suffix="read_stale_pages",
+        formula_allocation_mode=SUPPORTED_PACKAGE_ALLOCATION_MODE,
     )
     sealed = _rpc(db, "seal_ppl_offer_evaluation", seeded.seal_command)["data"]
     assert sealed["items"][0]["scenario_set_id"] is not None

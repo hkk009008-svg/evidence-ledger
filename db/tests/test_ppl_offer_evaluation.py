@@ -35,6 +35,27 @@ FIXED_CONSTRAINTS = (
     "outcome_measurable",
 )
 
+SUPPORTED_PACKAGE_ALLOCATION_MODE = (
+    "campaign_level_action_no_target_break_even"
+)
+
+PRIVATE_ACTION_TABLE = (
+    {"precedence": 1, "condition_code": "needs_info_required",
+     "comparison": "is_true", "threshold_source": None,
+     "action": "NEEDS_INFO"},
+    {"precedence": 2, "condition_code": "hard_skip_required",
+     "comparison": "is_true", "threshold_source": None, "action": "SKIP"},
+    {"precedence": 3, "condition_code": "buy_eligible",
+     "comparison": "is_true", "threshold_source": None, "action": "BUY"},
+    {"precedence": 4, "condition_code": "test_eligible",
+     "comparison": "is_true", "threshold_source": None, "action": "TEST"},
+    {"precedence": 5, "condition_code": "negotiate_eligible",
+     "comparison": "is_true", "threshold_source": None,
+     "action": "NEGOTIATE"},
+    {"precedence": 6, "condition_code": "always",
+     "comparison": "is_true", "threshold_source": None, "action": "SKIP"},
+)
+
 
 @dataclasses.dataclass(frozen=True)
 class EngineCase:
@@ -213,6 +234,8 @@ def _seed_state(
         target_weights: tuple[str | None, ...] | None = None,
         target_commission_models: tuple[str, ...] | None = None,
         baseline_rule_indexes: tuple[int, ...] | None = None,
+        formula_allocation_mode: str | None = None,
+        experimental_allowed: bool = True,
         record_scenario: bool = True) -> SeededOffer:
     suffix = _suffix(suffix)
     assert target_count in (1, 2)
@@ -227,6 +250,11 @@ def _seed_state(
     assert all(index >= 0 for index in baseline_rule_indexes)
     if policy is None:
         effective_formula_body = _deep_update(formula_body(), case.formula_patch)
+        if formula_allocation_mode is not None:
+            assert formula_allocation_mode == SUPPORTED_PACKAGE_ALLOCATION_MODE
+            effective_formula_body["package_allocation_mode"] = (
+                formula_allocation_mode
+            )
         formula_mode = effective_formula_body["scenario_mode"]
     else:
         formula_mode = policy[0]["scenario_mode"]
@@ -279,7 +307,8 @@ def _seed_state(
         "target_window_end": "2026-12-02T03:00:00Z",
         "decision_deadline": "2026-11-30T03:00:00Z",
         "choice_set_budget_amount": "3000", "downside_limit_amount": "1000",
-        "experimental_allowed": True, "target_audience_description": "합성 대상",
+        "experimental_allowed": experimental_allowed,
+        "target_audience_description": "합성 대상",
         "source_ref": f"synthetic://choice/{suffix}",
         "confirmation_reason": "합성 선택 확인",
         "targets": [{
@@ -442,6 +471,180 @@ def _item(sealed: dict, offer_revision_id: int) -> dict:
     )
 
 
+def _independent_risk_digest(db, body: dict) -> str:
+    canonical = copy.deepcopy(body)
+    canonical["action_truth_table"] = sorted(
+        canonical["action_truth_table"], key=lambda rule: rule["precedence"])
+    canonical_text = db.execute(
+        "select %s::jsonb::text",
+        (json.dumps(canonical, ensure_ascii=False, separators=(",", ":")),),
+    ).fetchone()[0]
+    return hashlib.sha256(canonical_text.encode("utf-8")).hexdigest()
+
+
+def _insert_private_composite_policy(db) -> dict:
+    body = _deep_update(risk_body(), {
+        "version_label": "risk_private_composite_synthetic",
+        "action_truth_table": list(PRIVATE_ACTION_TABLE),
+    })
+    digest = _independent_risk_digest(db, body)
+    policy_id = db.execute(
+        """insert into decision.risk_policies(
+             version_label,choice_set_budget_amount,monthly_budget_amount,
+             downside_limit_amount,experimental_budget_amount,
+             risk_reserve_amount,manual_buy_allowed,pilot_booking_allowed,
+             business_timezone,monthly_budget_basis,action_truth_table,
+             policy_sha256,owner_ruling_ref,created_by)
+           values(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s)
+           returning id""",
+        (body["version_label"], body["choice_set_budget_amount"],
+         body["monthly_budget_amount"], body["downside_limit_amount"],
+         body["experimental_budget_amount"], body["risk_reserve_amount"],
+         body["manual_buy_allowed"], body["pilot_booking_allowed"],
+         body["business_timezone"], body["monthly_budget_basis"],
+         json.dumps(body["action_truth_table"], separators=(",", ":")),
+         digest, body["owner_ruling_ref"], OWNER),
+    ).fetchone()[0]
+    for rule in PRIVATE_ACTION_TABLE:
+        db.execute(
+            """insert into decision.risk_action_rules(
+                 risk_policy_id,precedence,condition_code,comparison,
+                 threshold_source,action)
+               values(%s,%s,%s,%s,%s,%s)""",
+            (policy_id, rule["precedence"], rule["condition_code"],
+             rule["comparison"], rule["threshold_source"], rule["action"]),
+        )
+    assert db.execute(
+        "select policy_sha256 from decision.risk_policies where id=%s",
+        (policy_id,),
+    ).fetchone()[0] == digest
+    return {
+        "risk_policy_id": policy_id,
+        "version_label": body["version_label"],
+        "policy_sha256": digest,
+    }
+
+
+def _create_private_composite_policy(db, formula_patch=None):
+    reset(db)
+    for owner in (OWNER, OWNER2):
+        _ensure_owner(db, owner)
+    body = _deep_update(formula_body(), {
+        "version_label": "formula_private_composite_synthetic",
+        "package_allocation_mode":
+            "campaign_level_action_no_target_break_even",
+    })
+    body = _deep_update(body, formula_patch or {})
+    auth(db, OWNER)
+    formula = _data(_rpc(db, "create_ppl_formula_version", command(body)), {
+        "formula_version_id", "version_label", "rule_set_sha256",
+        "formula_rule_ids", "scenario_mode", "counterfactual_method",
+        "scenario_input_scale",
+    })
+    reset(db)
+    risk = _insert_private_composite_policy(db)
+    for owner in (OWNER, OWNER2):
+        auth(db, owner)
+        _data(_rpc(db, "approve_ppl_formula_version", command({
+            "formula_version_id": formula["formula_version_id"],
+            "rule_set_sha256": formula["rule_set_sha256"],
+            "approval_reason": "합성 승인",
+        }, head=formula["formula_version_id"])), {
+            "formula_version_id", "formula_approval_id", "rule_set_sha256",
+            "distinct_active_owner_approval_count",
+        })
+        _data(_rpc(db, "approve_ppl_risk_policy", command({
+            "risk_policy_id": risk["risk_policy_id"],
+            "policy_sha256": risk["policy_sha256"],
+            "approval_reason": "합성 승인",
+        }, head=risk["risk_policy_id"])), {
+            "risk_policy_id", "risk_policy_approval_id", "policy_sha256",
+            "distinct_active_owner_approval_count",
+        })
+        reset(db)
+    auth(db, OWNER)
+    activation = _data(_rpc(db, "activate_ppl_policy_pair", command({
+        "formula_version_id": formula["formula_version_id"],
+        "risk_policy_id": risk["risk_policy_id"],
+        "formula_rule_set_sha256": formula["rule_set_sha256"],
+        "risk_policy_sha256": risk["policy_sha256"],
+        "activation_reason": "합성 활성화",
+    })), {
+        "policy_activation_id", "supersedes_activation_id",
+        "formula_version_id", "risk_policy_id", "activated_at",
+    })
+    return formula, risk, activation
+
+
+def _seal_with_formula_patch(db, formula_patch: dict) -> dict:
+    policy = _create_private_composite_policy(db, formula_patch)
+    seeded = _seed_state(
+        db, owner_ids=(OWNER, OWNER2), case=GATE_B_CASES[0],
+        suffix="formula_patch", policy=policy,
+    )
+    return _item(_seal(db, seeded), seeded.offer["offer_revision_id"])
+
+
+def _seal_mixed_linear_rate_case(db) -> dict:
+    second_rule = copy.deepcopy(formula_body()["rules"][0])
+    second_rule.update({
+        "rule_key": "rule_synthetic_second",
+        "commission_model": "반특",
+        "rate": "0.2",
+    })
+    policy = _create_private_composite_policy(db, {
+        "rules": [formula_body()["rules"][0], second_rule],
+    })
+    seeded = _seed_state(
+        db, owner_ids=(OWNER, OWNER2), case=GATE_B_CASES[0],
+        suffix="mixed_linear_rate", policy=policy, target_count=2,
+        target_commission_models=("정률", "반특"),
+        baseline_rule_indexes=(0, 1),
+    )
+    return _item(_seal(db, seeded), seeded.offer["offer_revision_id"])
+
+
+def _seal_with_experimental_allowed(db, allowed: bool) -> dict:
+    policy = _create_private_composite_policy(db)
+    seeded = _seed_state(
+        db, owner_ids=(OWNER, OWNER2), case=GATE_B_CASES[0],
+        suffix=f"experimental_{str(allowed).lower()}", policy=policy,
+        experimental_allowed=allowed,
+    )
+    return _item(_seal(db, seeded), seeded.offer["offer_revision_id"])
+
+
+def test_mixed_linear_rates_keep_campaign_action_and_only_hide_target_break_even(
+        db):
+    item = _seal_mixed_linear_rate_case(db)
+    assert item["manual_policy_action"] in {"BUY", "TEST", "NEGOTIATE"}
+    assert item["required_contribution_to_break_even"] is not None
+    assert item["break_even_incremental_settled_sales"] is None
+    assert item["break_even_incremental_settled_units"] is None
+    assert "mixed_denominators" in item["reason_codes"]
+    assert item["missing_fields"] == []
+
+
+def test_unapproved_package_allocation_mode_fails_closed(db):
+    item = _seal_with_formula_patch(
+        db, {"package_allocation_mode": "synthetic_unapproved_mode"})
+    assert item["manual_policy_action"] == "NEEDS_INFO"
+    assert "missing_critical_term" in item["reason_codes"]
+    assert any(field["path"] == "/formula/package_allocation_mode"
+               for field in item["missing_fields"])
+
+
+def test_experimental_choice_false_never_selects_test(db):
+    item = _seal_with_experimental_allowed(db, False)
+    assert item["manual_policy_action"] != "TEST"
+
+
+def test_experimental_choice_true_selects_test_before_negotiate_when_both_eligible(
+        db):
+    item = _seal_with_experimental_allowed(db, True)
+    assert item["manual_policy_action"] == "TEST"
+
+
 def test_generic_engine_case_tables_are_bound_without_owner_values():
     assert GATE_B_CASES
     assert GATE_C_CASES
@@ -452,6 +655,7 @@ def test_generic_engine_case_tables_are_bound_without_owner_values():
 def test_synthetic_generic_engine_matrix_is_exact(db, case):
     seeded = _seed_state(
         db, owner_ids=(OWNER, OWNER2), case=case, suffix=case.name,
+        formula_allocation_mode=SUPPORTED_PACKAGE_ALLOCATION_MODE,
     )
     item = _item(_seal(db, seeded), seeded.offer["offer_revision_id"])
     assert {key: item[key] for key in case.expected_item} == case.expected_item
@@ -479,11 +683,26 @@ def _selected_output_case(action: str) -> EngineCase:
     )
 
 
+def _task2_eligible_buy_case() -> EngineCase:
+    base = _selected_output_case("BUY")
+    return dataclasses.replace(
+        base,
+        name="task2_eligible_buy",
+        offer_patch={
+            **copy.deepcopy(base.offer_patch),
+            "quoted_base_amount": "50",
+            "source_quoted_amount": "50",
+        },
+    )
+
+
 @pytest.mark.parametrize("action", SELECTED_OUTPUT_ACTIONS)
 def test_selected_output_policy_baseline_covers_every_closed_action(db, action):
-    case = _selected_output_case(action)
+    case = (_task2_eligible_buy_case() if action == "BUY"
+            else _selected_output_case(action))
     seeded = _seed_state(
         db, owner_ids=(OWNER, OWNER2), case=case, suffix=case.name,
+        formula_allocation_mode=SUPPORTED_PACKAGE_ALLOCATION_MODE,
     )
     item = _item(_seal(db, seeded), seeded.offer["offer_revision_id"])
     assert item["manual_policy_action"] == action
@@ -500,9 +719,10 @@ def _buy_decision_command(sealed: dict, item: dict, *, request_id=None) -> dict:
 
 
 def test_allowed_buy_creates_full_booking_decision_and_event_atomically(db):
-    case = _selected_output_case("BUY")
+    case = _task2_eligible_buy_case()
     seeded = _seed_state(
         db, owner_ids=(OWNER, OWNER2), case=case, suffix="buy_full_success",
+        formula_allocation_mode=SUPPORTED_PACKAGE_ALLOCATION_MODE,
     )
     sealed = _seal(db, seeded)["data"]
     item = _item({"data": sealed}, seeded.offer["offer_revision_id"])
@@ -531,9 +751,10 @@ def test_allowed_buy_creates_full_booking_decision_and_event_atomically(db):
 
 
 def test_full_buy_booking_rolls_back_decision_booking_event_and_receipt(db):
-    case = _selected_output_case("BUY")
+    case = _task2_eligible_buy_case()
     seeded = _seed_state(
         db, owner_ids=(OWNER, OWNER2), case=case, suffix="buy_full_rollback",
+        formula_allocation_mode=SUPPORTED_PACKAGE_ALLOCATION_MODE,
     )
     sealed = _seal(db, seeded)["data"]
     item = _item({"data": sealed}, seeded.offer["offer_revision_id"])
@@ -576,6 +797,7 @@ def test_seal_appends_server_hashed_trust_evidence(db):
     seeded = _seed_state(
         db, owner_ids=(OWNER, OWNER2), case=GATE_B_CASES[0],
         suffix="trust_hash",
+        formula_allocation_mode=SUPPORTED_PACKAGE_ALLOCATION_MODE,
     )
     sealed = _seal(db, seeded)["data"]
     assert db.execute(
@@ -610,6 +832,7 @@ def test_missing_scenario_seals_needs_info_with_nullable_binding(db):
     seeded = _seed_state(
         db, owner_ids=(OWNER, OWNER2), case=_needs_info_case("missing_scenario"),
         suffix="missing_scenario", record_scenario=False,
+        formula_allocation_mode=SUPPORTED_PACKAGE_ALLOCATION_MODE,
     )
     sealed = _seal(db, seeded)
     item = _item(sealed, seeded.offer["offer_revision_id"])
@@ -660,6 +883,7 @@ def test_hybrid_objective_never_becomes_calculation_available_buy_or_test(db):
     seeded = _seed_state(
         db, owner_ids=(OWNER, OWNER2), case=_needs_info_case("hybrid_objective"),
         suffix="hybrid_objective", objective="hybrid",
+        formula_allocation_mode=SUPPORTED_PACKAGE_ALLOCATION_MODE,
     )
     item = _item(_seal(db, seeded), seeded.offer["offer_revision_id"])
     assert item["manual_policy_action"] == "NEEDS_INFO"
@@ -672,6 +896,7 @@ def test_target_lines_require_complete_positive_weights_summing_to_one(db):
         db, owner_ids=(OWNER, OWNER2), case=_needs_info_case("missing_weights"),
         suffix="missing_weights", target_count=2,
         target_weights=(None, None), record_scenario=False,
+        formula_allocation_mode=SUPPORTED_PACKAGE_ALLOCATION_MODE,
     )
     item = _item(_seal(db, seeded), seeded.offer["offer_revision_id"])
     assert item["manual_policy_action"] == "NEEDS_INFO"
@@ -708,6 +933,7 @@ def test_direct_campaign_allows_multi_target_all_null_weights(db):
         db, owner_ids=(OWNER, OWNER2), case=case,
         suffix="direct_unweighted", target_count=2,
         target_weights=(None, None),
+        formula_allocation_mode=SUPPORTED_PACKAGE_ALLOCATION_MODE,
     )
     item = _item(_seal(db, seeded), seeded.offer["offer_revision_id"])
     assert item["manual_policy_action"] == "TEST"
@@ -848,6 +1074,7 @@ def test_break_even_unit_rounding_ignores_unused_formula_mappings(db):
     seeded = _seed_state(
         db, owner_ids=(OWNER, OWNER2), case=case,
         suffix="unit_round_unused",
+        formula_allocation_mode=SUPPORTED_PACKAGE_ALLOCATION_MODE,
     )
     item = _item(_seal(db, seeded), seeded.offer["offer_revision_id"])
     assert item["break_even_incremental_settled_units"] == "2"
@@ -902,6 +1129,7 @@ def test_booking_rechecks_the_persisted_policy_threshold_track(
     seeded = _seed_state(
         db, owner_ids=(OWNER, OWNER2), case=case,
         suffix="booking_pre" if "pre_round" in case_name else "booking_post",
+        formula_allocation_mode=SUPPORTED_PACKAGE_ALLOCATION_MODE,
     )
     sealed = _seal(db, seeded)["data"]
     evaluation_id = sealed["items"][0]["offer_evaluation_id"]
@@ -957,6 +1185,7 @@ def test_seal_retry_replays_one_batch_and_one_receipt(db):
     assert GATE_B_CASES
     seeded = _seed_state(
         db, owner_ids=(OWNER, OWNER2), case=GATE_B_CASES[0], suffix="replay",
+        formula_allocation_mode=SUPPORTED_PACKAGE_ALLOCATION_MODE,
     )
     first = _seal(db, seeded)
     second = _seal(db, seeded)
@@ -976,6 +1205,7 @@ def test_measurement_is_stable_across_later_owner_decision(db):
     assert GATE_B_CASES
     seeded = _seed_state(
         db, owner_ids=(OWNER, OWNER2), case=GATE_B_CASES[0], suffix="measurement",
+        formula_allocation_mode=SUPPORTED_PACKAGE_ALLOCATION_MODE,
     )
     sealed = _seal(db, seeded)["data"]
     reset(db)
@@ -1025,6 +1255,7 @@ def test_two_connection_seal_receipt_race(db):
     assert GATE_B_CASES
     seeded = _seed_state(
         db, owner_ids=(OWNER, OWNER2), case=GATE_B_CASES[0], suffix="receipt_race",
+        formula_allocation_mode=SUPPORTED_PACKAGE_ALLOCATION_MODE,
     )
     dbname = db.info.dbname
     dsn = f"postgresql://postgres:postgres@127.0.0.1:54322/{dbname}"
@@ -1047,6 +1278,7 @@ def test_import_global_first_order_cannot_deadlock_with_seal(db):
     seeded = _seed_state(
         db, owner_ids=(OWNER, OWNER2), case=GATE_B_CASES[0],
         suffix="import_seal_lock_order",
+        formula_allocation_mode=SUPPORTED_PACKAGE_ALLOCATION_MODE,
     )
     reset(db)
     dsn = _db_dsn(db)
@@ -1098,6 +1330,7 @@ def test_seal_and_booking_wait_on_global_before_choice_lock_and_do_not_deadlock(
     assert GATE_C_CASES
     seeded = _seed_state(
         db, owner_ids=(OWNER, OWNER2), case=GATE_C_CASES[0], suffix="lock_order",
+        formula_allocation_mode=SUPPORTED_PACKAGE_ALLOCATION_MODE,
     )
     sealed = _seal(db, seeded)["data"]
     item = sealed["items"][0]
@@ -1194,6 +1427,7 @@ def test_distinct_choice_booking_budget_race(db):
     case = GATE_C_CASES[0]
     first = _seed_state(
         db, owner_ids=(OWNER, OWNER2), case=case, suffix="budget_a",
+        formula_allocation_mode=SUPPORTED_PACKAGE_ALLOCATION_MODE,
     )
     second = _seed_state(
         db, owner_ids=(OWNER, OWNER2), case=case, suffix="budget_b",
@@ -1241,6 +1475,7 @@ def test_budget_waiter_refreshes_cutoff_after_policy_month_lock(db):
     case = GATE_C_CASES[0]
     first = _seed_state(
         db, owner_ids=(OWNER, OWNER2), case=case, suffix="late_spend_a",
+        formula_allocation_mode=SUPPORTED_PACKAGE_ALLOCATION_MODE,
     )
     second = _seed_state(
         db, owner_ids=(OWNER, OWNER2), case=case, suffix="late_spend_b",

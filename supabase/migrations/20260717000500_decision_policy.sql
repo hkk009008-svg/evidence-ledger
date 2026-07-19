@@ -166,8 +166,20 @@ create table decision.risk_action_rules (
   action text not null,
   created_at timestamptz not null default app.ppl_reference_created_at(),
   constraint risk_action_precedence_check check(precedence between 1 and 50),
-  constraint risk_action_condition_check
-    check(condition_code~'^[a-z][a-z0-9_-]{0,63}$'),
+  constraint risk_action_condition_check check(condition_code in (
+    'calculation_available','hard_constraint_failed','hard_constraint_unknown',
+    'missing_critical_term','offer_expired','offer_withdrawn',
+    'unsupported_objective','invalid_vat','invalid_scenario',
+    'mixed_denominators','denominator_unavailable','choice_budget_exceeded',
+    'monthly_budget_exceeded','experimental_budget_unavailable',
+    'experimental_budget_exceeded','downside_cap_exceeded',
+    'quote_above_ceiling','manual_buy_disabled','no_quote_curable_path',
+    'all_in_cost','downside_loss','effective_downside_limit',
+    'candidate_commitment','choice_spend','choice_budget','monthly_spend',
+    'monthly_budget','experimental_spend','experimental_budget',
+    'quoted_base_amount','scenario_based_quote_ceiling',
+    'needs_info_required','hard_skip_required','buy_eligible','test_eligible',
+    'negotiate_eligible','experimental_allowed','always')),
   constraint risk_action_comparison_check check(comparison in
     ('lt','lte','eq','gte','gt','is_true','is_false','is_null','is_not_null')),
   constraint risk_action_threshold_check check(

@@ -498,6 +498,9 @@ declare c biz.ppl_choice_set_revisions%rowtype;
         denominator_rounding text;
         baseline_count integer; target_count integer; value_count integer;
         hard_failed boolean; hard_unknown boolean; calculation_available boolean;
+        unsupported_allocation_mode boolean; needs_info_required boolean;
+        hard_skip_required boolean; buy_eligible boolean;
+        test_eligible boolean; negotiate_eligible boolean;
         choice_exceeded boolean; month_exceeded boolean;
         experimental_exceeded boolean; downside_exceeded boolean;
         facts jsonb; action_value text; reason_codes text[]:='{}';
@@ -530,6 +533,14 @@ begin
   end if;
   if c.objective<>'direct_sales' then
     reason_codes:=array_append(reason_codes,'unsupported_objective');
+  end if;
+  unsupported_allocation_mode:=f.package_allocation_mode<>
+    'campaign_level_action_no_target_break_even';
+  if unsupported_allocation_mode then
+    reason_codes:=array_append(reason_codes,'missing_critical_term');
+    missing_fields:=missing_fields||jsonb_build_array(jsonb_build_object(
+      'code','missing_denominator','path','/formula/package_allocation_mode',
+      'scope_id',f.id));
   end if;
 
   if o.quoted_base_amount is null then
@@ -742,8 +753,6 @@ begin
           denominator_rounding) end;
     elsif denominator_count>1 then
       reason_codes:=array_append(reason_codes,'mixed_denominators');
-      missing_fields:=missing_fields||jsonb_build_array(jsonb_build_object(
-        'code','missing_denominator','path','/formula/rules','scope_id',f.id));
     else
       reason_codes:=array_append(reason_codes,'denominator_unavailable');
     end if;
@@ -784,14 +793,35 @@ begin
     and threshold_downside_contribution is not null
     and threshold_base_contribution is not null
     and threshold_upside_contribution is not null
-    and not hard_failed and not hard_unknown
+    and not hard_unknown
     and not ('missing_critical_term'=any(reason_codes))
     and not ('unsupported_objective'=any(reason_codes))
-    and not ('offer_expired'=any(reason_codes))
-    and not ('offer_withdrawn'=any(reason_codes))
-    and not ('mixed_denominators'=any(reason_codes));
+    and not ('invalid_vat'=any(reason_codes))
+    and not ('invalid_scenario'=any(reason_codes));
   if calculation_available then reason_codes:=array_append(reason_codes,'calculation_available'); end if;
+  needs_info_required:=not calculation_available or hard_unknown or
+    unsupported_allocation_mode or 'invalid_vat'=any(reason_codes) or
+    'invalid_scenario'=any(reason_codes) or
+    'missing_critical_term'=any(reason_codes) or
+    'unsupported_objective'=any(reason_codes);
+  hard_skip_required:=hard_failed or 'offer_expired'=any(reason_codes) or
+    'offer_withdrawn'=any(reason_codes) or choice_exceeded or month_exceeded or
+    downside_exceeded;
+  buy_eligible:=not needs_info_required and not hard_skip_required and
+    p.manual_buy_allowed and not coalesce(
+      o.quoted_base_amount>threshold_quote_ceiling,true);
+  test_eligible:=not needs_info_required and not hard_skip_required and
+    p.pilot_booking_allowed and c.experimental_allowed and
+    p.experimental_budget_amount is not null and not experimental_exceeded;
+  negotiate_eligible:=not needs_info_required and not hard_skip_required and
+    threshold_quote_ceiling is not null and threshold_quote_ceiling>0 and
+    not buy_eligible;
   facts:=jsonb_build_object(
+    'needs_info_required',needs_info_required,
+    'hard_skip_required',hard_skip_required,
+    'buy_eligible',buy_eligible,'test_eligible',test_eligible,
+    'negotiate_eligible',negotiate_eligible,
+    'experimental_allowed',c.experimental_allowed,'always',true,
     'calculation_available',calculation_available,
     'hard_constraint_failed',hard_failed,'hard_constraint_unknown',hard_unknown,
     'missing_critical_term','missing_critical_term'=any(reason_codes),
@@ -823,22 +853,15 @@ begin
     'quoted_base_amount',to_jsonb(o.quoted_base_amount),
     'scenario_based_quote_ceiling',to_jsonb(threshold_quote_ceiling));
   action_value:=decision._ppl_select_action(p.id,facts);
-  if action_value='BUY' and (not p.manual_buy_allowed or not calculation_available or
-      'unsupported_objective'=any(reason_codes) or choice_exceeded or
-      month_exceeded or downside_exceeded) then
+  if action_value='BUY' and not buy_eligible then
     perform app.raise_ppl_error(
       'PPL_POLICY_INACTIVE','BUY 규칙이 고정 안전 조건과 충돌합니다.',null);
   end if;
-  if action_value='TEST' and (not p.pilot_booking_allowed or
-      not c.experimental_allowed or p.experimental_budget_amount is null or
-      not calculation_available or 'unsupported_objective'=any(reason_codes) or
-      choice_exceeded or month_exceeded or
-      experimental_exceeded or downside_exceeded) then
+  if action_value='TEST' and not test_eligible then
     perform app.raise_ppl_error(
       'PPL_POLICY_INACTIVE','TEST 규칙이 고정 안전 조건과 충돌합니다.',null);
   end if;
-  if action_value='NEGOTIATE' and
-     (threshold_quote_ceiling is null or threshold_quote_ceiling<=0) then
+  if action_value='NEGOTIATE' and not negotiate_eligible then
     perform app.raise_ppl_error(
       'PPL_POLICY_INACTIVE','NEGOTIATE에는 양수 견적 상한이 필요합니다.',null);
   end if;
