@@ -18,11 +18,22 @@ PACKAGE_VIEWS = (
     "hs_offer_heads",
     "selling_package_link_set_heads",
 )
+EVALUATION_TABLES = (
+    "selling_package_scenario_sets",
+    "selling_package_scenario_baselines",
+    "selling_package_scenario_values",
+    "selling_package_evaluation_batches",
+    "selling_package_evaluations",
+    "selling_package_evaluation_evidence",
+)
 PUBLIC_FUNCTIONS = {
     ("biz", "create_selling_case", "p_command jsonb"),
     ("biz", "revise_selling_case", "p_command jsonb"),
     ("biz", "record_hs_offer_revision", "p_command jsonb"),
     ("biz", "record_selling_package_candidate_links", "p_command jsonb"),
+    ("biz", "record_selling_package_manual_scenarios", "p_command jsonb"),
+    ("biz", "seal_selling_package_evaluation", "p_command jsonb"),
+    ("biz", "record_selling_package_owner_decision", "p_command jsonb"),
 }
 PRIVATE_FUNCTIONS = {
     "sp_raise_error",
@@ -36,6 +47,12 @@ PRIVATE_FUNCTIONS = {
     "_record_selling_case_revision",
     "_record_hs_offer_revision",
     "_record_selling_package_candidate_links",
+    "validate_selling_package_scenarios_body",
+    "validate_selling_package_owner_decision_body",
+    "enforce_selling_package_scenario_set_chain",
+    "_record_selling_package_manual_scenarios",
+    "_seal_selling_package_evaluation",
+    "_record_selling_package_owner_decision",
 }
 
 
@@ -204,3 +221,29 @@ def test_selling_package_function_relation_policy_and_sequence_acl_is_closed(db)
     ).fetchall()
     assert {name for name, _ in view_options} == set(PACKAGE_VIEWS)
     assert all("security_invoker=true" in options for _, options in view_options)
+
+    private_relations = db.execute(
+        """select c.relname,c.relrowsecurity,
+                  has_table_privilege('authenticated',c.oid,'SELECT'),
+                  has_table_privilege('anon',c.oid,'SELECT')
+             from pg_class c join pg_namespace n on n.oid=c.relnamespace
+            where n.nspname='decision' and c.relname=any(%s)
+            order by c.relname""",
+        (list(EVALUATION_TABLES),),
+    ).fetchall()
+    assert {name for name, _, _, _ in private_relations} == set(
+        EVALUATION_TABLES
+    )
+    assert all(rls and not authenticated and not anon
+               for _, rls, authenticated, anon in private_relations)
+
+    owner_relation = db.execute(
+        """select c.relrowsecurity,
+                  has_table_privilege('authenticated',c.oid,'SELECT'),
+                  has_table_privilege('authenticated',c.oid,'INSERT'),
+                  has_table_privilege('anon',c.oid,'SELECT')
+             from pg_class c join pg_namespace n on n.oid=c.relnamespace
+            where n.nspname='biz'
+              and c.relname='selling_package_owner_decisions'"""
+    ).fetchone()
+    assert owner_relation == (True, True, False, False)
