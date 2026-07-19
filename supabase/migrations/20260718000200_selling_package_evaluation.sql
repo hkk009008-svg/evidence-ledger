@@ -1166,3 +1166,848 @@ grant execute on function
   biz.seal_selling_package_evaluation(jsonb),
   biz.record_selling_package_owner_decision(jsonb)
   to authenticated;
+
+-- Task 3 preserves the inherited cursor error at the shared redaction boundary.
+create or replace function app.sp_rethrow_or_redact(
+  p_sqlstate text,p_message text,p_detail_text text,p_hint text,
+  p_schema_name text,p_constraint_name text
+) returns void
+language plpgsql security definer
+set search_path=pg_catalog,app,pg_temp as $$
+declare
+  v_detail jsonb;
+  v_valid boolean:=false;
+  v_codes constant text[]:=array[
+    'PPL_SCHEMA_UNSUPPORTED','PPL_NOT_MEMBER','PPL_NOT_OWNER',
+    'PPL_UNKNOWN_FIELD','PPL_FORBIDDEN_FIELD','PPL_INVALID_TYPE',
+    'PPL_INVALID_ENUM','PPL_DUPLICATE_KEY','PPL_SCOPE_MISMATCH',
+    'PPL_IDEMPOTENCY_CONFLICT','PPL_STALE_HEAD','PPL_PAYLOAD_LIMIT',
+    'PPL_NOT_FOUND','PPL_INVALID_CURSOR','PPL_INTERNAL'
+  ];
+begin
+  begin
+    if p_message=any(v_codes) and p_sqlstate in ('P0001','42501') and
+       p_hint in ('ppl-offer-api-v1','selling-package-api-v1') then
+      v_detail:=p_detail_text::jsonb;
+      v_valid:=jsonb_typeof(v_detail)='object' and
+        v_detail->>'code'=p_message;
+    end if;
+  exception when others then
+    v_valid:=false;
+  end;
+  if v_valid then
+    perform app.sp_raise_error(
+      p_message,coalesce(v_detail->>'message_ko','요청을 처리할 수 없습니다.'),
+      case when v_detail->'path'='null'::jsonb then null
+           else v_detail->>'path' end,
+      case when v_detail->'detail'='null'::jsonb then null
+           else v_detail->'detail' end,
+      case when p_message in ('PPL_NOT_MEMBER','PPL_NOT_OWNER')
+           then '42501' else 'P0001' end);
+  end if;
+  perform app.sp_raise_error(
+    'PPL_INTERNAL','내부 오류가 발생했습니다.',null,null,'P0001');
+end $$;
+
+-- Task 3 stable RPC-only projections. These reads never consult mutable P&L
+-- views; all recommendation and evidence facts come from the immutable
+-- selling-package revisions, sealed batches, evaluations, and evidence rows.
+
+create function biz.get_selling_package_capabilities() returns jsonb
+language plpgsql stable security definer
+set search_path=biz,app,decision,pg_catalog,pg_temp as $$
+declare actor uuid; member app.members%rowtype;
+        active decision.policy_pair_activation_events%rowtype;
+        member_state text; readable boolean:=false; mutable boolean:=false;
+begin
+  actor:=auth.uid();
+  select * into member from app.members where user_id=actor;
+  if not found then member_state:='nonmember';
+  elsif not member.active then member_state:='revoked';
+  else
+    member_state:=member.role;
+    readable:=true;
+    mutable:=member.role='owner';
+  end if;
+  if readable then select * into active from decision._active_ppl_policy(); end if;
+  return jsonb_build_object('schema_version',1,'data',jsonb_build_object(
+    'contract_id','selling-package-api-v1',
+    'feature_status',case when active.id is null then 'policy_inactive' else 'active' end,
+    'member_state',member_state,'can_read',readable,'can_mutate',mutable,
+    'ppl_contract_id','ppl-offer-api-v1',
+    'active_formula_version_id',case when readable then active.formula_version_id else null end,
+    'active_risk_policy_id',case when readable then active.risk_policy_id else null end,
+    'active_policy_activation_id',case when readable then active.id else null end,
+    'owner_ruling_required',active.id is null),'warnings','[]'::jsonb);
+end $$;
+
+create function biz.get_selling_package_command_result(p_request jsonb)
+returns jsonb language plpgsql security definer
+set search_path=biz,app,pg_catalog,pg_temp as $$
+declare v_actor uuid; op text; rid uuid; stored jsonb;
+        es text; em text; ed text; eh text; ens text; ec text;
+begin
+  perform app.require_active_member();
+  perform app.ppl_assert_keys(
+    p_request,array['schema_version','operation','request_id'],'');
+  if jsonb_typeof(p_request->'schema_version') is distinct from 'number' or
+     p_request->>'schema_version' is distinct from '1' then
+    perform app.sp_raise_error(
+      'PPL_SCHEMA_UNSUPPORTED','지원하지 않는 스키마 버전입니다.','/schema_version');
+  end if;
+  if jsonb_typeof(p_request->'operation') is distinct from 'string' then
+    perform app.sp_raise_error(
+      'PPL_INVALID_TYPE','작업 코드 문자열이 필요합니다.','/operation');
+  end if;
+  op:=p_request->>'operation';
+  if op not in (
+    'create_selling_case','revise_selling_case','record_hs_offer_revision',
+    'record_selling_package_candidate_links',
+    'record_selling_package_manual_scenarios',
+    'seal_selling_package_evaluation','record_selling_package_owner_decision'
+  ) then
+    perform app.sp_raise_error(
+      'PPL_INVALID_ENUM','작업 코드가 올바르지 않습니다.','/operation');
+  end if;
+  if jsonb_typeof(p_request->'request_id') is distinct from 'string' or
+     (p_request->>'request_id')!~
+       '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$' then
+    perform app.sp_raise_error(
+      'PPL_INVALID_TYPE','소문자 UUID가 필요합니다.','/request_id');
+  end if;
+  v_actor:=auth.uid(); rid:=(p_request->>'request_id')::uuid;
+  perform pg_advisory_xact_lock(
+    hashtextextended(v_actor::text||':'||op||':'||rid::text,0));
+  select jsonb_set(success_envelope,'{replayed}','true'::jsonb,false)
+    into stored from app.command_receipts
+   where actor=v_actor and operation=op and request_id=rid;
+  return jsonb_build_object('schema_version',1,'data',
+    case when stored is null then
+      jsonb_build_object('state','confirmed_absent','response',null)
+    else jsonb_build_object('state','applied','response',stored) end,
+    'warnings','[]'::jsonb);
+exception when others then
+  get stacked diagnostics es=RETURNED_SQLSTATE,em=MESSAGE_TEXT,
+    ed=PG_EXCEPTION_DETAIL,eh=PG_EXCEPTION_HINT,ens=SCHEMA_NAME,
+    ec=CONSTRAINT_NAME;
+  perform app.sp_rethrow_or_redact(es,em,ed,eh,ens,ec);
+end $$;
+
+create function biz.list_selling_products(p_request jsonb) returns jsonb
+language plpgsql volatile security definer
+set search_path=biz,app,decision,pg_catalog,pg_temp as $$
+declare filters jsonb; page jsonb; snap timestamptz; last_at timestamptz;
+        last_id bigint; lim integer; query_value text; items jsonb;
+        next_cursor text; n integer; boundary_at timestamptz;
+        boundary_id bigint; es text; em text; ed text; eh text; ens text; ec text;
+begin
+  perform app.require_active_member();
+  perform app.ppl_assert_keys(
+    p_request,array['schema_version','query','limit','after'],'');
+  query_value:=app.ppl_nullable_text(p_request,'query','',null,100);
+  if query_value is not null and char_length(query_value)<1 then
+    perform app.sp_raise_error(
+      'PPL_INVALID_TYPE','검색어가 올바르지 않습니다.','/query');
+  end if;
+  lim:=app.ppl_integer(p_request,'limit','',false,1,50);
+  filters:=p_request-'schema_version'-'limit'-'after';
+  page:=decision._ppl_page_context(p_request,'list_selling_products',filters);
+  snap:=(page->>'snapshot_at')::timestamptz;
+  last_at:=(page->>'last_created_at')::timestamptz;
+  last_id:=(page->>'last_id')::bigint;
+  with candidates as (
+    select p.created_at sort_at,p.id sort_id,jsonb_build_object(
+      'product_id',p.id,'name_ko',p.name_ko,
+      'created_at',decision._ppl_utc(p.created_at)) item
+      from biz.products p
+     where p.created_at<=snap
+       and (query_value is null or lower(p.name_ko) like '%'||lower(query_value)||'%')
+       and (last_at is null or (p.created_at,p.id)<(last_at,last_id))
+     order by p.created_at desc,p.id desc limit lim+1
+  ), numbered as (
+    select *,row_number() over(order by sort_at desc,sort_id desc) rn
+      from candidates
+  )
+  select coalesce(jsonb_agg(item order by rn) filter(where rn<=lim),'[]'::jsonb),
+         count(*),max(sort_at) filter(where rn=lim),
+         max(sort_id) filter(where rn=lim)
+    into items,n,boundary_at,boundary_id from numbered;
+  if n>lim then next_cursor:=decision._ppl_cursor_encode(
+    'list_selling_products',filters,snap,boundary_at,boundary_id); end if;
+  return jsonb_build_object('schema_version',1,'data',jsonb_build_object(
+    'snapshot_at',page->>'snapshot_at','items',items,
+    'next_cursor',next_cursor),'warnings','[]'::jsonb);
+exception when others then
+  get stacked diagnostics es=RETURNED_SQLSTATE,em=MESSAGE_TEXT,
+    ed=PG_EXCEPTION_DETAIL,eh=PG_EXCEPTION_HINT,ens=SCHEMA_NAME,
+    ec=CONSTRAINT_NAME;
+  perform app.sp_rethrow_or_redact(es,em,ed,eh,ens,ec);
+end $$;
+
+create function biz.list_selling_case_cards(p_request jsonb) returns jsonb
+language plpgsql volatile security definer
+set search_path=biz,app,decision,pg_catalog,pg_temp as $$
+declare filters jsonb; page jsonb; snap timestamptz; last_at timestamptz;
+        last_id bigint; lim integer; product_filter bigint; query_value text;
+        items jsonb; next_cursor text; n integer; boundary_at timestamptz;
+        boundary_id bigint; es text; em text; ed text; eh text; ens text; ec text;
+begin
+  perform app.require_active_member();
+  perform app.ppl_assert_keys(
+    p_request,array['schema_version','product_id','query','limit','after'],'');
+  product_filter:=app.ppl_int64(p_request,'product_id','',true);
+  query_value:=app.ppl_nullable_text(p_request,'query','',null,100);
+  if query_value is not null and char_length(query_value)<1 then
+    perform app.sp_raise_error(
+      'PPL_INVALID_TYPE','검색어가 올바르지 않습니다.','/query');
+  end if;
+  lim:=app.ppl_integer(p_request,'limit','',false,1,50);
+  filters:=p_request-'schema_version'-'limit'-'after';
+  page:=decision._ppl_page_context(p_request,'list_selling_case_cards',filters);
+  snap:=(page->>'snapshot_at')::timestamptz;
+  last_at:=(page->>'last_created_at')::timestamptz;
+  last_id:=(page->>'last_id')::bigint;
+  with heads as (
+    select r.* from biz.selling_case_revisions r
+     where r.created_at<=snap and not exists(
+       select 1 from biz.selling_case_revisions s
+        where s.supersedes_id=r.id and s.created_at<=snap)
+  ), candidates as (
+    select h.created_at sort_at,h.id sort_id,jsonb_build_object(
+      'selling_case_id',c.id,'selling_case_revision_id',h.id,
+      'case_key',c.case_key,'product_id',c.product_id,
+      'product_name_ko',p.name_ko,'title',h.title,
+      'sale_price',decision._ppl_decimal(h.sale_price),
+      'unit_or_set_cost',decision._ppl_decimal(h.unit_or_set_cost),
+      'available_units',h.available_units,
+      'promotion_description',h.promotion_description,
+      'other_constraints',h.other_constraints,
+      'decision_deadline',case when h.decision_deadline is null then null
+        else decision._ppl_utc(h.decision_deadline) end,
+      'source_ref',h.source_ref,'confirmation_reason',h.confirmation_reason,
+      'revision_reason',h.revision_reason,
+      'latest_link_set_id',links.id,'latest_scenario_set_id',scenarios.id,
+      'latest_evaluation_batch_id',batch.id,
+      'created_at',decision._ppl_utc(h.created_at)) item
+      from heads h join biz.selling_cases c on c.id=h.selling_case_id
+      join biz.products p on p.id=c.product_id
+      left join lateral(
+        select s.id from biz.selling_package_link_sets s
+         where s.selling_case_revision_id=h.id and s.created_at<=snap
+           and not exists(select 1 from biz.selling_package_link_sets x
+                           where x.supersedes_id=s.id and x.created_at<=snap)
+         order by s.created_at desc,s.id desc limit 1
+      ) links on true
+      left join lateral(
+        select s.id from decision.selling_package_scenario_sets s
+         where s.selling_case_revision_id=h.id and s.created_at<=snap
+           and not exists(select 1 from decision.selling_package_scenario_sets x
+                           where x.supersedes_id=s.id and x.created_at<=snap)
+         order by s.created_at desc,s.id desc limit 1
+      ) scenarios on true
+      left join lateral(
+        select b.id from decision.selling_package_evaluation_batches b
+         where b.selling_case_revision_id=h.id and b.created_at<=snap
+         order by b.created_at desc,b.id desc limit 1
+      ) batch on true
+     where (product_filter is null or c.product_id=product_filter)
+       and (query_value is null or lower(h.title) like '%'||lower(query_value)||'%')
+       and (last_at is null or (h.created_at,h.id)<(last_at,last_id))
+     order by h.created_at desc,h.id desc limit lim+1
+  ), numbered as (
+    select *,row_number() over(order by sort_at desc,sort_id desc) rn
+      from candidates
+  )
+  select coalesce(jsonb_agg(item order by rn) filter(where rn<=lim),'[]'::jsonb),
+         count(*),max(sort_at) filter(where rn=lim),
+         max(sort_id) filter(where rn=lim)
+    into items,n,boundary_at,boundary_id from numbered;
+  if n>lim then next_cursor:=decision._ppl_cursor_encode(
+    'list_selling_case_cards',filters,snap,boundary_at,boundary_id); end if;
+  return jsonb_build_object('schema_version',1,'data',jsonb_build_object(
+    'snapshot_at',page->>'snapshot_at','items',items,
+    'next_cursor',next_cursor),'warnings','[]'::jsonb);
+exception when others then
+  get stacked diagnostics es=RETURNED_SQLSTATE,em=MESSAGE_TEXT,
+    ed=PG_EXCEPTION_DETAIL,eh=PG_EXCEPTION_HINT,ens=SCHEMA_NAME,
+    ec=CONSTRAINT_NAME;
+  perform app.sp_rethrow_or_redact(es,em,ed,eh,ens,ec);
+end $$;
+
+create function biz.list_hs_offer_cards(p_request jsonb) returns jsonb
+language plpgsql volatile security definer
+set search_path=biz,app,decision,pg_catalog,pg_temp as $$
+declare filters jsonb; page jsonb; snap timestamptz; last_at timestamptz;
+        last_id bigint; lim integer; case_revision bigint; state_filter text;
+        case_id bigint; items jsonb; next_cursor text; n integer;
+        boundary_at timestamptz; boundary_id bigint;
+        es text; em text; ed text; eh text; ens text; ec text;
+begin
+  perform app.require_active_member();
+  perform app.ppl_assert_keys(p_request,array[
+    'schema_version','selling_case_revision_id','state','limit','after'],'');
+  case_revision:=app.ppl_int64(
+    p_request,'selling_case_revision_id','',false);
+  if p_request->'state'<>'null'::jsonb then
+    if jsonb_typeof(p_request->'state') is distinct from 'string' then
+      perform app.sp_raise_error(
+        'PPL_INVALID_TYPE','제안 상태가 올바르지 않습니다.','/state');
+    end if;
+    state_filter:=p_request->>'state';
+    if state_filter not in ('draft','confirmed','withdrawn','expired') then
+      perform app.sp_raise_error(
+        'PPL_INVALID_ENUM','제안 상태가 올바르지 않습니다.','/state');
+    end if;
+  end if;
+  select selling_case_id into case_id from biz.selling_case_revisions
+   where id=case_revision;
+  if not found then perform app.sp_raise_error(
+    'PPL_NOT_FOUND','판매 판단 개정을 찾을 수 없습니다.',
+    '/selling_case_revision_id'); end if;
+  lim:=app.ppl_integer(p_request,'limit','',false,1,50);
+  filters:=p_request-'schema_version'-'limit'-'after';
+  page:=decision._ppl_page_context(p_request,'list_hs_offer_cards',filters);
+  snap:=(page->>'snapshot_at')::timestamptz;
+  last_at:=(page->>'last_created_at')::timestamptz;
+  last_id:=(page->>'last_id')::bigint;
+  with heads as (
+    select r.* from biz.hs_offer_revisions r
+     where r.selling_case_revision_id=case_revision and r.created_at<=snap
+       and not exists(select 1 from biz.hs_offer_revisions s
+                       where s.supersedes_id=r.id and s.created_at<=snap)
+  ), candidates as (
+    select h.created_at sort_at,h.id sort_id,jsonb_build_object(
+      'hs_offer_id',o.id,'hs_offer_revision_id',h.id,
+      'selling_case_id',o.selling_case_id,'offer_key',o.offer_key,
+      'channel_id',h.channel_id,
+      'proposed_start',decision._ppl_utc(h.proposed_start),
+      'proposed_end',decision._ppl_utc(h.proposed_end),
+      'quote_expiry',case when h.quote_expiry is null then null
+                          else h.quote_expiry::text end,
+      'commission_model',h.commission_model,
+      'commission_rate',decision._ppl_decimal(h.commission_rate),
+      'fixed_fee',decision._ppl_decimal(h.fixed_fee),
+      'per_settled_unit_fee',decision._ppl_decimal(h.per_settled_unit_fee),
+      'settlement_days',h.settlement_days,'returns_terms',h.returns_terms,
+      'cancellation_terms',h.cancellation_terms,'make_good_terms',h.make_good_terms,
+      'inventory_terms',h.inventory_terms,'exclusivity_terms',h.exclusivity_terms,
+      'other_terms',h.other_terms,'state',h.state,
+      'source_document_sha256',h.source_document_sha256,
+      'source_ref',h.source_ref,'confirmation_reason',h.confirmation_reason,
+      'revision_reason',h.revision_reason,
+      'created_at',decision._ppl_utc(h.created_at)) item
+      from heads h join biz.hs_offers o on o.id=h.hs_offer_id
+     where (state_filter is null or h.state=state_filter)
+       and (last_at is null or (h.created_at,h.id)<(last_at,last_id))
+     order by h.created_at desc,h.id desc limit lim+1
+  ), numbered as (
+    select *,row_number() over(order by sort_at desc,sort_id desc) rn
+      from candidates
+  )
+  select coalesce(jsonb_agg(item order by rn) filter(where rn<=lim),'[]'::jsonb),
+         count(*),max(sort_at) filter(where rn=lim),
+         max(sort_id) filter(where rn=lim)
+    into items,n,boundary_at,boundary_id from numbered;
+  if n>lim then next_cursor:=decision._ppl_cursor_encode(
+    'list_hs_offer_cards',filters,snap,boundary_at,boundary_id); end if;
+  return jsonb_build_object('schema_version',1,'data',jsonb_build_object(
+    'selling_case_id',case_id,'selling_case_revision_id',case_revision,
+    'snapshot_at',page->>'snapshot_at','items',items,
+    'next_cursor',next_cursor),'warnings','[]'::jsonb);
+exception when others then
+  get stacked diagnostics es=RETURNED_SQLSTATE,em=MESSAGE_TEXT,
+    ed=PG_EXCEPTION_DETAIL,eh=PG_EXCEPTION_HINT,ens=SCHEMA_NAME,
+    ec=CONSTRAINT_NAME;
+  perform app.sp_rethrow_or_redact(es,em,ed,eh,ens,ec);
+end $$;
+
+create function biz.get_selling_package_scenario_requirements(p_request jsonb)
+returns jsonb language plpgsql volatile security definer
+set search_path=biz,app,decision,pg_catalog,pg_temp as $$
+declare filters jsonb; page jsonb; snap timestamptz; last_at timestamptz;
+        last_id bigint; lim integer; case_revision bigint; items jsonb;
+        next_cursor text; n integer; boundary_at timestamptz;
+        boundary_id bigint; active decision.policy_pair_activation_events%rowtype;
+        es text; em text; ed text; eh text; ens text; ec text;
+begin
+  perform app.require_active_member();
+  perform app.ppl_assert_keys(p_request,array[
+    'schema_version','selling_case_revision_id','limit','after'],'');
+  case_revision:=app.ppl_int64(
+    p_request,'selling_case_revision_id','',false);
+  if not exists(select 1 from biz.selling_case_revisions where id=case_revision) then
+    perform app.sp_raise_error(
+      'PPL_NOT_FOUND','판매 판단 개정을 찾을 수 없습니다.',
+      '/selling_case_revision_id');
+  end if;
+  lim:=app.ppl_integer(p_request,'limit','',false,1,50);
+  filters:=p_request-'schema_version'-'limit'-'after';
+  page:=decision._ppl_page_context(
+    p_request,'get_selling_package_scenario_requirements',filters);
+  snap:=(page->>'snapshot_at')::timestamptz;
+  last_at:=(page->>'last_created_at')::timestamptz;
+  last_id:=(page->>'last_id')::bigint;
+  select * into active from decision.approved_policy_activation_as_of(snap);
+  if active.id is null then
+    return jsonb_build_object('schema_version',1,'data',jsonb_build_object(
+      'feature_status','policy_inactive','formula_version_id',null,
+      'risk_policy_id',null,'policy_activation_id',null,
+      'snapshot_at',page->>'snapshot_at','items','[]'::jsonb,
+      'next_cursor',null),'warnings','[]'::jsonb);
+  end if;
+  with current_hs as (
+    select h.* from biz.hs_offer_revisions h
+     where h.selling_case_revision_id=case_revision and h.state='confirmed'
+       and h.created_at<=snap and not exists(
+         select 1 from biz.hs_offer_revisions n
+          where n.supersedes_id=h.id and n.created_at<=snap)
+  ), current_link_set as (
+    select s.id from biz.selling_package_link_sets s
+     where s.selling_case_revision_id=case_revision and s.created_at<=snap
+       and not exists(select 1 from biz.selling_package_link_sets n
+                       where n.supersedes_id=s.id and n.created_at<=snap)
+     order by s.created_at desc,s.id desc limit 1
+  ), tuples as (
+    select h.id hs_id,null::bigint ppl_id,'no_ppl'::text ppl_mode,
+           h.created_at sort_at,h.id*2 sort_id,h.commission_model
+      from current_hs h
+    union all
+    select h.id,l.ppl_offer_revision_id,'ppl'::text,h.created_at,
+           h.id*2+1+l.id,h.commission_model
+      from current_hs h join current_link_set s on true
+      join biz.selling_package_candidate_links l
+        on l.link_set_id=s.id and l.hs_offer_revision_id=h.id
+      join biz.ppl_offer_revisions p on p.id=l.ppl_offer_revision_id
+     where p.state='confirmed' and p.created_at<=snap
+       and not exists(select 1 from biz.ppl_offer_revisions n
+                       where n.supersedes_id=p.id and n.created_at<=snap)
+  ), candidates as (
+    select t.sort_at,t.sort_id,jsonb_build_object(
+      'candidate_ref','hs_'||t.hs_id::text||case when t.ppl_id is null
+        then '_no_ppl' else '_ppl_'||t.ppl_id::text end,
+      'hs_offer_revision_id',t.hs_id,'ppl_offer_revision_id',t.ppl_id,
+      'ppl_mode',t.ppl_mode,'rules',jsonb_build_array(jsonb_build_object(
+        'formula_rule_id',rule.id,'metric_code',rule.metric_code,
+        'unit_code',rule.unit_code,'input_allowed',rule.id is not null,
+        'blocked_reason_code',case when rule.id is null
+          then 'hs_commission_unmapped' else null end))) item
+      from tuples t left join lateral(
+        select r.id,r.metric_code,r.unit_code
+          from decision.formula_commission_rules r
+         where r.formula_version_id=active.formula_version_id
+           and r.commission_model=t.commission_model
+         order by r.id limit 1
+      ) rule on true
+     where last_at is null or (t.sort_at,t.sort_id)<(last_at,last_id)
+     order by t.sort_at desc,t.sort_id desc limit lim+1
+  ), numbered as (
+    select *,row_number() over(order by sort_at desc,sort_id desc) rn
+      from candidates
+  )
+  select coalesce(jsonb_agg(item order by rn) filter(where rn<=lim),'[]'::jsonb),
+         count(*),max(sort_at) filter(where rn=lim),
+         max(sort_id) filter(where rn=lim)
+    into items,n,boundary_at,boundary_id from numbered;
+  if n>lim then next_cursor:=decision._ppl_cursor_encode(
+    'get_selling_package_scenario_requirements',filters,snap,
+    boundary_at,boundary_id); end if;
+  return jsonb_build_object('schema_version',1,'data',jsonb_build_object(
+    'feature_status','active','formula_version_id',active.formula_version_id,
+    'risk_policy_id',active.risk_policy_id,'policy_activation_id',active.id,
+    'snapshot_at',page->>'snapshot_at','items',items,
+    'next_cursor',next_cursor),'warnings','[]'::jsonb);
+exception when others then
+  get stacked diagnostics es=RETURNED_SQLSTATE,em=MESSAGE_TEXT,
+    ed=PG_EXCEPTION_DETAIL,eh=PG_EXCEPTION_HINT,ens=SCHEMA_NAME,
+    ec=CONSTRAINT_NAME;
+  perform app.sp_rethrow_or_redact(es,em,ed,eh,ens,ec);
+end $$;
+
+create function biz.get_selling_package_recommendation(p_request jsonb)
+returns jsonb language plpgsql volatile security definer
+set search_path=biz,app,decision,pg_catalog,pg_temp as $$
+declare filters jsonb; page jsonb; snap timestamptz; last_at timestamptz;
+        last_id bigint; lim integer; batch_id bigint;
+        batch decision.selling_package_evaluation_batches%rowtype;
+        items jsonb; next_cursor text; n integer; boundary_at timestamptz;
+        boundary_id bigint; winner_value jsonb; stale_value boolean;
+        es text; em text; ed text; eh text; ens text; ec text;
+begin
+  perform app.require_active_member();
+  perform app.ppl_assert_keys(p_request,array[
+    'schema_version','evaluation_batch_id','limit','after'],'');
+  batch_id:=app.ppl_int64(p_request,'evaluation_batch_id','',false);
+  lim:=app.ppl_integer(p_request,'limit','',false,1,50);
+  filters:=p_request-'schema_version'-'limit'-'after';
+  page:=decision._ppl_page_context(
+    p_request,'get_selling_package_recommendation',filters);
+  snap:=(page->>'snapshot_at')::timestamptz;
+  last_at:=(page->>'last_created_at')::timestamptz;
+  last_id:=(page->>'last_id')::bigint;
+  select * into batch from decision.selling_package_evaluation_batches
+   where id=batch_id and created_at<=snap;
+  if not found then perform app.sp_raise_error(
+    'PPL_NOT_FOUND','패키지 평가 묶음을 찾을 수 없습니다.',
+    '/evaluation_batch_id'); end if;
+  stale_value:=
+    not exists(select 1 from biz.selling_case_revisions r
+      where r.id=batch.selling_case_revision_id and not exists(
+        select 1 from biz.selling_case_revisions n
+         where n.supersedes_id=r.id and n.created_at<=snap))
+    or not exists(select 1 from decision.selling_package_scenario_sets s
+      where s.id=batch.scenario_set_id and not exists(
+        select 1 from decision.selling_package_scenario_sets n
+         where n.supersedes_id=s.id and n.created_at<=snap))
+    or not exists(select 1 from decision.approved_policy_activation_as_of(snap) a
+      where a.id=batch.policy_activation_id
+        and a.formula_version_id=batch.formula_version_id
+        and a.risk_policy_id=batch.risk_policy_id);
+  select jsonb_build_object(
+    'package_evaluation_id',e.id,'rank',e.rank,
+    'hs_offer_revision_id',e.hs_offer_revision_id,
+    'ppl_offer_revision_id',e.ppl_offer_revision_id,'ppl_mode',e.ppl_mode,
+    'manual_policy_action',e.manual_policy_action)
+    into winner_value from decision.selling_package_evaluations e
+   where e.id=batch.winner_package_evaluation_id
+     and e.evaluation_batch_id=batch.id;
+  with candidates as (
+    select e.created_at sort_at,e.id sort_id,e.rank,jsonb_build_object(
+      'package_evaluation_id',e.id,'rank',e.rank,
+      'hs_offer_revision_id',e.hs_offer_revision_id,
+      'ppl_offer_revision_id',e.ppl_offer_revision_id,'ppl_mode',e.ppl_mode,
+      'hs_channel_id',e.hs_channel_id,'hs_start',decision._ppl_utc(e.hs_start),
+      'hs_end',decision._ppl_utc(e.hs_end),'ppl_channel_id',e.ppl_channel_id,
+      'ppl_program_id',e.ppl_program_id,
+      'ppl_start',case when e.ppl_start is null then null
+        else decision._ppl_utc(e.ppl_start) end,
+      'ppl_end',case when e.ppl_end is null then null
+        else decision._ppl_utc(e.ppl_end) end,
+      'ppl_timing_hours',decision._ppl_decimal(e.ppl_timing_hours),
+      'hs_commission_amount',decision._ppl_decimal(e.hs_commission_amount),
+      'hs_fixed_fee',decision._ppl_decimal(e.hs_fixed_fee),
+      'ppl_all_in_cost',decision._ppl_decimal(e.ppl_all_in_cost),
+      'total_committed_cost',decision._ppl_decimal(e.total_committed_cost),
+      'downside_contribution',decision._ppl_decimal(e.downside_contribution),
+      'base_contribution',decision._ppl_decimal(e.base_contribution),
+      'upside_contribution',decision._ppl_decimal(e.upside_contribution),
+      'downside_profit',decision._ppl_decimal(e.downside_profit),
+      'base_profit',decision._ppl_decimal(e.base_profit),
+      'upside_profit',decision._ppl_decimal(e.upside_profit),
+      'required_contribution_to_break_even',
+        decision._ppl_decimal(e.required_contribution_to_break_even),
+      'scenario_based_quote_ceiling',
+        decision._ppl_decimal(e.scenario_based_quote_ceiling),
+      'manual_policy_action',e.manual_policy_action,
+      'reason_codes',to_jsonb(e.reason_codes),'missing_fields',e.missing_fields,
+      'evidence_grade',e.evidence_grade,'tie_break',jsonb_build_object(
+        'action_precedence',(e.tie_break->>'action_precedence')::integer,
+        'base_profit',decision._ppl_decimal(e.base_profit),
+        'downside_profit',decision._ppl_decimal(e.downside_profit),
+        'total_committed_cost',decision._ppl_decimal(e.total_committed_cost),
+        'hs_start',decision._ppl_utc(e.hs_start),
+        'hs_offer_revision_id',e.hs_offer_revision_id,
+        'ppl_offer_revision_id_or_zero',coalesce(e.ppl_offer_revision_id,0))) item
+      from decision.selling_package_evaluations e
+     where e.evaluation_batch_id=batch_id and e.created_at<=snap
+       and (last_at is null or (e.created_at,e.id)>(last_at,last_id))
+     order by e.rank asc limit lim+1
+  ), numbered as (
+    select *,row_number() over(order by rank asc) rn from candidates
+  )
+  select coalesce(jsonb_agg(item order by rn) filter(where rn<=lim),'[]'::jsonb),
+         count(*),max(sort_at) filter(where rn=lim),
+         max(sort_id) filter(where rn=lim)
+    into items,n,boundary_at,boundary_id from numbered;
+  if n>lim then next_cursor:=decision._ppl_cursor_encode(
+    'get_selling_package_recommendation',filters,snap,
+    boundary_at,boundary_id); end if;
+  return jsonb_build_object('schema_version',1,'data',jsonb_build_object(
+    'evaluation_batch_id',batch.id,'selling_case_id',batch.selling_case_id,
+    'selling_case_revision_id',batch.selling_case_revision_id,
+    'formula_version_id',batch.formula_version_id,
+    'risk_policy_id',batch.risk_policy_id,
+    'policy_activation_id',batch.policy_activation_id,
+    'decision_cutoff_at',decision._ppl_utc(batch.cutoff_at),
+    'snapshot_at',page->>'snapshot_at','snapshot_sha256',batch.snapshot_sha256,
+    'snapshot_hash_contract',batch.snapshot_format,'stale',stale_value,
+    'winner',winner_value,'items',items,'next_cursor',next_cursor),
+    'warnings','[]'::jsonb);
+exception when others then
+  get stacked diagnostics es=RETURNED_SQLSTATE,em=MESSAGE_TEXT,
+    ed=PG_EXCEPTION_DETAIL,eh=PG_EXCEPTION_HINT,ens=SCHEMA_NAME,
+    ec=CONSTRAINT_NAME;
+  perform app.sp_rethrow_or_redact(es,em,ed,eh,ens,ec);
+end $$;
+
+create function biz.get_selling_package_evidence(p_request jsonb) returns jsonb
+language plpgsql volatile security definer
+set search_path=biz,app,decision,pg_catalog,pg_temp as $$
+declare filters jsonb; page jsonb; snap timestamptz; last_at timestamptz;
+        last_id bigint; lim integer; batch_id bigint; eval_id bigint;
+        section_value text; items jsonb; next_cursor text; n integer;
+        boundary_at timestamptz; boundary_id bigint;
+        es text; em text; ed text; eh text; ens text; ec text;
+begin
+  perform app.require_active_member();
+  perform app.ppl_assert_keys(p_request,array[
+    'schema_version','evaluation_batch_id','package_evaluation_id',
+    'section','limit','after'],'');
+  batch_id:=app.ppl_int64(p_request,'evaluation_batch_id','',false);
+  eval_id:=app.ppl_int64(p_request,'package_evaluation_id','',true);
+  if jsonb_typeof(p_request->'section') is distinct from 'string' then
+    perform app.sp_raise_error(
+      'PPL_INVALID_TYPE','증거 섹션이 올바르지 않습니다.','/section');
+  end if;
+  section_value:=p_request->>'section';
+  if section_value not in (
+    'input_bindings','hs_terms','ppl_terms','constraints','scenarios',
+    'historical_shadow','calculation','ranking'
+  ) then perform app.sp_raise_error(
+    'PPL_INVALID_ENUM','증거 섹션이 올바르지 않습니다.','/section'); end if;
+  if not exists(select 1 from decision.selling_package_evaluation_batches
+                 where id=batch_id) then perform app.sp_raise_error(
+    'PPL_NOT_FOUND','패키지 평가 묶음을 찾을 수 없습니다.',
+    '/evaluation_batch_id'); end if;
+  if eval_id is not null and not exists(
+    select 1 from decision.selling_package_evaluations
+     where id=eval_id and evaluation_batch_id=batch_id
+  ) then perform app.sp_raise_error(
+    'PPL_SCOPE_MISMATCH','패키지 증거 범위가 평가와 다릅니다.',
+    '/package_evaluation_id'); end if;
+  lim:=app.ppl_integer(p_request,'limit','',false,1,50);
+  filters:=p_request-'schema_version'-'limit'-'after';
+  page:=decision._ppl_page_context(
+    p_request,'get_selling_package_evidence',filters);
+  snap:=(page->>'snapshot_at')::timestamptz;
+  last_at:=(page->>'last_created_at')::timestamptz;
+  last_id:=(page->>'last_id')::bigint;
+  with source_items as (
+    select s.id evidence_item_id,s.created_at,
+      s.evidence_kind fact_key,null::text display_value,
+      case s.evidence_kind when 'hs_offer' then 'hs_offer'
+        when 'ppl_offer' then 'ppl_offer' else 'scenario' end entity_kind,
+      case s.evidence_kind when 'hs_offer' then e.hs_offer_revision_id
+        when 'ppl_offer' then e.ppl_offer_revision_id
+        else e.scenario_baseline_id end entity_id,
+      case s.evidence_kind when 'hs_offer' then e.hs_offer_revision_id
+        when 'ppl_offer' then e.ppl_offer_revision_id
+        else e.scenario_baseline_id end revision_id,
+      s.source_ref,null::bigint evidence_id,'included'::text disposition,
+      null::text reason_code,b.cutoff_at,e.evidence_grade
+      from decision.selling_package_evaluation_evidence s
+      join decision.selling_package_evaluations e
+        on e.id=s.package_evaluation_id
+      join decision.selling_package_evaluation_batches b
+        on b.id=e.evaluation_batch_id
+     where e.evaluation_batch_id=batch_id
+       and (eval_id is null or e.id=eval_id)
+       and ((section_value='hs_terms' and s.evidence_kind='hs_offer') or
+            (section_value='ppl_terms' and s.evidence_kind='ppl_offer') or
+            (section_value='scenarios' and s.evidence_kind='scenario_baseline'))
+  ), derived_items as (
+    select e.id*1000+v.slot evidence_item_id,e.created_at,
+      v.fact_key,v.display_value,v.entity_kind,e.id entity_id,
+      v.revision_id,null::text source_ref,null::bigint evidence_id,
+      'included'::text disposition,null::text reason_code,b.cutoff_at,
+      e.evidence_grade
+      from decision.selling_package_evaluations e
+      join decision.selling_package_evaluation_batches b
+        on b.id=e.evaluation_batch_id
+      cross join lateral(values
+        (1,'snapshot_sha256',b.snapshot_sha256,'calculation',b.id),
+        (2,'calculation',e.manual_policy_action,'calculation',e.id),
+        (3,'rank',e.rank::text,'ranking',e.id)
+      ) v(slot,fact_key,display_value,entity_kind,revision_id)
+     where e.evaluation_batch_id=batch_id
+       and (eval_id is null or e.id=eval_id)
+       and ((section_value='input_bindings' and v.slot=1) or
+            (section_value='calculation' and v.slot=2) or
+            (section_value='ranking' and v.slot=3))
+  ), reason_items as (
+    select e.id*1000+100+r.ordinality evidence_item_id,e.created_at,
+      'reason.'||r.code fact_key,r.code display_value,'calculation' entity_kind,
+      e.id entity_id,e.id revision_id,null::text source_ref,
+      null::bigint evidence_id,
+      case when r.code='calculation_available' then 'included'
+           else 'excluded' end disposition,
+      case when r.code='calculation_available' then null else r.code end reason_code,
+      b.cutoff_at,e.evidence_grade
+      from decision.selling_package_evaluations e
+      join decision.selling_package_evaluation_batches b
+        on b.id=e.evaluation_batch_id
+      cross join lateral unnest(e.reason_codes) with ordinality r(code,ordinality)
+     where section_value='constraints' and e.evaluation_batch_id=batch_id
+       and (eval_id is null or e.id=eval_id)
+  ), missing_items as (
+    select e.id*1000+200+m.ordinality evidence_item_id,e.created_at,
+      'missing.'||(m.item->>'code') fact_key,null::text display_value,
+      'calculation' entity_kind,
+      coalesce((m.item->>'scope_id')::bigint,e.id) entity_id,e.id revision_id,
+      null::text source_ref,null::bigint evidence_id,'excluded' disposition,
+      m.item->>'code' reason_code,b.cutoff_at,e.evidence_grade
+      from decision.selling_package_evaluations e
+      join decision.selling_package_evaluation_batches b
+        on b.id=e.evaluation_batch_id
+      cross join lateral jsonb_array_elements(e.missing_fields)
+        with ordinality m(item,ordinality)
+     where section_value='constraints' and e.evaluation_batch_id=batch_id
+       and (eval_id is null or e.id=eval_id)
+  ), all_items as (
+    select * from source_items union all select * from derived_items
+    union all select * from reason_items union all select * from missing_items
+  ), candidates as (
+    select created_at sort_at,evidence_item_id sort_id,jsonb_build_object(
+      'evidence_item_id',evidence_item_id,'fact_key',fact_key,
+      'display_value',display_value,'entity_kind',entity_kind,
+      'entity_id',entity_id,'revision_id',revision_id,'source_ref',source_ref,
+      'evidence_id',evidence_id,'disposition',disposition,
+      'reason_code',reason_code,'cutoff_at',decision._ppl_utc(cutoff_at),
+      'evidence_grade',evidence_grade) item
+      from all_items where created_at<=snap
+       and (last_at is null or (created_at,evidence_item_id)<(last_at,last_id))
+     order by created_at desc,evidence_item_id desc limit lim+1
+  ), numbered as (
+    select *,row_number() over(order by sort_at desc,sort_id desc) rn
+      from candidates
+  )
+  select coalesce(jsonb_agg(item order by rn) filter(where rn<=lim),'[]'::jsonb),
+         count(*),max(sort_at) filter(where rn=lim),
+         max(sort_id) filter(where rn=lim)
+    into items,n,boundary_at,boundary_id from numbered;
+  if n>lim then next_cursor:=decision._ppl_cursor_encode(
+    'get_selling_package_evidence',filters,snap,boundary_at,boundary_id); end if;
+  return jsonb_build_object('schema_version',1,'data',jsonb_build_object(
+    'evaluation_batch_id',batch_id,'package_evaluation_id',eval_id,
+    'section',section_value,'snapshot_at',page->>'snapshot_at',
+    'items',items,'next_cursor',next_cursor),'warnings','[]'::jsonb);
+exception when others then
+  get stacked diagnostics es=RETURNED_SQLSTATE,em=MESSAGE_TEXT,
+    ed=PG_EXCEPTION_DETAIL,eh=PG_EXCEPTION_HINT,ens=SCHEMA_NAME,
+    ec=CONSTRAINT_NAME;
+  perform app.sp_rethrow_or_redact(es,em,ed,eh,ens,ec);
+end $$;
+
+create function biz.get_selling_package_revision_history(p_request jsonb)
+returns jsonb language plpgsql volatile security definer
+set search_path=biz,app,decision,pg_catalog,pg_temp as $$
+declare filters jsonb; page jsonb; snap timestamptz; last_at timestamptz;
+        last_id bigint; lim integer; case_id bigint; kind_value text;
+        items jsonb; next_cursor text; n integer; boundary_at timestamptz;
+        boundary_id bigint; es text; em text; ed text; eh text; ens text; ec text;
+begin
+  perform app.require_active_member();
+  perform app.ppl_assert_keys(p_request,array[
+    'schema_version','selling_case_id','kind','limit','after'],'');
+  case_id:=app.ppl_int64(p_request,'selling_case_id','',false);
+  if not exists(select 1 from biz.selling_cases where id=case_id) then
+    perform app.sp_raise_error(
+      'PPL_NOT_FOUND','판매 판단을 찾을 수 없습니다.','/selling_case_id');
+  end if;
+  if jsonb_typeof(p_request->'kind') is distinct from 'string' then
+    perform app.sp_raise_error(
+      'PPL_INVALID_TYPE','이력 종류가 올바르지 않습니다.','/kind');
+  end if;
+  kind_value:=p_request->>'kind';
+  if kind_value not in (
+    'selling_case','hs_offer','candidate_links','scenario','evaluation',
+    'owner_decision'
+  ) then perform app.sp_raise_error(
+    'PPL_INVALID_ENUM','이력 종류가 올바르지 않습니다.','/kind'); end if;
+  lim:=app.ppl_integer(p_request,'limit','',false,1,50);
+  filters:=p_request-'schema_version'-'limit'-'after';
+  page:=decision._ppl_page_context(
+    p_request,'get_selling_package_revision_history',filters);
+  snap:=(page->>'snapshot_at')::timestamptz;
+  last_at:=(page->>'last_created_at')::timestamptz;
+  last_id:=(page->>'last_id')::bigint;
+  with all_rows as (
+    select r.id history_item_id,r.created_at,'selling_case'::text kind,
+      r.selling_case_id entity_id,r.id revision_id,
+      r.supersedes_id supersedes_revision_id,null::text state,
+      r.revision_reason reason,r.created_by actor_id
+      from biz.selling_case_revisions r
+     where kind_value='selling_case' and r.selling_case_id=case_id
+    union all
+    select r.id,r.created_at,'hs_offer',o.id,r.id,r.supersedes_id,r.state,
+      r.revision_reason,r.created_by
+      from biz.hs_offer_revisions r join biz.hs_offers o on o.id=r.hs_offer_id
+     where kind_value='hs_offer' and o.selling_case_id=case_id
+    union all
+    select s.id,s.created_at,'candidate_links',s.id,s.id,s.supersedes_id,
+      'confirmed',s.confirmation_reason,s.created_by
+      from biz.selling_package_link_sets s
+      join biz.selling_case_revisions r on r.id=s.selling_case_revision_id
+     where kind_value='candidate_links' and r.selling_case_id=case_id
+    union all
+    select s.id,s.created_at,'scenario',s.id,s.id,s.supersedes_id,
+      'confirmed',s.confirmation_reason,s.created_by
+      from decision.selling_package_scenario_sets s
+      join biz.selling_case_revisions r on r.id=s.selling_case_revision_id
+     where kind_value='scenario' and r.selling_case_id=case_id
+    union all
+    select b.id,b.created_at,'evaluation',b.id,null::bigint,null::bigint,
+      case when exists(select 1 from biz.selling_case_revisions r
+        where r.id=b.selling_case_revision_id and not exists(
+          select 1 from biz.selling_case_revisions n
+           where n.supersedes_id=r.id and n.created_at<=snap))
+        then 'sealed' else 'stale' end,
+      'sealed evaluation',b.created_by
+      from decision.selling_package_evaluation_batches b
+     where kind_value='evaluation' and b.selling_case_id=case_id
+    union all
+    select d.id,d.decided_at,'owner_decision',d.id,null::bigint,null::bigint,
+      d.owner_action,d.reason,d.decided_by
+      from biz.selling_package_owner_decisions d
+     where kind_value='owner_decision' and d.selling_case_id=case_id
+  ), candidates as (
+    select created_at sort_at,history_item_id sort_id,jsonb_build_object(
+      'history_item_id',history_item_id,'kind',kind,'entity_id',entity_id,
+      'revision_id',revision_id,
+      'supersedes_revision_id',supersedes_revision_id,'state',state,
+      'reason',reason,'actor_id',actor_id::text,
+      'recorded_at',decision._ppl_utc(created_at)) item
+      from all_rows where created_at<=snap
+       and (last_at is null or (created_at,history_item_id)<(last_at,last_id))
+     order by created_at desc,history_item_id desc limit lim+1
+  ), numbered as (
+    select *,row_number() over(order by sort_at desc,sort_id desc) rn
+      from candidates
+  )
+  select coalesce(jsonb_agg(item order by rn) filter(where rn<=lim),'[]'::jsonb),
+         count(*),max(sort_at) filter(where rn=lim),
+         max(sort_id) filter(where rn=lim)
+    into items,n,boundary_at,boundary_id from numbered;
+  if n>lim then next_cursor:=decision._ppl_cursor_encode(
+    'get_selling_package_revision_history',filters,snap,
+    boundary_at,boundary_id); end if;
+  return jsonb_build_object('schema_version',1,'data',jsonb_build_object(
+    'selling_case_id',case_id,'kind',kind_value,
+    'snapshot_at',page->>'snapshot_at','items',items,
+    'next_cursor',next_cursor),'warnings','[]'::jsonb);
+exception when others then
+  get stacked diagnostics es=RETURNED_SQLSTATE,em=MESSAGE_TEXT,
+    ed=PG_EXCEPTION_DETAIL,eh=PG_EXCEPTION_HINT,ens=SCHEMA_NAME,
+    ec=CONSTRAINT_NAME;
+  perform app.sp_rethrow_or_redact(es,em,ed,eh,ens,ec);
+end $$;
+
+revoke all on function
+  biz.get_selling_package_capabilities(),
+  biz.get_selling_package_command_result(jsonb),
+  biz.list_selling_products(jsonb),biz.list_selling_case_cards(jsonb),
+  biz.list_hs_offer_cards(jsonb),
+  biz.get_selling_package_scenario_requirements(jsonb),
+  biz.get_selling_package_recommendation(jsonb),
+  biz.get_selling_package_evidence(jsonb),
+  biz.get_selling_package_revision_history(jsonb)
+  from public,anon,authenticated;
+grant execute on function
+  biz.get_selling_package_capabilities(),
+  biz.get_selling_package_command_result(jsonb),
+  biz.list_selling_products(jsonb),biz.list_selling_case_cards(jsonb),
+  biz.list_hs_offer_cards(jsonb),
+  biz.get_selling_package_scenario_requirements(jsonb),
+  biz.get_selling_package_recommendation(jsonb),
+  biz.get_selling_package_evidence(jsonb),
+  biz.get_selling_package_revision_history(jsonb)
+  to authenticated;

@@ -34,6 +34,15 @@ PUBLIC_FUNCTIONS = {
     ("biz", "record_selling_package_manual_scenarios", "p_command jsonb"),
     ("biz", "seal_selling_package_evaluation", "p_command jsonb"),
     ("biz", "record_selling_package_owner_decision", "p_command jsonb"),
+    ("biz", "get_selling_package_capabilities", ""),
+    ("biz", "get_selling_package_command_result", "p_request jsonb"),
+    ("biz", "list_selling_products", "p_request jsonb"),
+    ("biz", "list_selling_case_cards", "p_request jsonb"),
+    ("biz", "list_hs_offer_cards", "p_request jsonb"),
+    ("biz", "get_selling_package_scenario_requirements", "p_request jsonb"),
+    ("biz", "get_selling_package_recommendation", "p_request jsonb"),
+    ("biz", "get_selling_package_evidence", "p_request jsonb"),
+    ("biz", "get_selling_package_revision_history", "p_request jsonb"),
 }
 PRIVATE_FUNCTIONS = {
     "sp_raise_error",
@@ -247,3 +256,38 @@ def test_selling_package_function_relation_policy_and_sequence_acl_is_closed(db)
               and c.relname='selling_package_owner_decisions'"""
     ).fetchone()
     assert owner_relation == (True, True, False, False)
+
+
+def test_selling_package_reads_avoid_mutable_metric_views_and_close_grants(db):
+    definitions = db.execute(
+        """select p.proname,pg_get_functiondef(p.oid),p.provolatile,p.prosecdef,
+                  has_function_privilege('authenticated',p.oid,'EXECUTE'),
+                  has_function_privilege('anon',p.oid,'EXECUTE')
+             from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+            where n.nspname='biz' and p.proname=any(%s)
+            order by p.proname""",
+        (list(READ_FUNCTIONS := sorted(
+            name for schema, name, _ in PUBLIC_FUNCTIONS
+            if name.startswith((
+                "get_selling_", "list_selling_", "list_hs_offer_",
+            ))
+        )),),
+    ).fetchall()
+    assert len(READ_FUNCTIONS) == 9
+    assert [name for name, *_ in definitions] == READ_FUNCTIONS
+    for name, definition, volatility, security_definer, authenticated, anon in definitions:
+        assert "biz.slot_pnl" not in definition
+        assert "biz.ppl_monthly" not in definition
+        assert security_definer is True
+        assert authenticated is True
+        assert anon is False
+        assert volatility in {"s", "v"}
+
+
+def test_selling_package_error_boundary_preserves_invalid_cursor_code(db):
+    definition = db.execute(
+        """select pg_get_functiondef(p.oid)
+             from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+            where n.nspname='app' and p.proname='sp_rethrow_or_redact'"""
+    ).fetchone()[0]
+    assert "PPL_INVALID_CURSOR" in definition

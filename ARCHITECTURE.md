@@ -6,7 +6,7 @@
 > this file disagree about a fact, this file wins. Fix staleness in the same
 > commit that exposes it.
 
-*Last verified: 2026-07-18 @ f802ba9 + Task 3A corrected working tree*
+*Last verified: 2026-07-19 @ 02447ea + Task 3P Task 3 working tree*
 
 ---
 
@@ -65,7 +65,7 @@ work; Task 3A supplies only the fail-closed infrastructure. Provider/network/
 scraping work is absent from this milestone. Broad chat and learning phases are
 deferred, not removed.
 
-### Planned product-first selling-package layer
+### Product-first selling-package backend layer
 
 ADR-011 and
 `docs/superpowers/specs/2026-07-18-product-first-selling-package-design.md`
@@ -73,12 +73,20 @@ retain the frozen PPL slice as an additive sub-contract and place it inside the
 actual owner outcome: select a product, compare real home-shopping offers, pair
 each with a real PPL option or server-created no-PPL alternative, and receive
 one sealed backend-ranked package plus alternatives and evidence. The separate
-design-only wire is `docs/domain/selling-package-api-v1.md`; its implementation
-plan is
+frozen wire is `docs/domain/selling-package-api-v1.md`; its implementation plan is
 `docs/superpowers/plans/2026-07-18-product-first-selling-package-backend.md`.
-No selling-package migration, RPC, ranking result, deployment, booking, or spend
-exists yet. Until the planned backend lands and receives independent review,
-the Windows client must not present a product-first recommendation as available.
+Task 3P Tasks 1-3 add six immutable/revisioned `biz` domain tables, six private
+scenario/evaluation/evidence tables, one intent-only owner-decision table, seven
+owner commands, and exactly nine authenticated read RPCs: one closed capability
+probe plus eight active-member data reads
+(`supabase/migrations/20260718000100_selling_package_domain.sql`,
+`supabase/migrations/20260718000200_selling_package_evaluation.sql:1216-2013`).
+The server creates every no-PPL alternative, deterministically seals one winner
+or a null abstention, and projects recommendation/evidence/history only from
+package-owned immutable sources. These reads never consult `biz.slot_pnl` or
+`biz.ppl_monthly`; `historical_shadow` is empty/descriptive and cannot affect
+calculation, action, rank, or winner. Deployment, booking, spend, Task 5B/web,
+and accuracy follow-on activation remain outside this implementation.
 
 ---
 
@@ -97,8 +105,8 @@ Excel sources (gitignored; NEVER committed)
              Supabase local stack (Docker): Postgres 54322 / PostgREST+GoTrue 54321
                ├─ app.members / app.command_receipts / app.ppl_reference_clock
                │                    private membership, receipts, reference watermark
-               ├─ decision.*       14 private policy/scenario/evaluation/evidence tables
-               ├─ biz.*            22 tables + metric/revision-head views
+               ├─ decision.*       20 private policy/scenario/evaluation/evidence tables
+               ├─ biz.*            29 tables + metric/revision-head views
                └─ trust.evidence   append-only, server-side hash chain
                                                 │ active-member reads + active-owner command RPCs
                                                 ▼
@@ -125,11 +133,11 @@ activation.
 | Path | Role |
 |------|------|
 | `import/` | Python import pipeline: 2 pure parsers, 2 loaders (internal + agency), merge-checklist, reconciler, orchestrator, profiler, measurement instrument (+ `import/tests/`, 126 tests) |
-| `supabase/` | Schema source of truth: 22 migrations in `supabase/migrations/` + `supabase/config.toml` (local-stack posture pins; verified via `$ rg --files supabase/migrations | sort` → 22 paths) |
-| `db/` | `db/tests/` — 433 pytest tests against a live local stack via per-test scratch databases (`/Users/hyungkoookkim/evidence-ledger/.venv/bin/python -m pytest --collect-only -q db/tests` → `433 tests collected in 0.11s`) |
+| `supabase/` | Schema source of truth: 24 migrations in `supabase/migrations/` + `supabase/config.toml` (local-stack posture pins; verified via `$ rg --files supabase/migrations | sort` → 24 paths) |
+| `db/` | `db/tests/` — 472 pytest tests against a live local stack via per-test scratch databases (`/Users/hyungkoookkim/evidence-ledger/.venv/bin/python -m pytest -p no:cacheprovider --collect-only -q db/tests` → `472 tests collected in 0.10s`) |
 | `ios/` | `ios/EvidenceLedger/` — XcodeGen project, SwiftUI sources, 7 XCTest model/format tests |
 | `scripts/` | Governance gates + shell harnesses, plus guarded Task-3 policy operations and persisted-snapshot measurement clients |
-| `tests/` | `tests/unit/` — 91 tests (gate scripts, cross-source reconciliation, and Task-3 policy/measurement clients; `pytest --collect-only -q tests/unit` → 91) |
+| `tests/` | `tests/unit/` — 94 tests (gate scripts, cross-source reconciliation, and policy/package measurement clients; `pytest -p no:cacheprovider --collect-only -q tests/unit` → 94) |
 | `docs/` | Owner manual (`docs/MANUAL.md`), approved design spec, handoff, data-source analyses |
 | `coordination/` | Tree-collision primitives: `coordination/bin/` claim/release-lock + `coordination/presence/` active-writer signal |
 | `.github/` | `.github/workflows/ci.yml` — 4 parallel Python CI jobs (no macOS/iOS job) |
@@ -174,6 +182,7 @@ activation.
 | `seal_ppl_offer_evaluation` / `record_ppl_owner_decision` | `supabase/migrations/20260717000600_offer_evaluation.sql:1290`, `:1465` | Idempotent active-owner seal and compatible-action/booking commands |
 | `_assert_ppl_booking_budget` | `supabase/migrations/20260717000600_offer_evaluation.sql:1385` | Private global→choice→policy/month lock path that re-reads spend at its server stamp |
 | Task-3 decision reads | `supabase/migrations/20260717000600_offer_evaluation.sql:1715-2320` | One authenticated capability probe plus five volatile snapshot/keyset paged reads requiring active membership |
+| Task-3P selling-package reads | `supabase/migrations/20260718000200_selling_package_evaluation.sql:1216-2013` | One closed authenticated capability probe plus eight active-member recovery/product/case/offer/scenario/recommendation/evidence/history RPCs with fixed projections and filter-bound snapshot cursors |
 | `evidence_chain` | `supabase/migrations/20260717000600_offer_evaluation.sql:19-32` | Currently executed server-side hash-chain trigger function body; the trigger was originally installed at `supabase/migrations/20260702000600_trust_evidence.sql:27-29` |
 | `Supa` | `ios/EvidenceLedger/Sources/Services/Supa.swift:3-8` | Single static SupabaseClient |
 | `BroadcastListModel` | `ios/EvidenceLedger/Sources/Features/Broadcasts/BroadcastListModel.swift:4-15` | @Observable slot_pnl fetch + by-month grouping |
@@ -236,14 +245,22 @@ may call `get_ppl_decision_capabilities` to obtain a closed capability state;
 active members may call the five paged reads `get_ppl_scenario_requirements`,
 `list_ppl_choice_set_cards`, `get_ppl_offer_comparison`,
 `get_ppl_offer_evidence`, and `get_ppl_revision_history`. The private `app` and
-`decision` schemas are not PostgREST-exposed (`supabase/config.toml:13`).
+`decision` schemas are not PostgREST-exposed (`supabase/config.toml:13`). The
+product-first surface adds seven active-owner commands—create/revise a case,
+record an HS offer revision, record candidate links, record manual scenarios,
+seal an evaluation, and record intent-only owner decision—and exactly nine
+reads: `get_selling_package_capabilities`, `get_selling_package_command_result`,
+`list_selling_products`, `list_selling_case_cards`, `list_hs_offer_cards`,
+`get_selling_package_scenario_requirements`,
+`get_selling_package_recommendation`, `get_selling_package_evidence`, and
+`get_selling_package_revision_history`.
 
 **Sharp edges / known traps:**
 - pgcrypto is created in migration 1 (`supabase/migrations/20260702000100_schemas_roles.sql:2`) — the chain trigger's digest() calls depend on it.
 - `biz.broadcast_slots` deliberately has NO unique(channel, datetime): same-day rebroadcasts are legitimate (`supabase/migrations/20260702000300_biz_broadcasts.sql:21`).
 - Dropping the role existence guards in migration 1 breaks the scratch-DB harness on second run (roles are cluster-level; `supabase/migrations/20260702000100_schemas_roles.sql:10-17`).
 
-Test inventory: db suite = 433 tests (verified via `$ /Users/hyungkoookkim/evidence-ledger/.venv/bin/python -m pytest --collect-only -q db/tests` → `433 tests collected in 0.11s`). The `db` fixture starts at `db/tests/conftest.py:39`, installs scratch Supabase auth helpers, creates `test_` + uuid12 per test, applies all migrations, and DROPs WITH (FORCE) in finally — hermetic w.r.t. the default database.
+Test inventory: db suite = 472 tests (verified via `$ /Users/hyungkoookkim/evidence-ledger/.venv/bin/python -m pytest -p no:cacheprovider --collect-only -q db/tests` → `472 tests collected in 0.10s`). The `db` fixture starts at `db/tests/conftest.py:39`, installs scratch Supabase auth helpers, creates `test_` + uuid12 per test, applies all migrations, and DROPs WITH (FORCE) in finally — hermetic w.r.t. the default database.
 
 ### §4.2 Import pipeline (Python, `import/`)
 
@@ -335,7 +352,7 @@ without a Last-verified bump.
 
 The runtime creates four schemas: exposed `biz` and `trust` (`supabase/migrations/20260702000100_schemas_roles.sql:4-5`) plus private, unexposed `app` (`supabase/migrations/20260717000100_app_membership.sql:1`) and `decision` (`supabase/migrations/20260717000500_decision_policy.sql:33-34`). The `learn` schema (predictions/outcomes/reflections/lessons) is SPEC-ONLY — `docs/superpowers/specs/2026-07-02-evidence-ledger-design.md:155` — and does not exist in the DB (verified via `$ rg -n 'create schema.*learn' supabase/migrations` → exit 1, no matches). Do not document it as existing.
 
-**Tables (22 biz + 1 trust + 3 private app + 14 private decision) with canonical runtime write sites (type declarations are not write evidence):** the new decision count is command-backed above; `$ rg -n '^create table biz\.' supabase/migrations | wc -l` → 22.
+**Tables (29 biz + 1 trust + 3 private app + 20 private decision) with canonical runtime write sites (type declarations are not write evidence):** `$ rg -n '^create table biz\.' supabase/migrations | wc -l` → 29; the product-first migration adds six `decision` tables to the prior 14.
 
 | Table | Created at | Runtime write path |
 |-------|-----------|--------------------|
@@ -348,6 +365,7 @@ The runtime creates four schemas: exposed `biz` and `trust` (`supabase/migration
 | `decision.initial_format_rulings` | `supabase/migrations/20260717000500_decision_policy.sql:217-231` | two-owner matching ruling INSERT in `record_ppl_initial_format_ruling`, :890-977 |
 | `decision.manual_scenario_sets`, `manual_scenario_baselines`, `manual_scenario_values` | `supabase/migrations/20260717000500_decision_policy.sql:233-296` | private closed INSERTs in `_record_ppl_manual_scenarios`, :1006-1290 |
 | `decision.evaluation_batches`, `offer_evaluations`, `evaluation_evidence_items` | `supabase/migrations/20260717000600_offer_evaluation.sql:36-181` | fixed-cutoff sealer INSERTs, :1158-1272 |
+| `decision.selling_package_scenario_sets`, `selling_package_scenario_baselines`, `selling_package_scenario_values`, `selling_package_evaluation_batches`, `selling_package_evaluations`, `selling_package_evaluation_evidence` | `supabase/migrations/20260718000200_selling_package_evaluation.sql:6-199` | package scenario/evaluation sealer INSERTs, :562-1034; read RPCs project only persisted rows |
 | `biz.channels` | `supabase/migrations/20260702000200_biz_entities.sql:2-7` | loader entity-ensure INSERT, `import/load_staging.py:55` |
 | `biz.products` | `supabase/migrations/20260702000200_biz_entities.sql:9-13` | `import/load_staging.py:56` |
 | `biz.tv_shows` | `supabase/migrations/20260702000200_biz_entities.sql:15-20` | `import/load_staging.py:57` |
@@ -370,6 +388,8 @@ The runtime creates four schemas: exposed `biz` and `trust` (`supabase/migration
 | `biz.ppl_offer_constraint_facts` | `supabase/migrations/20260717000200_ppl_offer_domain.sql:500-539` | `supabase/migrations/20260717000300_ppl_offer_write_path.sql:1232` |
 | `biz.ppl_owner_decisions` | `supabase/migrations/20260717000600_offer_evaluation.sql:183-205` | compatible owner-action INSERT in `record_ppl_owner_decision`, :1576-1580 |
 | `biz.ppl_bookings` | `supabase/migrations/20260717000600_offer_evaluation.sql:207-238` | budget-locked optional booking INSERT in `record_ppl_owner_decision`, :1582-1588 |
+| `biz.selling_cases`, `selling_case_revisions`, `hs_offers`, `hs_offer_revisions`, `selling_package_link_sets`, `selling_package_candidate_links` | `supabase/migrations/20260718000100_selling_package_domain.sql:66-253` | immutable package command INSERTs, :480-842 |
+| `biz.selling_package_owner_decisions` | `supabase/migrations/20260718000200_selling_package_evaluation.sql:202-224` | intent-only INSERT in `_record_selling_package_owner_decision`, :1000-1034; no booking/spend write path |
 | `trust.evidence` | `supabase/migrations/20260702000600_trust_evidence.sql:2-11` | import evidence at `import/run_import.py:40-45`; sealed evaluation evidence at `supabase/migrations/20260717000600_offer_evaluation.sql:1260`; hash columns are written only by the currently executed trigger body (`supabase/migrations/20260717000600_offer_evaluation.sql:19-32`), whose trigger was originally installed at `supabase/migrations/20260702000600_trust_evidence.sql:27-29` |
 
 **The two metric views** (`supabase/migrations/20260702000500_biz_metric_views.sql` — VIEWS ONLY, the single formula source):
