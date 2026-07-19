@@ -200,10 +200,13 @@ create table decision.policy_pair_activation_events (
   activation_reason text not null,
   activated_by uuid not null,
   activated_at timestamptz not null default app.ppl_reference_created_at(),
+  approval_quorum text not null default 'two_owner_v1',
   constraint policy_activation_formula_hash_check
     check(formula_rule_set_sha256~'^[0-9a-f]{64}$'),
   constraint policy_activation_risk_hash_check
     check(risk_policy_sha256~'^[0-9a-f]{64}$'),
+  constraint policy_activation_quorum_check
+    check(approval_quorum in ('two_owner_v1','single_owner_v1')),
   constraint policy_activation_reason_check check(
     activation_reason=btrim(activation_reason) and
     char_length(activation_reason) between 1 and 500)
@@ -221,8 +224,11 @@ create table decision.initial_format_rulings (
   ruling_ref text not null,
   approved_by uuid not null,
   approved_at timestamptz not null default app.ppl_reference_created_at(),
+  approval_quorum text not null default 'two_owner_v1',
   constraint initial_format_status_check
     check(format_status in ('manual_only','manual_csv_xlsx')),
+  constraint initial_format_quorum_check
+    check(approval_quorum in ('two_owner_v1','single_owner_v1')),
   constraint initial_format_hash_check
     check(ruling_sha256~'^[0-9a-f]{64}$'),
   constraint initial_format_ref_check check(
@@ -880,8 +886,10 @@ begin
     perform app.raise_ppl_error('PPL_POLICY_INACTIVE','두 명의 현재 소유자 승인이 필요합니다.','/body');
   end if;
   insert into decision.policy_pair_activation_events(supersedes_id,formula_version_id,
-    risk_policy_id,formula_rule_set_sha256,risk_policy_sha256,activation_reason,activated_by)
-  values(current_id,formula_id,policy_id,formula_hash,policy_hash,b->>'activation_reason',c.actor)
+    risk_policy_id,formula_rule_set_sha256,risk_policy_sha256,activation_reason,
+    activated_by,approval_quorum)
+  values(current_id,formula_id,policy_id,formula_hash,policy_hash,
+    b->>'activation_reason',c.actor,'two_owner_v1')
   returning id,activated_at into event_id,stamp;
   result:=jsonb_build_object('policy_activation_id',event_id,
     'supersedes_activation_id',current_id,'formula_version_id',formula_id,
@@ -941,8 +949,9 @@ begin
   perform pg_advisory_xact_lock(
     hashtextextended('decision.initial_format_ruling',0));
   insert into decision.initial_format_rulings(
-    format_status,ruling_sha256,ruling_ref,approved_by)
-  values(b->>'format_status',b->>'ruling_sha256',b->>'ruling_ref',c.actor)
+    format_status,ruling_sha256,ruling_ref,approved_by,approval_quorum)
+  values(b->>'format_status',b->>'ruling_sha256',b->>'ruling_ref',c.actor,
+    'two_owner_v1')
   returning id into ruling_id;
   select count(distinct r.approved_by) into approval_count
     from decision.initial_format_rulings r
@@ -1001,6 +1010,66 @@ grant execute on function biz.create_ppl_formula_version(jsonb),
   biz.record_ppl_initial_format_ruling(jsonb)
 to authenticated;
 
+create function decision._ppl_required_owner_count(p_quorum text)
+returns integer language sql immutable strict
+set search_path=pg_catalog,pg_temp as $$
+  select case p_quorum
+    when 'two_owner_v1' then 2
+    when 'single_owner_v1' then 1
+    else 0 end
+$$;
+
+create function decision._ppl_activation_is_approved(p_activation_id bigint)
+returns boolean language sql stable security definer
+set search_path=decision,app,pg_catalog,pg_temp as $$
+  select coalesce((
+    select decision._ppl_required_owner_count(a.approval_quorum) > 0
+      and (a.approval_quorum='two_owner_v1' or
+           (select count(*) from app.members m
+             where m.active and m.role='owner')=1)
+      and (select count(distinct x.approved_by)
+             from decision.formula_approvals x
+             join app.members m on m.user_id=x.approved_by
+              and m.active and m.role='owner'
+            where x.formula_version_id=a.formula_version_id
+              and x.rule_set_sha256=a.formula_rule_set_sha256) =
+          decision._ppl_required_owner_count(a.approval_quorum)
+      and (select count(distinct x.approved_by)
+             from decision.risk_policy_approvals x
+             join app.members m on m.user_id=x.approved_by
+              and m.active and m.role='owner'
+            where x.risk_policy_id=a.risk_policy_id
+              and x.policy_sha256=a.risk_policy_sha256) =
+          decision._ppl_required_owner_count(a.approval_quorum)
+    from decision.policy_pair_activation_events a
+    where a.id=p_activation_id
+  ),false)
+$$;
+
+create function decision._ppl_effective_format_status()
+returns text language sql stable security definer
+set search_path=decision,app,pg_catalog,pg_temp as $$
+  select r.format_status
+  from decision.initial_format_rulings r
+  join app.members m on m.user_id=r.approved_by
+   and m.active and m.role='owner'
+  group by r.format_status,r.ruling_sha256,r.ruling_ref,r.approval_quorum
+  having decision._ppl_required_owner_count(r.approval_quorum)>0
+    and (r.approval_quorum='two_owner_v1' or
+         (select count(*) from app.members x
+           where x.active and x.role='owner')=1)
+    and count(distinct r.approved_by)=
+        decision._ppl_required_owner_count(r.approval_quorum)
+  order by max(r.approved_at) desc,max(r.id) desc
+  limit 1
+$$;
+
+revoke all on function
+  decision._ppl_required_owner_count(text),
+  decision._ppl_activation_is_approved(bigint),
+  decision._ppl_effective_format_status()
+from public,anon,authenticated;
+
 create function decision._active_ppl_policy()
 returns setof decision.policy_pair_activation_events
 language sql stable security definer
@@ -1008,16 +1077,7 @@ set search_path=decision,app,pg_catalog,pg_temp as $$
   select a.* from decision.policy_pair_activation_events a
   where not exists(select 1 from decision.policy_pair_activation_events s
                    where s.supersedes_id=a.id)
-    and (select count(distinct x.approved_by)
-           from decision.formula_approvals x join app.members m
-             on m.user_id=x.approved_by and m.active and m.role='owner'
-          where x.formula_version_id=a.formula_version_id
-            and x.rule_set_sha256=a.formula_rule_set_sha256)=2
-    and (select count(distinct x.approved_by)
-           from decision.risk_policy_approvals x join app.members m
-             on m.user_id=x.approved_by and m.active and m.role='owner'
-          where x.risk_policy_id=a.risk_policy_id
-            and x.policy_sha256=a.risk_policy_sha256)=2
+    and decision._ppl_activation_is_approved(a.id)
   order by a.activated_at desc,a.id desc limit 1
 $$;
 revoke all on function decision._active_ppl_policy()
@@ -1108,23 +1168,9 @@ begin
     join app.members m on m.user_id=a.approved_by
    where a.policy_sha256=x.risk_policy_sha256
      and m.active and m.role='owner' for share of a,m;
-  if (select count(distinct a.approved_by)
-        from decision.formula_approvals a
-        join decision.policy_pair_activation_events x
-          on x.formula_version_id=a.formula_version_id and x.id=active_activation
-        join app.members m on m.user_id=a.approved_by
-       where a.formula_version_id=active_formula
-         and a.rule_set_sha256=x.formula_rule_set_sha256
-         and m.active and m.role='owner')<>2 or
-     (select count(distinct a.approved_by)
-        from decision.risk_policy_approvals a
-        join decision.policy_pair_activation_events x
-          on x.risk_policy_id=a.risk_policy_id and x.id=active_activation
-        join app.members m on m.user_id=a.approved_by
-       where a.policy_sha256=x.risk_policy_sha256
-         and m.active and m.role='owner')<>2 then
+  if not decision._ppl_activation_is_approved(active_activation) then
     perform app.raise_ppl_error(
-      'PPL_POLICY_INACTIVE','현재 소유자 두 명의 승인이 유지되지 않습니다.',
+      'PPL_POLICY_INACTIVE','현재 소유자 승인이 유지되지 않습니다.',
       '/body/formula_version_id');
   end if;
   if active_formula is null or active_formula<>formula_id then
@@ -1448,18 +1494,7 @@ language sql stable security definer
 set search_path=decision,app,pg_catalog,pg_temp as $$
   select a.*
   from decision.policy_activation_as_of(p_cutoff) a
-  where (select count(distinct x.approved_by)
-           from decision.formula_approvals x
-           join app.members m
-             on m.user_id=x.approved_by and m.active and m.role='owner'
-          where x.formula_version_id=a.formula_version_id
-            and x.rule_set_sha256=a.formula_rule_set_sha256)=2
-    and (select count(distinct x.approved_by)
-           from decision.risk_policy_approvals x
-           join app.members m
-             on m.user_id=x.approved_by and m.active and m.role='owner'
-          where x.risk_policy_id=a.risk_policy_id
-            and x.policy_sha256=a.risk_policy_sha256)=2
+  where decision._ppl_activation_is_approved(a.id)
   order by a.activated_at desc,a.id desc
   limit 1
 $$;

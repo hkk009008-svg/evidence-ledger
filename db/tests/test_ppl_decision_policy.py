@@ -84,6 +84,123 @@ def _create_approved_policy_pair(db):
     return formula, risk
 
 
+def _create_policy_pair(db):
+    auth(db, OWNER)
+    formula = db.execute(
+        "select biz.create_ppl_formula_version(%s::jsonb)",
+        (json.dumps(command(formula_body())),),
+    ).fetchone()[0]["data"]
+    risk = db.execute(
+        "select biz.create_ppl_risk_policy(%s::jsonb)",
+        (json.dumps(command(risk_body())),),
+    ).fetchone()[0]["data"]
+    reset(db)
+    return formula, risk
+
+
+def _approve_policy_pair(db, formula, risk, owner_id):
+    auth(db, owner_id)
+    db.execute(
+        "select biz.approve_ppl_formula_version(%s::jsonb)",
+        (json.dumps(command({
+            "formula_version_id": formula["formula_version_id"],
+            "rule_set_sha256": formula["rule_set_sha256"],
+            "approval_reason": "synthetic formula approval",
+        }, head=formula["formula_version_id"])),),
+    )
+    db.execute(
+        "select biz.approve_ppl_risk_policy(%s::jsonb)",
+        (json.dumps(command({
+            "risk_policy_id": risk["risk_policy_id"],
+            "policy_sha256": risk["policy_sha256"],
+            "approval_reason": "synthetic risk approval",
+        }, head=risk["risk_policy_id"])),),
+    )
+    reset(db)
+
+
+def _insert_policy_activation(db, formula, risk, quorum):
+    return db.execute("""
+      insert into decision.policy_pair_activation_events(
+        formula_version_id,risk_policy_id,formula_rule_set_sha256,
+        risk_policy_sha256,activation_reason,activated_by,approval_quorum)
+      values (%s,%s,%s,%s,'synthetic quorum activation',%s,%s)
+      returning id
+    """, (
+        formula["formula_version_id"], risk["risk_policy_id"],
+        formula["rule_set_sha256"], risk["policy_sha256"], OWNER, quorum,
+    )).fetchone()[0]
+
+
+def _active_policy_count(db):
+    return db.execute(
+        "select count(*) from decision._active_ppl_policy()"
+    ).fetchone()[0]
+
+
+def _effective_format_status(db, quorum):
+    db.execute("""
+      insert into decision.initial_format_rulings(
+        format_status,ruling_sha256,ruling_ref,approved_by,approval_quorum)
+      values ('manual_only',%s,%s,%s,%s)
+    """, ("d" * 64, "synthetic://task3-format-ruling", OWNER, quorum))
+    return db.execute(
+        "select decision._ppl_effective_format_status()"
+    ).fetchone()[0]
+
+
+def test_single_owner_quorum_accepts_one_current_owner_and_one_matching_approval(db):
+    add_member(db, OWNER)
+    formula, risk = _create_policy_pair(db)
+    _approve_policy_pair(db, formula, risk, OWNER)
+    _insert_policy_activation(db, formula, risk, "single_owner_v1")
+
+    active = db.execute("select * from decision._active_ppl_policy()").fetchall()
+    assert len(active) == 1
+
+
+def test_single_owner_quorum_rejects_zero_or_multiple_current_owners(db):
+    add_member(db, OWNER)
+    formula, risk = _create_policy_pair(db)
+    _approve_policy_pair(db, formula, risk, OWNER)
+    _insert_policy_activation(db, formula, risk, "single_owner_v1")
+
+    db.execute(
+        "update app.members set active=false,revoked_at=transaction_timestamp(),"
+        "revoked_by=%s where user_id=%s", (OWNER, OWNER),
+    )
+    assert _active_policy_count(db) == 0
+
+    db.execute(
+        "update app.members set active=true,revoked_at=null,revoked_by=null "
+        "where user_id=%s", (OWNER,),
+    )
+    add_member(db, OWNER2)
+    assert _active_policy_count(db) == 0
+
+
+def test_two_owner_v1_history_still_requires_two_distinct_current_approvals(db):
+    add_member(db, OWNER)
+    add_member(db, OWNER2)
+    formula, risk = _create_policy_pair(db)
+    _approve_policy_pair(db, formula, risk, OWNER)
+    _insert_policy_activation(db, formula, risk, "two_owner_v1")
+
+    assert _active_policy_count(db) == 0
+    _approve_policy_pair(db, formula, risk, OWNER2)
+    assert _active_policy_count(db) == 1
+
+
+def test_single_owner_manual_only_requires_one_current_owner_and_matching_digest(db):
+    add_member(db, OWNER)
+    assert _effective_format_status(db, quorum="single_owner_v1") == "manual_only"
+
+    add_member(db, OWNER2)
+    assert db.execute(
+        "select decision._ppl_effective_format_status()"
+    ).fetchone()[0] is None
+
+
 def test_activation_holds_approver_membership_until_activation_commit(db):
     formula, risk = _create_approved_policy_pair(db)
     dsn = f"postgresql://postgres:postgres@127.0.0.1:54322/{db.info.dbname}"

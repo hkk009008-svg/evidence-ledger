@@ -957,7 +957,7 @@ declare choice_identity biz.ppl_choice_sets%rowtype;
         snapshot_hash text; batch_id bigint; evaluation_id bigint;
         result_row jsonb; item_json jsonb; items jsonb;
         choice_spend numeric; month_spend numeric; experimental_spend numeric;
-        approval_count integer; offer_count integer; trust_id bigint;
+        offer_count integer; trust_id bigint;
         trust_content_hash text; trust_chain_hash text;
         booking_content_hash text; booking_chain_hash text;
 begin
@@ -1013,28 +1013,13 @@ begin
    where a.formula_version_id=formula.id
      and a.rule_set_sha256=formula.rule_set_sha256
      and m.active and m.role='owner' for share of a,m;
-  select count(distinct a.approved_by) into approval_count
-    from decision.formula_approvals a
-    join app.members m on m.user_id=a.approved_by
-   where a.formula_version_id=formula.id
-     and a.rule_set_sha256=formula.rule_set_sha256
-     and m.active and m.role='owner';
-  if approval_count<>2 then
-    perform app.raise_ppl_error(
-      'PPL_POLICY_INACTIVE','수식 정책의 현재 소유자 승인이 두 개가 아닙니다.',null);
-  end if;
   perform 1 from decision.risk_policy_approvals a
     join app.members m on m.user_id=a.approved_by
    where a.risk_policy_id=risk.id and a.policy_sha256=risk.policy_sha256
      and m.active and m.role='owner' for share of a,m;
-  select count(distinct a.approved_by) into approval_count
-    from decision.risk_policy_approvals a
-    join app.members m on m.user_id=a.approved_by
-   where a.risk_policy_id=risk.id and a.policy_sha256=risk.policy_sha256
-     and m.active and m.role='owner';
-  if approval_count<>2 then
+  if not decision._ppl_activation_is_approved(activation.id) then
     perform app.raise_ppl_error(
-      'PPL_POLICY_INACTIVE','위험 정책의 현재 소유자 승인이 두 개가 아닙니다.',null);
+      'PPL_POLICY_INACTIVE','현재 소유자 승인이 유지되지 않습니다.',null);
   end if;
   perform pg_advisory_xact_lock(hashtextextended(
     'ppl-booking:policy:'||risk.id::text||':month:'||
@@ -1140,7 +1125,8 @@ begin
       jsonb_build_object('identity',(select to_jsonb(v) from biz.vendors v
         where v.id=choice_identity.vendor_id),'revision',to_jsonb(vendor_revision)),
       targets_json,offers_json,constraints_json,deliverables_json,
-      formula_json,risk_json,to_jsonb(activation),scenarios_json,
+      formula_json,risk_json,to_jsonb(activation)||jsonb_build_object(
+        'approval_quorum',activation.approval_quorum),scenarios_json,
       booked_spend,results) b;
   for result_row in select value from jsonb_array_elements(results) loop
     if ((result_row->>'scenario_set_id' is null) is distinct from
@@ -1727,13 +1713,7 @@ begin
   else member_state:=member.role; readable:=true; mutable:=member.role='owner'; end if;
   if readable then
     select * into active from decision._active_ppl_policy();
-    select r.format_status into format_status
-      from decision.initial_format_rulings r
-      join app.members m on m.user_id=r.approved_by
-     where m.active and m.role='owner'
-     group by r.format_status,r.ruling_sha256,r.ruling_ref
-    having count(distinct r.approved_by)=2
-     order by max(r.approved_at) desc,max(r.id) desc limit 1;
+    format_status:=decision._ppl_effective_format_status();
   end if;
   return jsonb_build_object('schema_version',1,'data',jsonb_build_object(
     'contract_version','ppl-offer-api-v1',
