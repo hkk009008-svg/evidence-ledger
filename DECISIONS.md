@@ -553,3 +553,56 @@ measurement design establishes eligible data and interpretation.
   abstention rather than fabricated certainty.
 - Recording an owner decision does not book a slot, contact a vendor, spend
   money, deploy, merge, or push.
+
+---
+
+## ADR-012: Add the single-owner policy foundation without activating it (2026-07-20)
+
+**Status:** Accepted local foundation; runtime policy remains inactive and
+owner-center, deployment, booking, spend, merge, and push remain separately
+authorized
+
+**Context:**
+The selected private deployment has one operational user, one owner account,
+one persistent authenticated owner session, one laptop, and—after separately
+routed client work—one installed Windows PWA. The current public
+`ppl-offer-api-v1` activation and initial-format commands and historical local
+fixtures are two-owner paths. Rewriting append-only history would erase which
+quorum authorized an older record, while treating every old row as single-owner
+would silently weaken its original approval contract.
+
+**Decision:**
+Add `single_owner_v1` as an additive, versioned quorum beside
+`two_owner_v1` on policy-activation and initial-format-ruling history. Existing
+public v1 activation and ruling commands continue to write `two_owner_v1`.
+Private quorum consumers accept `single_owner_v1` only when exactly one current
+active owner exists and the required formula/risk approval or format ruling is
+bound to the matching persisted digest. Historical rows are neither rewritten
+nor reinterpreted.
+
+The approved server action policy has exactly six rows in this order:
+`needs_info_required → NEEDS_INFO`, `hard_skip_required → SKIP`,
+`buy_eligible → BUY`, `test_eligible → TEST`,
+`negotiate_eligible → NEGOTIATE`, and `always → SKIP`. Both the PPL-offer and
+product-first package evaluators compute these composite eligibility facts on
+the server and fail closed when policy selection produces an ineligible BUY,
+TEST, or NEGOTIATE. The product-first evaluator reads
+`experimental_allowed` from the linked choice-set revision for PPL candidates
+and fixes it to false for no-PPL candidates.
+
+The six-row table is materialized in this foundation only as a closed synthetic
+test policy. A real server-materialized policy is deferred to separately routed
+owner-center work.
+
+**Consequences:**
+
+- The selected one-user operating model can be represented without weakening
+  or mutating `two_owner_v1` compatibility history.
+- The supported allocation mode is
+  `campaign_level_action_no_target_break_even`: mixed denominators affect only
+  target-level sales/unit break-even evidence, not campaign-level economics or
+  action eligibility, while unsupported allocation modes fail closed.
+- Foundation Tasks 1-4 create no real single-owner policy row, private rate or
+  amount, format ruling, formula/risk approval, activation, booking, spend, or
+  deployment. Gate D remains `owner_ruling_required` until later owner-center
+  work records the authorized `manual_only` ruling and rereads capability.

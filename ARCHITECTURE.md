@@ -6,18 +6,21 @@
 > this file disagree about a fact, this file wins. Fix staleness in the same
 > commit that exposes it.
 
-*Last verified: 2026-07-19 @ 02447ea + Task 3P Task 3 working tree*
+*Last verified: 2026-07-20 @ 8e4e7b8 + Foundation Task 4 working tree*
 
 ---
 
 ## §1 Purpose
 
-evidence-ledger (증거원장) is a private two-user home-shopping decision system
-with an existing read-only iOS client and a planned Windows PWA for a
-product-first selling-package workflow. The two owners record broadcast slots
-and results, PPL contracts,
-payments, and allocations; the database derives every P&L metric in exactly one
-place (two SQL views). The design is trust-first: business truth lives in an
+evidence-ledger (증거원장) is a private home-shopping decision system with an
+existing read-only iOS client and a planned Windows PWA for a product-first
+selling-package workflow. The selected future deployment has one operational
+owner account, one persistent authenticated owner session, one laptop, and one
+installed Windows PWA; the owner center and deployable PWA do not exist yet.
+Legacy local-development setup and historical fixtures retain two-owner
+compatibility. Owners record broadcast slots and results, PPL contracts,
+payments, and allocations; the database derives every P&L metric in exactly
+one place (two SQL views). The design is trust-first: business truth lives in an
 append-only Postgres store behind RLS/grant fences, every import run is bound
 into a server-side hash-chained evidence ledger (`trust.evidence`), only active
 `app.members` can SELECT, only active owners may mutate through explicit
@@ -59,11 +62,22 @@ supabase/migrations/20260717000600_offer_evaluation.sql` → 2, and `$ rg -c
 '^create function biz\.(create|approve|activate|record|get|list|seal)'
 supabase/migrations/20260717000500_decision_policy.sql
 supabase/migrations/20260717000600_offer_evaluation.sql` → 7 + 8.
-Owner-selected formula/risk rows,
-approvals, activation, optional import, and the Windows PWA remain later gated
-work; Task 3A supplies only the fail-closed infrastructure. Provider/network/
-scraping work is absent from this milestone. Broad chat and learning phases are
-deferred, not removed.
+Foundation Tasks 1-3 add `approval_quorum` to policy activation and initial-
+format ruling history, with closed values `two_owner_v1` and
+`single_owner_v1`; add the private `_ppl_required_owner_count`,
+`_ppl_activation_is_approved`, and `_ppl_effective_format_status` consumers;
+and correct the two server evaluators (`supabase/migrations/20260717000500_decision_policy.sql:205-248`,
+`:895-966`, `:1025-1083`; `supabase/migrations/20260717000600_offer_evaluation.sql:472-891`).
+The existing public v1 activation and initial-format commands still create
+`two_owner_v1` history. Private consumers recognize `single_owner_v1` only
+when exactly one current active owner exists and the required digest-bound
+formula/risk approvals or matching format ruling exist. No public single-owner
+materializer exists in this tree. Owner-selected formula/risk rows, approvals,
+activation, optional import, owner-center/PWA work, and all private rates and
+amounts remain later gated. Task 3A and the foundation supply only fail-closed
+infrastructure and synthetic test policies. Provider/network/scraping work is
+absent from this milestone. Broad chat and learning phases are deferred, not
+removed.
 
 ### Product-first selling-package backend layer
 
@@ -85,8 +99,14 @@ The server creates every no-PPL alternative, deterministically seals one winner
 or a null abstention, and projects recommendation/evidence/history only from
 package-owned immutable sources. These reads never consult `biz.slot_pnl` or
 `biz.ppl_monthly`; `historical_shadow` is empty/descriptive and cannot affect
-calculation, action, rank, or winner. Deployment, booking, spend, Task 5B/web,
-and accuracy follow-on activation remain outside this implementation.
+calculation, action, rank, or winner. Foundation Task 3 resets candidate-local
+choice and spend state, reads `experimental_allowed` from the linked choice-set
+revision for PPL candidates, fixes it to false for no-PPL candidates, and builds
+the same server-owned composite eligibility facts as the PPL evaluator before
+policy selection (`supabase/migrations/20260718000200_selling_package_evaluation.sql:821-923`).
+The existing server ranking and tie-break code consumes those corrected actions
+unchanged (`:962-978`). Deployment, booking, spend, Task 5B/web, and accuracy
+follow-on activation remain outside this implementation.
 
 ---
 
@@ -176,12 +196,15 @@ activation.
 | `record_ppl_offer_revision` | `supabase/migrations/20260717000300_ppl_offer_write_path.sql:1264` | Idempotent active-owner offer command |
 | `get_ppl_command_result` | `supabase/migrations/20260717000300_ppl_offer_write_path.sql:1338` | Actor-scoped active-member receipt recovery using the mutation lock identity |
 | `list_ppl_reference_data` | `supabase/migrations/20260717000300_ppl_offer_write_path.sql:1394` | Active-member snapshot/keyset reference pagination over five closed projections |
-| `_active_ppl_policy` | `supabase/migrations/20260717000500_decision_policy.sql:984` | Private selector requiring the exact active formula/risk pair and two distinct active-owner approvals for each digest |
-| `_record_ppl_manual_scenarios` | `supabase/migrations/20260717000500_decision_policy.sql:1006` | Ungranted scenario writer bound to the active formula mode, counterfactual method, scale, offer, and choice revision |
-| `_seal_ppl_offer_evaluation_at` | `supabase/migrations/20260717000600_offer_evaluation.sql:938` | Ungranted fixed-cutoff snapshot builder, deterministic interpreter, and evidence sealer |
-| `seal_ppl_offer_evaluation` / `record_ppl_owner_decision` | `supabase/migrations/20260717000600_offer_evaluation.sql:1290`, `:1465` | Idempotent active-owner seal and compatible-action/booking commands |
-| `_assert_ppl_booking_budget` | `supabase/migrations/20260717000600_offer_evaluation.sql:1385` | Private global→choice→policy/month lock path that re-reads spend at its server stamp |
-| Task-3 decision reads | `supabase/migrations/20260717000600_offer_evaluation.sql:1715-2320` | One authenticated capability probe plus five volatile snapshot/keyset paged reads requiring active membership |
+| `_ppl_required_owner_count` / `_ppl_activation_is_approved` / `_ppl_effective_format_status` | `supabase/migrations/20260717000500_decision_policy.sql:1025-1077` | Private versioned-quorum helpers; `single_owner_v1` additionally requires exactly one current active owner and matching digest-bound evidence |
+| `_active_ppl_policy` | `supabase/migrations/20260717000500_decision_policy.sql:1085` | Private selector requiring the exact active formula/risk pair and its versioned quorum predicate |
+| `_record_ppl_manual_scenarios` | `supabase/migrations/20260717000500_decision_policy.sql:1098` | Ungranted scenario writer bound to the active formula mode, counterfactual method, scale, offer, and choice revision |
+| `_ppl_calculate_offer` | `supabase/migrations/20260717000600_offer_evaluation.sql:472` | Private campaign evaluator: approved allocation-mode check, non-blocking denominator evidence, server-owned eligibility facts, and post-selection guards |
+| `_seal_ppl_offer_evaluation_at` | `supabase/migrations/20260717000600_offer_evaluation.sql:961` | Ungranted fixed-cutoff snapshot builder, deterministic interpreter, and evidence sealer |
+| `_seal_selling_package_evaluation` | `supabase/migrations/20260718000200_selling_package_evaluation.sql:487` | Private product-first evaluator with candidate-local PPL/no-PPL eligibility and unchanged deterministic rank/tie-break consumption |
+| `seal_ppl_offer_evaluation` / `record_ppl_owner_decision` | `supabase/migrations/20260717000600_offer_evaluation.sql:1299`, `:1474` | Idempotent active-owner seal and compatible-action/booking commands |
+| `_assert_ppl_booking_budget` | `supabase/migrations/20260717000600_offer_evaluation.sql:1394` | Private global→choice→policy/month lock path that re-reads spend at its server stamp |
+| Task-3 decision reads | `supabase/migrations/20260717000600_offer_evaluation.sql:1724-2323` | One authenticated capability probe plus five volatile snapshot/keyset paged reads requiring active membership |
 | Task-3P selling-package reads | `supabase/migrations/20260718000200_selling_package_evaluation.sql:1216-2013` | One closed authenticated capability probe plus eight active-member recovery/product/case/offer/scenario/recommendation/evidence/history RPCs with fixed projections and filter-bound snapshot cursors |
 | `evidence_chain` | `supabase/migrations/20260717000600_offer_evaluation.sql:19-32` | Currently executed server-side hash-chain trigger function body; the trigger was originally installed at `supabase/migrations/20260702000600_trust_evidence.sql:27-29` |
 | `Supa` | `ios/EvidenceLedger/Sources/Services/Supa.swift:3-8` | Single static SupabaseClient |
@@ -206,7 +229,7 @@ client role has no direct table-write grants, active members alone may read, and
 active owners alone may mutate through the two legacy entry RPCs, five Task-2
 command RPCs, or nine Task-3 command RPCs.
 
-Schema source of truth = the 22 timestamp-prefixed migrations in
+Schema source of truth = the 24 timestamp-prefixed migrations in
 `supabase/migrations/` (applied in sorted order by every test harness). Fences,
 each with its ground truth:
 
@@ -223,10 +246,12 @@ each with its ground truth:
 - **Reference snapshot barrier is global and persistent** — `app.ppl_reference_snapshot_lock()` and the private singleton watermark serialize participating default-stamped writes with first-page reference snapshots (`supabase/migrations/20260717000200_ppl_offer_domain.sql:1-77`). The migration locks all four legacy tables before seeding their maximum timestamp, replaces `_record_slot_trusted`, and changes legacy defaults while holding the same transaction lock (:15-25, :78-190). Receipt replay precedes the global lock on non-replay commands (`supabase/migrations/20260717000300_ppl_offer_write_path.sql:316-353`); both import lanes take it before their lane/root lock (`import/run_import.py:151-153`, `:327-329`). Explicit timestamps remain a trusted direct-SQL fixture/break-glass bypass, not a public, loader, or supported online-repair capability; any future production procedure must quiesce readers, discard outstanding cursors, and preserve the watermark.
 - **Private receipts + closed public error boundary** — `app.command_receipts` is actor/operation/request keyed, RLS-enabled, table-ungranted, and immutable (`supabase/migrations/20260717000200_ppl_offer_domain.sql:541-569`, `:756-759`). Mutation retries share one advisory-lock identity and persist only successful envelopes (`supabase/migrations/20260717000300_ppl_offer_write_path.sql:316-398`); recovery takes that same identity before deciding `applied` versus `confirmed_absent` (:1338-1393). Public wrappers preserve only structurally validated contract errors and redact arbitrary/internal failures (`:1-95`).
 - **Task-2 command/read ACL is explicit** — the three terminal `_record_ppl_*` helpers are ungranted, five mutation wrappers are authenticated-executable only after active-owner authorization, and the two read RPCs require active membership (`supabase/migrations/20260717000300_ppl_offer_write_path.sql:1328-1337`, `:1392-1393`, `:1727-1728`). `app` functions are default-closed; after the Task-2 domain migration's schema-wide revoke, only `app.is_active_member()` and `app.is_active_owner()` are immediately regranted (`supabase/migrations/20260717000200_ppl_offer_domain.sql:761-768`).
-- **Task-3 policy/scenario state is private and inert without an approved pair** — all 14 `decision` tables are RLS-enabled, policy-free, append-only, and ungranted to public/anon/authenticated (`supabase/migrations/20260717000500_decision_policy.sql:298-348`; `supabase/migrations/20260717000600_offer_evaluation.sql:250-399`). `_active_ppl_policy` returns a pair only when both persisted digests still have approvals from exactly two distinct active owners (`supabase/migrations/20260717000500_decision_policy.sql:984-1005`); no owner values or activation rows are seeded by Task 3A.
-- **Sealing is fixed-cutoff, deterministic, and evidence-bound** — the private sealer reselects revision/policy/scenario/booked-spend inputs as of one server cutoff, persists the input snapshot plus SHA-256, appends closed evaluation rows and ledger evidence, and writes a `ppl_offer_evaluation` trust-chain row before returning (`supabase/migrations/20260717000600_offer_evaluation.sql:938-1288`). The public wrapper authorizes first, enters the receipt/global barrier, obtains the monotonic server stamp, and exposes no caller-supplied cutoff (:1290-1349).
-- **Owner actions cannot bypass calculated disposition or live budgets** — `_owner_action_disposition` enumerates the closed calculated-action matrix; booking rechecks choice, monthly, downside, and experimental limits after global→choice→policy/month serialization; the owner decision, booking, lifecycle event, and success receipt are one transaction (`supabase/migrations/20260717000600_offer_evaluation.sql:1351-1645`).
-- **Task-3 reads freeze first-page state** — Task 3 uses a canonical, SHA-256-digest-bound cursor (not an authenticated signature): encode/decode bind the surface and canonical filter digest and validate canonical base64url, JSON, and timestamps; `_ppl_page_context` creates the first-page stamp and later pages reuse it (`supabase/migrations/20260717000600_offer_evaluation.sql:1649-1713`, `:1767-1787`). The five paged wrappers are VOLATILE and require active membership. `get_ppl_decision_capabilities` is a separate authenticated capability probe that intentionally reports closed `nonmember`/`revoked` state without calling `require_active_member` (:1715-1765); the role grant covers all six read signatures (:2313-2320), while every private helper remains ungranted.
+- **Task-3 policy/scenario state is private and inert without an approved pair** — all 14 `decision` tables are RLS-enabled, policy-free, append-only, and ungranted to public/anon/authenticated (`supabase/migrations/20260717000500_decision_policy.sql:316-340`; `supabase/migrations/20260717000600_offer_evaluation.sql:250-399`). Activation and initial-format history records carry `approval_quorum` with only `two_owner_v1` and `single_owner_v1` accepted (`supabase/migrations/20260717000500_decision_policy.sql:205-248`). `_active_ppl_policy` delegates to the private versioned predicate: legacy rows retain two distinct current-owner, digest-bound approvals, while `single_owner_v1` additionally requires exactly one current active owner and the one matching formula and risk approval (`:1025-1092`). No owner values, single-owner policy, ruling, approval, or activation row is seeded by Foundation Tasks 1-4.
+- **Campaign action eligibility is server-owned and allocation-aware** — `_ppl_calculate_offer` accepts only `campaign_level_action_no_target_break_even`; any other allocation mode fails closed as missing critical information (`supabase/migrations/20260717000600_offer_evaluation.sql:537-544`, `:791-806`). Mixed participating denominators retain campaign contribution, cost, ceiling, required contribution, and action while only sales/unit break-even stays null with `mixed_denominators` evidence (`:702-758`). The private fact vocabulary is `needs_info_required`, `hard_skip_required`, `buy_eligible`, `test_eligible`, `negotiate_eligible`, `experimental_allowed`, and `always`; the server derives or binds each fact, then rejects a selected BUY, TEST, or NEGOTIATE that violates its matching eligibility predicate (`:791-867`).
+- **Product-first eligibility mirrors the PPL evaluator per candidate** — every package candidate resets its choice-derived state; a linked PPL candidate reads the immutable choice revision's `experimental_allowed`, while no-PPL remains false (`supabase/migrations/20260718000200_selling_package_evaluation.sql:821-842`). The package sealer builds the same composite eligibility booleans and hard guards before the unchanged rank/tie-break block consumes the corrected action (`:843-923`, `:962-978`).
+- **Sealing is fixed-cutoff, deterministic, and evidence-bound** — the private sealer reselects revision/policy/scenario/booked-spend inputs as of one server cutoff, persists the input snapshot plus SHA-256, appends closed evaluation rows and ledger evidence, and writes a `ppl_offer_evaluation` trust-chain row before returning (`supabase/migrations/20260717000600_offer_evaluation.sql:961-1297`). The public wrapper authorizes first, enters the receipt/global barrier, obtains the monotonic server stamp, and exposes no caller-supplied cutoff (:1299-1358).
+- **Owner actions cannot bypass calculated disposition or live budgets** — `_owner_action_disposition` enumerates the closed calculated-action matrix; booking rechecks choice, monthly, downside, and experimental limits after global→choice→policy/month serialization; the owner decision, booking, lifecycle event, and success receipt are one transaction (`supabase/migrations/20260717000600_offer_evaluation.sql:1360-1656`).
+- **Task-3 reads freeze first-page state** — Task 3 uses a canonical, SHA-256-digest-bound cursor (not an authenticated signature): encode/decode bind the surface and canonical filter digest and validate canonical base64url, JSON, and timestamps; `_ppl_page_context` creates the first-page stamp and later pages reuse it (`supabase/migrations/20260717000600_offer_evaluation.sql:1658-1722`, `:1770-1801`). The five paged wrappers are VOLATILE and require active membership. `get_ppl_decision_capabilities` is a separate authenticated capability probe that intentionally reports closed `nonmember`/`revoked` state without calling `require_active_member` (:1724-1768); the role grant covers all six read signatures (:2316-2323), while every private helper remains ungranted.
 - **Effective PPL sources are positively classified** — both metric views count internal allocations only when `source in ('form','excel_import')`; agency reconciliation uses exactly `source='agency_excel_import'` (`supabase/migrations/20260717000400_internal_ppl_source_guard.sql:1-86`). An unknown future source therefore enters neither lane until explicitly classified.
 - **Explicit resolution precedence** — `resolve_channel` / `resolve_product` order canonical (prec 0) before approved alias (prec 1) via ORDER BY prec LIMIT 1 (`supabase/migrations/20260702000700_biz_rpcs.sql:8-24`); UNION ALL without ORDER BY has no cross-branch guarantee — a planner flip could let an alias shadow the canonical row (comment :5-7).
 - **AI roles pre-staged, powerless** — nologin roles `ai_readonly` and `catalog_executor` created with existence guards (CREATE ROLE is cluster-level, not idempotent across scratch DBs; `supabase/migrations/20260702000100_schemas_roles.sql:10-17`), ZERO grants in Phase 1 (verified via `$ grep -rniE 'grant|revoke' supabase/migrations/*.sql | grep -iE 'ai_readonly|catalog_executor'` → exit 1, no matches). Phase-3 wiring is "a GRANT, not a migration ordering problem" (comment :7-9); intended shape at `docs/superpowers/specs/2026-07-02-evidence-ledger-design.md:133-137`.
@@ -253,7 +278,10 @@ reads: `get_selling_package_capabilities`, `get_selling_package_command_result`,
 `list_selling_products`, `list_selling_case_cards`, `list_hs_offer_cards`,
 `get_selling_package_scenario_requirements`,
 `get_selling_package_recommendation`, `get_selling_package_evidence`, and
-`get_selling_package_revision_history`.
+`get_selling_package_revision_history`. The public v1 activation and ruling
+commands remain explicit `two_owner_v1` compatibility paths; the foundation
+adds no authenticated command that creates a `single_owner_v1` policy,
+approval, ruling, or activation.
 
 **Sharp edges / known traps:**
 - pgcrypto is created in migration 1 (`supabase/migrations/20260702000100_schemas_roles.sql:2`) — the chain trigger's digest() calls depend on it.
@@ -361,9 +389,9 @@ The runtime creates four schemas: exposed `biz` and `trust` (`supabase/migration
 | `app.command_receipts` | `supabase/migrations/20260717000200_ppl_offer_domain.sql:541-568` | success-only INSERT in `app.ppl_finish_command`, `supabase/migrations/20260717000300_ppl_offer_write_path.sql:396`; actor-scoped recovery has no table SELECT grant |
 | `decision.formula_versions`, `formula_commission_rules`, `formula_approvals` | `supabase/migrations/20260717000500_decision_policy.sql:36-121` | closed INSERTs in `create_ppl_formula_version` / `approve_ppl_formula_version`, :503-624 |
 | `decision.risk_policies`, `risk_action_rules`, `risk_policy_approvals` | `supabase/migrations/20260717000500_decision_policy.sql:123-191` | closed INSERTs in `create_ppl_risk_policy` / `approve_ppl_risk_policy`, :715-826 |
-| `decision.policy_pair_activation_events` | `supabase/migrations/20260717000500_decision_policy.sql:193-215` | active-pair INSERT in `activate_ppl_policy_pair`, :827-889 |
-| `decision.initial_format_rulings` | `supabase/migrations/20260717000500_decision_policy.sql:217-231` | two-owner matching ruling INSERT in `record_ppl_initial_format_ruling`, :890-977 |
-| `decision.manual_scenario_sets`, `manual_scenario_baselines`, `manual_scenario_values` | `supabase/migrations/20260717000500_decision_policy.sql:233-296` | private closed INSERTs in `_record_ppl_manual_scenarios`, :1006-1290 |
+| `decision.policy_pair_activation_events` | `supabase/migrations/20260717000500_decision_policy.sql:205-225` | `two_owner_v1` compatibility INSERT in `activate_ppl_policy_pair`, :845-928 |
+| `decision.initial_format_rulings` | `supabase/migrations/20260717000500_decision_policy.sql:232-249` | `two_owner_v1` compatibility INSERT in `record_ppl_initial_format_ruling`, :930-1017 |
+| `decision.manual_scenario_sets`, `manual_scenario_baselines`, `manual_scenario_values` | `supabase/migrations/20260717000500_decision_policy.sql:251-314` | private closed INSERTs in `_record_ppl_manual_scenarios`, :1098-1368 |
 | `decision.evaluation_batches`, `offer_evaluations`, `evaluation_evidence_items` | `supabase/migrations/20260717000600_offer_evaluation.sql:36-181` | fixed-cutoff sealer INSERTs, :1158-1272 |
 | `decision.selling_package_scenario_sets`, `selling_package_scenario_baselines`, `selling_package_scenario_values`, `selling_package_evaluation_batches`, `selling_package_evaluations`, `selling_package_evaluation_evidence` | `supabase/migrations/20260718000200_selling_package_evaluation.sql:6-199` | package scenario/evaluation sealer INSERTs, :562-1034; read RPCs project only persisted rows |
 | `biz.channels` | `supabase/migrations/20260702000200_biz_entities.sql:2-7` | loader entity-ensure INSERT, `import/load_staging.py:55` |
@@ -517,7 +545,7 @@ the code:
 |---|----------------------|--------------|
 | 1 | every `import/*.py` pipeline module imports cleanly, by stem with `import/` on sys.path (`scripts/ci_smoke.py:82-99`) | the 9 production modules in §4.2 (`import/run_import.py`, both parsers, both loaders, merges, reconcile, profiler, measurement instrument) |
 | 2 | fixture generators `make_fixture` and `make_agency_fixture` exist and import (`scripts/ci_smoke.py:100-107`) | `import/tests/make_fixture.py`, `import/tests/make_agency_fixture.py` |
-| 3 | `supabase/migrations/*.sql` inventory is non-empty AND every basename is timestamp-prefixed, `_MIGRATION_NAME_RE` (`scripts/ci_smoke.py:68`, checked :112-122) | the 22 migrations, all named 20260702000100-20260717000600 (verified via `$ rg --files supabase/migrations | sort` → 22 paths) |
+| 3 | `supabase/migrations/*.sql` inventory is non-empty AND every basename is timestamp-prefixed, `_MIGRATION_NAME_RE` (`scripts/ci_smoke.py:68`, checked :112-122) | the 24 migrations, all named 20260702000100-20260718000200 (verified via `$ rg --files supabase/migrations | sort` → 24 paths) |
 | 4 | DDL pins in the single `*_trust_evidence.sql`: tokens content_sha256, prev_hash, chain_hash, pg_advisory_xact_lock (`scripts/ci_smoke.py:138-141`; helper :126-136) | columns at `supabase/migrations/20260702000600_trust_evidence.sql:7-9`; lock call :54 |
 | 5 | DDL pins in the single `*_biz_metric_views.sql`: tokens commission_revenue, operating_profit, bep_ratio (`scripts/ci_smoke.py:142-145`) | `supabase/migrations/20260702000500_biz_metric_views.sql:37`, :43, :56 |
 | 6 | `docs/MANUAL.md` exists and carries a real Last-verified stamp, `_MANUAL_STAMP_RE` (`scripts/ci_smoke.py:65`, checked :147-157) | stamp at `docs/MANUAL.md:596` |
@@ -530,4 +558,4 @@ runs the script itself at session start.
 
 ---
 
-*Last verified: 2026-07-18 @ f802ba9 + Task 3A corrected working tree*
+*Last verified: 2026-07-20 @ 8e4e7b8 + Foundation Task 4 working tree*

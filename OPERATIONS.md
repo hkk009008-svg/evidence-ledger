@@ -100,6 +100,12 @@ Production membership is different: an owner supplies the production auth UUIDs
 and provisions `app.members` out of band through the controlled database channel.
 No production email, UUID, credential, or other production identifier is committed.
 
+The selected future deployment has one operational user and one owner account.
+The two-account seed command above remains a legacy local-development
+compatibility path for the public v1 activation/ruling procedures and synthetic
+tests; it is not the selected production operating model. The owner-center and
+its single-owner policy materializer do not exist yet.
+
 Note on step 6: the app hard-crashes at launch with
 `Config.plist 누락 — Config.sample.plist를 복사해 채우세요` when Config.plist is
 missing from the bundle (`ios/EvidenceLedger/Sources/AppConfig.swift:9`).
@@ -322,6 +328,60 @@ for scratch databases leaked by a crashed run, grep pg for ALL four:
 
 They need the stack up and superuser postgres/postgres on 54322 — nothing else.
 
+### One-user policy foundation verification and safety boundary
+
+Foundation Tasks 1-4 are local, runtime-inactive infrastructure. Database tests
+create ephemeral scratch databases and synthetic policy/approval rows; a test
+activation is neither a real activation nor a managed-runtime activation. Use
+only an already-running local listener at `127.0.0.1:54322`; if unavailable,
+stop without starting, stopping, resetting, or reconfiguring services.
+
+Run the corrected cumulative gate from the repository root:
+
+```bash
+env -u GIT_INDEX_FILE rg -n "<>2|\)=2|두 명" \
+  supabase/migrations/20260717000500_decision_policy.sql \
+  supabase/migrations/20260717000600_offer_evaluation.sql
+
+env -u GIT_INDEX_FILE .venv/bin/python -m pytest \
+  db/tests/test_ppl_decision_policy.py \
+  db/tests/test_ppl_offer_evaluation.py \
+  db/tests/test_ppl_offer_cutoff.py \
+  db/tests/test_rls_grants.py \
+  db/tests/test_selling_package_domain.py \
+  db/tests/test_selling_package_evaluation.py \
+  db/tests/test_selling_package_api.py \
+  db/tests/test_selling_package_security.py -q
+
+env -u GIT_INDEX_FILE .venv/bin/python scripts/ci_smoke.py
+shasum -a 256 \
+  docs/domain/selling-package-api-v1.md \
+  docs/domain/ppl-offer-api-v1.md
+env -u GIT_INDEX_FILE git diff --check \
+  5c12411d63a940508a396e4ccbd0f95e072724bf..HEAD
+env -u GIT_INDEX_FILE git diff --name-only \
+  8e4e7b8a91369dedf051e73fa11204ebef5128dd..HEAD
+env -u GIT_INDEX_FILE git diff --name-only \
+  5c12411d63a940508a396e4ccbd0f95e072724bf..HEAD
+```
+
+The source-boundary scan must return only the preserved public-v1 checks in
+`20260717000500_decision_policy.sql` (currently lines 895 and 898). The expected
+contract hashes are `cc4d6d552ae75afca04fd2a5e2bb2e92b26812192b0668408908af60a1cf086d`
+for `selling-package-api-v1.md` and
+`1c0f4f58632e14243f373c36abb3a78b08807cdd9dccd54eeb3cc8a16d5503a6`
+for `ppl-offer-api-v1.md`. The Task-4 range must contain only
+`ARCHITECTURE.md`, `DECISIONS.md`, and `OPERATIONS.md`; the cumulative range
+must contain the eight accepted migration/test paths plus those three docs.
+
+Do not infer private rates or amounts from workbooks, history, source code,
+defaults, fixtures, or chat. They may be entered only through the future
+owner-center flow. This foundation creates no real policy, approval, Gate-D
+ruling, activation, booking, spend, managed data, deployment, or owner-center
+runtime. After separately authorized owner-center work records Gate D as
+`manual_only` and activates a real policy, the client must reread
+`get_ppl_decision_capabilities` before treating the decision workflow as usable.
+
 ### Governance gates (each directly invocable with `.venv/bin/python scripts/NAME.py`)
 
 | Gate | One-line purpose |
@@ -543,4 +603,4 @@ first commit that lands the real file must self-police its stamp.
   `ios/EvidenceLedger/Sources/Info.plist:5-9`).
 
 ---
-*Last verified: 2026-07-17 @ 9a50d8e + Task 2 working tree*
+*Last verified: 2026-07-20 @ 8e4e7b8 + Foundation Task 4 working tree*
