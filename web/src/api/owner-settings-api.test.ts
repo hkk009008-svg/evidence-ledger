@@ -46,6 +46,9 @@ function filesUnder(path: string): string[] {
 interface OwnerSourceGuard {
   assertOwnerRpcInventory(source: string, expected: string[], path?: string): string[];
   assertOwnerImportSafety(source: string, ownerSource: boolean, path?: string): void;
+  assertProductionSourceSafety(source: string, allowRpc?: boolean, path?: string): void;
+  assertNoRawHtml(source: string, path?: string): void;
+  assertBuiltContentSafety(source: string, path?: string): void;
 }
 
 let ownerSourceGuard: Promise<OwnerSourceGuard> | undefined;
@@ -224,6 +227,8 @@ describe("owner-settings literal adapter", () => {
       'Function("return hidden")()',
       'globalThis.Function("return hidden")()',
       'globalThis["Function"]("return hidden")()',
+      'globalThis["Fun" + "ction"]("return hidden")()',
+      'globalThis[["Fun", "ction"].join("")]("return hidden")()',
     ];
     const accepted = statements.filter((statement) => {
       const source = `function createOwnerSettingsApi(invoker: OwnerSettingsRpcInvoker) { const rpc = invoker.rpc.bind(invoker); rpc("a"); ${statement}; }`;
@@ -235,6 +240,80 @@ describe("owner-settings literal adapter", () => {
       }
     });
     expect(accepted).toEqual([]);
+    for (const source of [
+      'const marker = /[`]/; globalThis["Fun" + "ction"]("return hidden")()',
+      String.raw`Funct\u0069on("return hidden")()`,
+      String.raw`\u{65}val("hidden")`,
+      String.raw`globalThis[["Fun", "ction"].j\u006Fin("")]("return hidden")()`,
+    ]) {
+      expect(() => guard.assertProductionSourceSafety(
+        source,
+        true,
+        "owner-settings-api.ts",
+      )).toThrow("dynamic code sink");
+    }
+  });
+
+  it("allows one exact static owner adapter import only at the normalized application composition root", async () => {
+    const guard = await loadOwnerSourceGuard();
+    const exactImport = 'import { createOwnerSettingsApi, type OwnerSettingsRpcInvoker } from "./api/owner-settings-api";';
+    const absoluteMain = join(process.cwd(), "src/main.tsx");
+    expect(() => guard.assertOwnerImportSafety(exactImport, false, "web/src/main.tsx")).not.toThrow();
+    expect(() => guard.assertOwnerImportSafety(exactImport, false, "src/main.tsx")).not.toThrow();
+    expect(() => guard.assertOwnerImportSafety(exactImport, false, absoluteMain)).not.toThrow();
+    expect(() => guard.assertOwnerImportSafety(exactImport, false, join(process.cwd(), "src/app/../main.tsx"))).not.toThrow();
+    expect(() => guard.assertOwnerImportSafety(`${exactImport}\n${exactImport}`, false, absoluteMain)).toThrow("exactly one static owner adapter import");
+  });
+
+  it("rejects the owner adapter edge from every non-composition-root consumer", async () => {
+    const guard = await loadOwnerSourceGuard();
+    const exactImport = 'import { createOwnerSettingsApi, type OwnerSettingsRpcInvoker } from "./api/owner-settings-api";';
+    for (const path of [
+      "web/src/app/App.tsx",
+      "web/src/app/AppController.ts",
+      "web/src/features/owner-settings/OwnerSettingsPage.tsx",
+      "web/src/api/ppl-api.ts",
+      "web/src/api/selling-package-api.ts",
+      "web/src/api/supabase.ts",
+    ]) {
+      expect(() => guard.assertOwnerImportSafety(exactImport, false, path)).toThrow("owner-settings import edge");
+    }
+  });
+
+  it("rejects dynamic, template, re-exported, aliased, computed, and alternate owner adapter edges from main", async () => {
+    const guard = await loadOwnerSourceGuard();
+    const main = join(process.cwd(), "src/main.tsx");
+    const rejected = [
+      'import("./api/owner-settings-api")',
+      'import(`./api/owner-settings-api`)',
+      'import("./api/" + "owner-settings-api")',
+      'export { createOwnerSettingsApi } from "./api/owner-settings-api"',
+      'export * from "./api/owner-settings-api"',
+      'import { createOwnerSettingsApi as alternate, type OwnerSettingsRpcInvoker } from "./api/owner-settings-api";',
+      'import ownerSettingsApi from "./api/owner-settings-api";',
+      'import * as ownerSettingsApi from "./api/owner-settings-api";',
+      'import { createOwnerSettingsApi, type OwnerSettingsRpcInvoker } from "./api/owner-settings-api.ts";',
+      'import { createOwnerSettingsApi, type OwnerSettingsRpcInvoker } from "./api/./owner-settings-api";',
+      'import { createOwnerSettingsApi, type OwnerSettingsRpcInvoker } from "./api/../api/owner-settings-api";',
+      'import { createOwnerSettingsApi, type OwnerSettingsRpcInvoker } from "./api/OWNER-settings-api";',
+      'import { createOwnerSettingsApi, type OwnerSettingsRpcInvoker } from "./api/Owner-Settings-Api";',
+    ];
+    for (const source of rejected) {
+      expect(() => guard.assertOwnerImportSafety(source, false, main)).toThrow();
+    }
+  });
+
+  it("keeps the composition root free of direct data calls, operations-only names, persistence, and alternate transport", async () => {
+    const mainPath = join(process.cwd(), "src/main.tsx");
+    const source = readFileSync(mainPath, "utf8");
+    const guard = await loadOwnerSourceGuard();
+    expect(() => guard.assertOwnerImportSafety(source, false, mainPath)).not.toThrow();
+    for (const forbidden of [
+      ".rpc(", ".from(", "create_ppl_formula_version", "approve_ppl_formula_version",
+      "create_ppl_risk_policy", "approve_ppl_risk_policy", "activate_ppl_policy_pair",
+      "record_ppl_initial_format_ruling", "approve_ppl_offer_import", "localStorage",
+      "sessionStorage", "indexedDB", "caches.", "fetch(", "XMLHttpRequest", "sendBeacon",
+    ]) expect(source).not.toContain(forbidden);
   });
 
   it("keeps raw operations, persistence, network, and owner imports out of ordinary sources", async () => {
@@ -250,6 +329,33 @@ describe("owner-settings literal adapter", () => {
     for (const file of productionFiles.filter((path) => !path.includes("owner-settings"))) {
       expect(() => guard.assertOwnerImportSafety(readFileSync(file, "utf8"), false, file)).not.toThrow();
     }
+    for (const source of [
+      'client.rpc("get_owner_settings_status")',
+      'client["r" + "pc"]("get_owner_settings_status")',
+      String.raw`client.r\u0070c("get_owner_settings_status")`,
+      String.raw`client[["r", "pc"].j\u{6f}in("")]("get_owner_settings_status")`,
+      'fetch("/rest/v1/rpc/get_owner_settings_status")',
+      String.raw`\u0066etch("/rest/v1/rpc/get_owner_settings_status")`,
+      "new XMLHttpRequest()",
+      'navigator.sendBeacon("/rest/v1/rpc/get_owner_settings_status", body)',
+      'globalThis["Fun" + "ction"]("return client")()',
+      'const marker = /[`]/; globalThis["Fun" + "ction"]("return client")()',
+    ]) {
+      expect(() => guard.assertProductionSourceSafety(source, false, "src/app/Bypass.ts")).toThrow();
+    }
+    const rpcAdapters = new Set([
+      join(root, "api/ppl-api.ts"),
+      join(root, "api/selling-package-api.ts"),
+      join(root, "api/owner-settings-api.ts"),
+    ]);
+    for (const file of productionFiles) {
+      expect(() => guard.assertProductionSourceSafety(
+        readFileSync(file, "utf8"),
+        rpcAdapters.has(file),
+        file,
+      )).not.toThrow();
+    }
+    expect(() => guard.assertOwnerImportSafety('import { createOwnerSettingsApi, type OwnerSettingsRpcInvoker } from "./api/owner-settings-api";', false, join(process.cwd(), "src/app/SecondRoot.tsx"))).toThrow("owner-settings import edge");
     expect(() => guard.assertOwnerImportSafety('import("./api/owner-settings-api")', false)).toThrow("owner-settings import edge");
     expect(() => guard.assertOwnerImportSafety('import "./api/owner-settings-api"', false)).toThrow("owner-settings import edge");
   });
@@ -259,6 +365,26 @@ describe("owner-settings literal adapter", () => {
     expect(() => guard.assertOwnerImportSafety('import(`./api/owner-settings-api`)', false)).toThrow("owner-settings import edge");
     expect(() => guard.assertOwnerImportSafety('import(`./api/${moduleName}`)', false)).toThrow("unprovable dynamic import");
     expect(() => guard.assertOwnerImportSafety('import("./local-module")', true)).toThrow("owner-settings dynamic import");
+    expect(() => guard.assertOwnerImportSafety(
+      'const marker = /[`]/; import("./local")',
+      false,
+      "src/app/Bypass.ts",
+    )).toThrow("source scanner made no progress");
+  });
+
+  it("rejects case-folded owner adapter collisions and Vite glob discovery outside the exact static edge", async () => {
+    const guard = await loadOwnerSourceGuard();
+    const main = join(process.cwd(), "src/main.tsx");
+    const exactImport = 'import { createOwnerSettingsApi, type OwnerSettingsRpcInvoker } from "./api/owner-settings-api";';
+    for (const source of [
+      'import { createOwnerSettingsApi } from "../api/OWNER-settings-api";',
+      'import { createOwnerSettingsApi } from "../api/Owner-Settings-Api";',
+      'const modules = import.meta.glob("../api/owner-settings-api");',
+      'const modules = import.meta.glob(["../local", "../api/OWNER-settings-api"]);',
+    ]) {
+      expect(() => guard.assertOwnerImportSafety(source, false, join(process.cwd(), "src/app/Bypass.tsx"))).toThrow("owner-settings import edge");
+    }
+    expect(() => guard.assertOwnerImportSafety(`${exactImport}\nconst modules = import.meta.glob("./api/owner-settings-api");`, false, main)).toThrow("owner-settings import edge");
   });
 
   it("rejects owner adapter re-exports and external owner-source re-exports", async () => {
@@ -266,5 +392,117 @@ describe("owner-settings literal adapter", () => {
     expect(() => guard.assertOwnerImportSafety('export { createOwnerSettingsApi } from "./api/owner-settings-api"', false)).toThrow("owner-settings import edge");
     expect(() => guard.assertOwnerImportSafety('export * from "./api/owner-settings-api"', false)).toThrow("owner-settings import edge");
     expect(() => guard.assertOwnerImportSafety('export * from "external-package"', true)).toThrow("owner-settings external library");
+  });
+
+  it("rejects structural raw-HTML injection surfaces, including trivial constant splitting", async () => {
+    const guard = await loadOwnerSourceGuard();
+    const rejected = [
+      'const view = <div dangerouslySetInnerHTML={{ __html: html }} />;',
+      'const dangerouslySetInnerHTML = value;',
+      'node["dangerouslySetInnerHTML"] = value;',
+      'node[`dangerouslySetInnerHTML`] = value;',
+      'const props = { ["dangerouslySetInnerHTML"]: value };',
+      'node["dangerouslySet" + "InnerHTML"] = value;',
+      'node["dangerouslySet" + ("InnerHTML")] = value;',
+      'node[`dangerouslySet${"InnerHTML"}`] = value;',
+      'node[`dangerouslySet${("InnerHTML")}`] = value;',
+      'node[["dangerouslySet", "InnerHTML"].join("")] = value;',
+      'node["dangerously" + `Set${"Inner"}HTML`] = value;',
+      'node["dangerouslySet" + (`Inner${"HTML"}`)] = value;',
+    ];
+    for (const source of rejected) {
+      expect(() => guard.assertNoRawHtml(source, "synthetic.tsx")).toThrow("dangerouslySetInnerHTML");
+    }
+  });
+
+  it("allows comments, explanatory copy, and unrelated identifier prefixes", async () => {
+    const guard = await loadOwnerSourceGuard();
+    const allowed = [
+      "// dangerouslySetInnerHTML is forbidden by the production guard",
+      'const copy = "dangerouslySetInnerHTML is forbidden";',
+      "const dangerouslySetInnerHTMLCopy = true;",
+      'const copy = "위험한 HTML 주입을 사용하지 않습니다";',
+    ];
+    for (const source of allowed) {
+      expect(() => guard.assertNoRawHtml(source, "synthetic.tsx")).not.toThrow();
+    }
+  });
+
+  it("passes the complete production TypeScript tree through the raw-HTML source guard", async () => {
+    const guard = await loadOwnerSourceGuard();
+    const root = join(process.cwd(), "src");
+    const productionFiles = filesUnder(root).filter((path) => /\.tsx?$/.test(path) && !/\.test\./.test(path));
+    expect(productionFiles.length).toBeGreaterThan(0);
+    for (const file of productionFiles) {
+      expect(() => guard.assertNoRawHtml(readFileSync(file, "utf8"), file)).not.toThrow();
+    }
+  });
+
+  it("distinguishes semantic JWTs from ordinary dotted built code", async () => {
+    const guard = await loadOwnerSourceGuard();
+    const header = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9";
+    const payload = "eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ";
+    const signature = "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c";
+    const regexPrefixedJoinedJwt =
+      'const marker = /[`]/; const token = ["' +
+      [header, payload, signature].join('", "') +
+      '"].join(".");';
+
+    for (const builtSource of [
+      `${header}.${payload}.${signature}`,
+      `${header}.${payload}.`,
+      `const token = "${header}" + "." + "${payload}" + "." + "${signature}";`,
+      `const token = ["${header}", "${payload}", "${signature}"].join(".");`,
+      String.raw`const token = ["${header}", "${payload}", "${signature}"].j\u006Fin(".");`,
+      `const token = ["${header}", "${payload}", ""].join(".");`,
+      `const token = \`${header}\${"."}${payload}\${"."}${signature}\`;`,
+      regexPrefixedJoinedJwt,
+      "e30.e30.c2ln",
+    ]) {
+      expect(() => guard.assertBuiltContentSafety(builtSource, "assets/index.js"))
+        .toThrow("forbidden built content");
+    }
+
+    for (const allowed of [
+      'function reactDOMInternal(){return "dangerouslySetInnerHTML"}',
+      "dependencies.commandRunner.retryConfirmedAbsent",
+      "dependencies.commandRunner.retireConfirmedAbsent",
+      "abcdefghijkl.mnopqrstuvwx.yzABCDEFGHIJ",
+      "abcde.e30.c2ln",
+      "bm90LWpzb24.bm90LWpzb24.c2ln",
+      "e30.InNjYWxhciI.c2ln",
+      "e30.W10.c2ln",
+      "_w.e30.c2ln",
+    ]) {
+      expect(() => guard.assertBuiltContentSafety(allowed, "assets/index.js")).not.toThrow();
+    }
+
+    const safeMinified = Array.from(
+      { length: 512 },
+      (_, index) => `const r${index}=/[\`]/;const value${index}="safe_${index}";`,
+    ).join("");
+    expect(() => guard.assertBuiltContentSafety(safeMinified, "assets/safe.js"))
+      .not.toThrow();
+
+    for (const malformed of [
+      'const value = "unterminated',
+      'const value = `safe${"tail"',
+      'const value = ["safe", "tail"].join("',
+    ]) {
+      expect(() => guard.assertBuiltContentSafety(malformed, "assets/malformed.js"))
+        .not.toThrow();
+    }
+  });
+
+  it("retains every non-JWT built-content prohibition", async () => {
+    const guard = await loadOwnerSourceGuard();
+    for (const forbidden of [
+      "sb_secret_abcdefghijklmnop",
+      "-----BEGIN PRIVATE KEY-----",
+      "data/private.csv",
+      "private-workbook.xlsx",
+    ]) {
+      expect(() => guard.assertBuiltContentSafety(forbidden, "assets/index.js")).toThrow("forbidden built content");
+    }
   });
 });
