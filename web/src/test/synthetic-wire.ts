@@ -141,3 +141,90 @@ export function packageCommand<Operation extends keyof typeof packageCommandBodi
   const expected = operation === "revise_selling_case" ? 2 : operation === "seal_selling_package_evaluation" ? 2 : operation === "record_selling_package_owner_decision" ? 3 : null;
   return { schema_version: 1, request_id: UUID, expected_head_id: expected, body: structuredClone(body) as DeepMutable<(typeof packageCommandBodies)[Operation]> };
 }
+
+export const syntheticOwnerSettingFieldCodes = [
+  "linear_rate_regular",
+  "linear_rate_half_special",
+  "linear_rate_full_special",
+  "linear_rate_direct_purchase",
+  "linear_rate_half_split",
+  "choice_set_budget_krw",
+  "monthly_budget_krw",
+  "downside_limit_krw",
+  "experimental_budget_krw",
+  "risk_reserve_krw",
+] as const;
+
+export function ownerSettingsFields(state: "unanswered" | "unknown" | "value" = "value") {
+  return syntheticOwnerSettingFieldCodes.map((code, index) => ({
+    code,
+    state,
+    value: state === "value" ? index < 5 ? "0.1" : "1000" : null,
+    required_for_activation: true,
+  }));
+}
+
+export const ownerSettingsStatus = readEnvelope({
+  contract_id: "owner-settings-api-v1",
+  member_state: "owner",
+  can_read: true,
+  can_mutate: true,
+  active_formula_version_id: null,
+  active_risk_policy_id: null,
+  active_policy_activation_id: null,
+  active_format_status: "owner_ruling_required",
+  draft_revision_id: 7,
+  draft_revision: 1,
+  draft_state: "reviewed",
+  review_digest: SHA,
+  activation_ready: true,
+  fields: ownerSettingsFields(),
+});
+
+export const ownerSettingsDraft = readEnvelope({
+  draft_revision_id: 7,
+  supersedes_draft_revision_id: null,
+  base_activation_id: null,
+  draft_revision: 1,
+  draft_state: "reviewed",
+  fields_sha256: SHA,
+  fields: ownerSettingsFields(),
+  created_at: UTC,
+  review_id: 8,
+  review_digest: SHA,
+  reviewed_at: UTC,
+});
+
+export const ownerPolicyVersions = readEnvelope({
+  snapshot_at: UTC,
+  items: [{
+    policy_activation_id: 1,
+    formula_version_id: 2,
+    risk_policy_id: 3,
+    activated_by: UUID,
+    activated_at: UTC,
+    approval_quorum: "single_owner_v1",
+    format_status: "manual_only",
+    changed_field_codes: [...syntheticOwnerSettingFieldCodes],
+  }],
+  next_cursor: null,
+});
+
+export const ownerSettingsCommandBodies = {
+  save_owner_settings_field: { field_code: "linear_rate_regular", state: "value", value: "0.1" },
+  review_owner_settings_draft: { draft_revision_id: 7, fields_sha256: SHA, review_reason: "합성 검토" },
+  activate_owner_settings_draft: { draft_revision_id: 7, review_id: 8, review_digest: SHA, activation_reason: "합성 활성화" },
+  restore_owner_settings_version: { policy_activation_id: 1, restore_reason: "합성 복원" },
+} as const;
+
+export const ownerSettingsCommandData = {
+  save_owner_settings_field: { draft_revision_id: 8, supersedes_draft_revision_id: 7, draft_revision: 2, fields_sha256: SHA, draft_state: "complete" },
+  review_owner_settings_draft: { review_id: 8, draft_revision_id: 7, review_digest: SHA, reviewed_at: UTC },
+  activate_owner_settings_draft: { formula_version_id: 1, risk_policy_id: 2, formula_approval_id: 3, risk_policy_approval_id: 4, initial_format_ruling_id: 5, policy_activation_id: 6, supersedes_activation_id: null, approval_quorum: "single_owner_v1", format_status: "manual_only", activated_at: UTC },
+  restore_owner_settings_version: { draft_revision_id: 8, supersedes_draft_revision_id: 7, base_activation_id: 1, draft_revision: 2, fields_sha256: SHA, draft_state: "complete" },
+} as const;
+
+export function ownerSettingsCommand<Operation extends keyof typeof ownerSettingsCommandBodies>(operation: Operation): { schema_version: number; request_id: string; expected_head_id: number | null; body: DeepMutable<(typeof ownerSettingsCommandBodies)[Operation]> } {
+  const expected = operation === "activate_owner_settings_draft" ? null : 7;
+  return { schema_version: 1, request_id: UUID, expected_head_id: expected, body: structuredClone(ownerSettingsCommandBodies[operation]) as DeepMutable<(typeof ownerSettingsCommandBodies)[Operation]> };
+}
