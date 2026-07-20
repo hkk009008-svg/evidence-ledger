@@ -6,6 +6,16 @@ import pytest
 
 AUTH_SUB = "11111111-1111-4111-8111-111111111111"
 AUTH_EMAIL = "owner1@example.test"
+VIEWER_SUB = "22222222-2222-4222-8222-222222222222"
+OUTSIDER_SUB = "33333333-3333-4333-8333-333333333333"
+
+
+def _add_member(db, user_id=AUTH_SUB, role="owner"):
+    db.execute(
+        "INSERT INTO app.members(user_id,role,active,created_by) "
+        "VALUES (%s,%s,true,%s)",
+        (user_id, role, AUTH_SUB),
+    )
 
 
 def _seed_entities(db):
@@ -46,12 +56,12 @@ def _result_payload(slot_id, **overrides):
     return payload
 
 
-def _become_authenticated(db):
+def _become_authenticated(db, user_id=AUTH_SUB, email=AUTH_EMAIL):
     db.execute("SET ROLE authenticated")
-    db.execute("SELECT set_config('request.jwt.claim.sub', %s, false)", (AUTH_SUB,))
+    db.execute("SELECT set_config('request.jwt.claim.sub', %s, false)", (user_id,))
     db.execute(
         "SELECT set_config('request.jwt.claims', %s, false)",
-        (json.dumps({"sub": AUTH_SUB, "email": AUTH_EMAIL}),),
+        (json.dumps({"sub": user_id, "email": email}),),
     )
 
 
@@ -62,6 +72,7 @@ def _reset_auth(db):
 
 
 def test_authenticated_can_execute_entry_rpcs(db):
+    _add_member(db)
     _seed_entities(db)
     _become_authenticated(db)
     slot = db.execute(
@@ -80,6 +91,7 @@ def test_authenticated_can_execute_entry_rpcs(db):
 
 
 def test_entered_by_and_source_are_auth_stamped_for_authenticated_slot(db):
+    _add_member(db)
     _seed_entities(db)
     _become_authenticated(db)
     slot = db.execute(
@@ -96,9 +108,10 @@ def test_entered_by_and_source_are_auth_stamped_for_authenticated_slot(db):
 
 
 def test_entered_by_and_source_are_auth_stamped_for_authenticated_result(db):
+    _add_member(db)
     _seed_entities(db)
     slot_id = db.execute(
-        "SELECT biz.record_slot(%s::jsonb)",
+        "SELECT biz._record_slot_trusted(%s::jsonb)",
         (json.dumps(_slot_payload(source="excel_import", entered_by="importer")),),
     ).fetchone()[0]["id"]
 
@@ -117,6 +130,7 @@ def test_entered_by_and_source_are_auth_stamped_for_authenticated_result(db):
 
 
 def test_authenticated_still_cannot_execute_resolvers_or_insert_tables(db):
+    _add_member(db)
     _seed_entities(db)
     _become_authenticated(db)
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
@@ -125,3 +139,37 @@ def test_authenticated_still_cannot_execute_resolvers_or_insert_tables(db):
         db.execute(
             "INSERT INTO biz.channels(code,name_ko) VALUES ('GS','GS홈쇼핑')"
         )
+
+
+def test_active_viewer_cannot_execute_entry_rpcs(db):
+    _add_member(db, VIEWER_SUB, "viewer")
+    _seed_entities(db)
+    _become_authenticated(db, VIEWER_SUB, "viewer@example.test")
+    with pytest.raises(psycopg.errors.InsufficientPrivilege) as exc:
+        db.execute(
+            "SELECT biz.record_slot(%s::jsonb)",
+            (json.dumps(_slot_payload()),),
+        )
+    assert "PPL_NOT_OWNER" in str(exc.value)
+
+
+def test_authenticated_nonmember_cannot_execute_entry_rpcs(db):
+    _seed_entities(db)
+    _become_authenticated(db, OUTSIDER_SUB, "outsider@example.test")
+    with pytest.raises(psycopg.errors.InsufficientPrivilege) as exc:
+        db.execute(
+            "SELECT biz.record_slot(%s::jsonb)",
+            (json.dumps(_slot_payload()),),
+        )
+    assert "PPL_NOT_MEMBER" in str(exc.value)
+
+
+def test_claimless_authenticated_cannot_execute_entry_rpcs(db):
+    _seed_entities(db)
+    db.execute("SET ROLE authenticated")
+    with pytest.raises(psycopg.errors.InsufficientPrivilege) as exc:
+        db.execute(
+            "SELECT biz.record_slot(%s::jsonb)",
+            (json.dumps(_slot_payload()),),
+        )
+    assert "PPL_NOT_MEMBER" in str(exc.value)

@@ -28,7 +28,7 @@ def _slot_payload(**over):
 def test_record_slot_resolves_alias(db):
     _seed_entities(db)
     res = db.execute(
-        "SELECT biz.record_slot(%s::jsonb)", (_slot_payload(channel_code="GS입고"),)
+        "SELECT biz._record_slot_trusted(%s::jsonb)", (_slot_payload(channel_code="GS입고"),)
     ).fetchone()[0]
     assert res["warnings"] == []
     ch = db.execute(
@@ -43,7 +43,7 @@ def test_null_commission_model_accepted_unknown_string_rejected(db):
     # import with commission_model NULL; unknown model strings still fail loud.
     _seed_entities(db)
     res = db.execute(
-        "SELECT biz.record_slot(%s::jsonb)", (_slot_payload(commission_model=None),)
+        "SELECT biz._record_slot_trusted(%s::jsonb)", (_slot_payload(commission_model=None),)
     ).fetchone()[0]
     model = db.execute(
         "SELECT commission_model FROM biz.broadcast_slots WHERE id=%s", (res["id"],)
@@ -51,7 +51,7 @@ def test_null_commission_model_accepted_unknown_string_rejected(db):
     assert model is None
     with pytest.raises(psycopg.errors.CheckViolation):
         db.execute(
-            "SELECT biz.record_slot(%s::jsonb)",
+            "SELECT biz._record_slot_trusted(%s::jsonb)",
             (_slot_payload(commission_model="반값특가"),),
         )
 
@@ -59,12 +59,12 @@ def test_null_commission_model_accepted_unknown_string_rejected(db):
 def test_goforward_violation_warns_for_import_but_raises_for_form(db):
     _seed_entities(db)
     res = db.execute(
-        "SELECT biz.record_slot(%s::jsonb)", (_slot_payload(commission_rate=1.5),)
+        "SELECT biz._record_slot_trusted(%s::jsonb)", (_slot_payload(commission_rate=1.5),)
     ).fetchone()[0]
     assert any("commission_rate" in w for w in res["warnings"])
     with pytest.raises(psycopg.errors.RaiseException):
         db.execute(
-            "SELECT biz.record_slot(%s::jsonb)",
+            "SELECT biz._record_slot_trusted(%s::jsonb)",
             (_slot_payload(commission_rate=1.5, source="form"),),
         )
 
@@ -73,7 +73,7 @@ def test_form_rejects_nonpositive_target_qty(db):
     _seed_entities(db)
     with pytest.raises(psycopg.errors.RaiseException, match="입력 검증 실패"):
         db.execute(
-            "SELECT biz.record_slot(%s::jsonb)",
+            "SELECT biz._record_slot_trusted(%s::jsonb)",
             (_slot_payload(target_qty=0, source="form"),),
         )
 
@@ -81,10 +81,10 @@ def test_form_rejects_nonpositive_target_qty(db):
 def test_near_duplicate_slot_warns_never_blocks(db):
     _seed_entities(db)
     first = db.execute(
-        "SELECT biz.record_slot(%s::jsonb)", (_slot_payload(source="form"),)
+        "SELECT biz._record_slot_trusted(%s::jsonb)", (_slot_payload(source="form"),)
     ).fetchone()[0]
     out = db.execute(
-        "SELECT biz.record_slot(%s::jsonb)", (_slot_payload(source="form"),)
+        "SELECT biz._record_slot_trusted(%s::jsonb)", (_slot_payload(source="form"),)
     ).fetchone()[0]
     assert first["id"] and out["id"]
     assert any("근접 중복" in w for w in out["warnings"])
@@ -94,7 +94,7 @@ def test_near_duplicate_slot_warns_never_blocks(db):
 def test_excel_import_source_only_warns_on_target_qty(db, target_qty):
     _seed_entities(db)
     out = db.execute(
-        "SELECT biz.record_slot(%s::jsonb)",
+        "SELECT biz._record_slot_trusted(%s::jsonb)",
         (_slot_payload(target_qty=target_qty, source="excel_import"),),
     ).fetchone()[0]
     assert out["id"]
@@ -111,7 +111,7 @@ def test_excel_import_source_only_warns_on_target_qty(db, target_qty):
 def test_excel_import_source_only_warns_on_negative_target_amount(db):
     _seed_entities(db)
     out = db.execute(
-        "SELECT biz.record_slot(%s::jsonb)",
+        "SELECT biz._record_slot_trusted(%s::jsonb)",
         (_slot_payload(target_amount=-1, source="excel_import"),),
     ).fetchone()[0]
     assert out["id"]
@@ -137,7 +137,7 @@ def test_form_rejects_model_specific_commission_rate_upper_bounds(db, model, lim
     _seed_entities(db)
     with pytest.raises(psycopg.errors.RaiseException, match="입력 검증 실패"):
         db.execute(
-            "SELECT biz.record_slot(%s::jsonb)",
+            "SELECT biz._record_slot_trusted(%s::jsonb)",
             (
                 _slot_payload(
                     commission_model=model,
@@ -162,7 +162,7 @@ def test_form_rejects_model_specific_commission_rate_upper_bounds(db, model, lim
 def test_commission_rate_upper_bounds_accept_limit_and_null(db, model, limit):
     _seed_entities(db)
     at_limit = db.execute(
-        "SELECT biz.record_slot(%s::jsonb)",
+        "SELECT biz._record_slot_trusted(%s::jsonb)",
         (
             _slot_payload(
                 commission_model=model,
@@ -172,7 +172,7 @@ def test_commission_rate_upper_bounds_accept_limit_and_null(db, model, limit):
         ),
     ).fetchone()[0]
     null_rate = db.execute(
-        "SELECT biz.record_slot(%s::jsonb)",
+        "SELECT biz._record_slot_trusted(%s::jsonb)",
         (
             _slot_payload(
                 broadcast_date="2026-01-03",
@@ -189,7 +189,7 @@ def test_commission_rate_upper_bounds_accept_limit_and_null(db, model, limit):
 def test_excel_import_source_only_warns_on_model_specific_commission_rate(db):
     _seed_entities(db)
     out = db.execute(
-        "SELECT biz.record_slot(%s::jsonb)",
+        "SELECT biz._record_slot_trusted(%s::jsonb)",
         (
             _slot_payload(
                 commission_model="완특",
@@ -205,14 +205,14 @@ def test_excel_import_source_only_warns_on_model_specific_commission_rate(db):
 def test_record_result_net_gross_rule(db):
     _seed_entities(db)
     slot = db.execute(
-        "SELECT biz.record_slot(%s::jsonb)", (_slot_payload(),)
+        "SELECT biz._record_slot_trusted(%s::jsonb)", (_slot_payload(),)
     ).fetchone()[0]["id"]
     payload = json.dumps({
         "slot_id": slot, "stage": "provisional",
         "gross_amount": 100, "net_amount": 200,   # net > gross → go-forward violation
         "source": "excel_import", "entered_by": "수환이사",
     })
-    res = db.execute("SELECT biz.record_result(%s::jsonb)", (payload,)).fetchone()[0]
+    res = db.execute("SELECT biz._record_result_trusted(%s::jsonb)", (payload,)).fetchone()[0]
     assert any("net_amount" in w for w in res["warnings"])
 
 
@@ -220,7 +220,7 @@ def test_unknown_entity_is_hard_error_even_for_import(db):
     _seed_entities(db)
     with pytest.raises(psycopg.errors.RaiseException):
         db.execute(
-            "SELECT biz.record_slot(%s::jsonb)", (_slot_payload(channel_code="현대"),)
+            "SELECT biz._record_slot_trusted(%s::jsonb)", (_slot_payload(channel_code="현대"),)
         )
 
 

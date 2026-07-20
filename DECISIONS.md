@@ -350,9 +350,273 @@ remain ungranted; imports/service-role calls keep the existing payload-driven
 
 ---
 
-## ADR-008: Retire Claude-specific process surfaces; retain executable governance (2026-07-18)
+## ADR-008: Build the direct-sales PPL offer engine as an additive vertical slice (2026-07-17)
+
+**Status:** Accepted for planning; activation remains owner-gated
+
+**Context:**
+The existing product records and displays historical broadcast/PPL accounting,
+but it has no bounded workflow for preserving vendor offer revisions, comparing
+manual direct-sales scenarios, sealing the exact evidence used, and recording a
+separate human decision. The approved 2026-07-02 design also contains broader
+chat, learning, and recommendation phases whose trust fences remain valid but
+whose breadth would delay a useful owner workflow.
+
+**Decision:**
+Add the direct-sales PPL offer decision workflow as a new vertical slice on the
+existing Postgres/Supabase system of record and existing SwiftUI app. Stable
+identities plus immutable revisions live in `biz`; authorization and private
+actor-scoped command receipts live in non-exposed `app`; formula, risk, manual
+scenario, and sealed evaluation records live in non-exposed `decision`; and
+import/evaluation evidence extends `trust`. The calculated five-state posture is
+never purchase authority; a separate authenticated owner action remains final.
+Formula, risk/action, timezone, rounding, package-allocation, and initial-format
+behavior stay fail-closed until the owners answer the batched activation packet.
+
+Alternatives considered:
+
+- **SwiftUI vertical slice (selected):** preserves one product, one system of
+  record, and a thin client that renders server-sealed values.
+- **New web/PWA:** rejected for this milestone because it creates a second
+  product/write client before the owner workflow is proven.
+- **Merge the dormant recommendation branch:** rejected because its retrospective
+  assumptions and non-actionable output are not this prospective, owner-gated
+  contract; reviewed components may be ported later by path.
+- **Provider-first build:** rejected because provider permission and market
+  context cannot substitute for the internal formula/risk/offer workflow.
+
+**Consequences:**
+
+- The app gains one planned client mutation area, still limited to reviewed
+  owner-only RPCs with no direct table writes.
+- `decision` is private and excluded from PostgREST schemas; cross-schema reads
+  use fixed member-checking functions.
+- Owner gates are explicit durable data, not inferred defaults. Until activated,
+  the engine returns policy-inactive/abstention states and cannot produce a live
+  action.
+- Broad chat, learning, provider, market, comparable, outcome, probability, and
+  model work is deferred rather than removed.
+- Milestone 1 has no provider/network/scraping path and never writes an offer or
+  booking into accounting PPL allocations.
+
+---
+
+## ADR-009: Serialize decision cutoffs with immutable writers (2026-07-17)
+
+**Status:** Accepted for the Milestone-1 contract; activation remains owner-gated
+
+**Context:**
+The first PPL offer contract described the public seal cutoff as
+`transaction_timestamp()` and listed a historical selector for legacy
+`biz.broadcast_results`. Review of the literal implementation plan exposed two
+contradictions. A transaction may begin while an earlier writer is waiting on
+the shared serialization barrier, so its transaction timestamp can be earlier
+than a writer that nevertheless commits before sealing. Also, the M1 calculator
+does not consume settled broadcast results: its `results` snapshot member is the
+deterministic per-offer calculation output. Keeping an unused broadcast-result
+selector would create dead, non-commit-stable infrastructure and imply a model
+input the product has not approved.
+
+**Decision:**
+The public seal first crosses the same transaction-scoped serialization barrier
+as every participating immutable writer, then obtains its cutoff from the
+private persistent wall-clock watermark helper. The helper returns and persists
+only an observed server time strictly greater than the prior watermark and
+fails closed if the clock cannot advance; it never synthesizes a logical future
+timestamp. Migration cutover locks the four legacy reference tables while it
+seeds the watermark from their greatest committed timestamp and installs the
+new defaults/writer order.
+
+Legacy settled `biz.broadcast_results` remain the authoritative outcome record,
+but they are not an input or historical selector in the M1 offer calculator.
+Adding settled outcomes to a later baseline, attribution, or learning model
+requires a separate owner-approved design plus a commit-stable timestamp/writer
+protocol and concurrency proof.
+
+**Consequences:**
+
+- A writer serialized before a first page or public seal cannot receive a
+  participating timestamp later than that snapshot/cutoff.
+- Clock rollback or a future-most pre-migration legacy timestamp causes a
+  bounded fail-closed error instead of a silently incomplete snapshot.
+- Cursor pages retain the frozen future check against their new transaction's
+  `transaction_timestamp()`; they do not reacquire the writer barrier.
+- Settled sales remain authoritative for outcome analysis without being
+  silently treated as an approved prospective-offer formula input.
+- The API contract hash changes and every dependent task plan must pin the new
+  hash before implementation or acceptance work continues.
+
+---
+
+## ADR-010: Deliver the PPL workflow as an internet-required Windows PWA (2026-07-17)
+
+**Status:** Accepted for local implementation; production activation remains a
+separate owner-authorized external effect
+
+**Context:**
+ADR-008 selected the existing SwiftUI client before the owner clarified that
+the complete program should be usable from one Windows laptop. The PPL workflow
+needs laptop-sized comparison, evidence, revision, and recovery surfaces. Its
+authoritative calculation, authorization, receipt, RLS, and evidence boundaries
+already live in Postgres/Supabase and do not require a second application
+backend. The existing iOS client remains useful for its current read-only
+broadcast and monthly-PPL screens.
+
+**Decision:**
+Supersede only ADR-008's Milestone-1 client selection. The only new PPL product
+client is a static React/TypeScript/Vite PWA installed through Microsoft Edge
+on the Windows laptop. It uses the managed Supabase Auth/PostgREST service over
+HTTPS and the closed eight-read/eight-command RPC allowlist. It has no Node
+application server and no direct PPL table/view access. The existing iOS client
+remains present and supported but receives no new PPL workflow in this
+milestone.
+
+The PWA requires internet. Its service worker caches only reviewed static
+assets and a nonbusiness offline shell; authenticated responses, business DTOs,
+drafts, command bodies, and evidence never enter Cache Storage, IndexedDB, or
+persistent Web Storage. Supabase auth uses session storage. Only actor-scoped
+`{operation, request_id, created_at}` recovery metadata may survive reload or
+logout; the exact command envelope remains memory-only, and body loss requires
+locked recovery plus explicit retirement before a new UUID is issued.
+
+Local implementation GO covers source, tests, a production preview, and
+installability prerequisites only. Host selection, deployment, managed Auth
+changes, user provisioning, managed-project tests, and a physical Edge install
+are a later activation task requiring explicit owner authority.
+
+Alternatives considered:
+
+- **Continue the SwiftUI PPL slice:** rejected because it would not meet the
+  clarified single-Windows-laptop operating goal.
+- **Native Windows desktop application:** rejected for this milestone because
+  it adds platform-specific packaging and update machinery without improving
+  the server authority boundary.
+- **Run the full database locally on the laptop:** rejected because it creates
+  backup, patching, secret, and multi-user synchronization duties and conflicts
+  with the approved managed-Supabase choice.
+- **Internet-required static PWA (selected):** meets the Windows installability
+  goal while preserving one backend and one frozen wire contract.
+
+**Consequences:**
+
+- Task 5 is split into four sequential, independently reviewed local commits:
+  foundation/wire, session/recovery, workflow/UI, and PWA/security/CI.
+- Task 6 uses Vitest and Playwright against the production preview instead of a
+  Swift fixture bridge, simulator, or Xcode acceptance lane.
+- Existing iOS code must be unchanged by the PWA implementation task; its
+  historical documentation remains valid outside the PPL client choice.
+- Offline mode is an explicit unavailable state, not a local business-data
+  mode.
+- A green local build cannot change this manual to `[사용 가능]` and cannot be
+  described as deployed or physically installed.
+- Push and merge remain separately authorized actions.
+
+---
+
+## ADR-011: Make the product the root of the HS plus PPL decision (2026-07-18)
+
+**Status:** Accepted design; eligible for separately routed local
+implementation after independent GO. Booking, spend, deployment,
+managed-service changes, merge, and push remain separately authorized
+
+**Context:**
+The bounded PPL-offer milestone can compare PPL proposals only after a
+home-shopping target has already been chosen. That does not answer the owners'
+actual question: for this product, which channel, exact date/time, price, terms,
+and conditions should be booked, and which PPL placement—or no PPL—should be
+paired with it? Existing spreadsheets and settled records are valuable evidence
+for cost and historical outcomes, but absence of a PPL allocation is not proof
+of a no-PPL control and observational history does not establish causal lift.
+
+**Decision:**
+The Windows workflow starts with a selling product and evaluates immutable
+joint candidates `(product, HS offer, PPL offer | no PPL)`. Real HS quote
+expense, commission, settlement and contractual conditions are first-class
+inputs. The server creates the no-PPL alternative, evaluates every feasible
+candidate under one active formula/risk pair, persists deterministic rank and
+tie-break evidence, and seals one winner or abstains. The client renders sealed
+backend truth and never calculates, sorts, or invents economics.
+
+Keep `ppl-offer-api-v1` unchanged as the PPL sub-contract. Add the separate
+`selling-package-api-v1` contract and adapter for product, HS-offer, joint
+evaluation, recovery, evidence, history, and owner-decision operations. Existing
+workbook/DB history may appear as provenance-bound descriptive evidence, but it
+cannot affect action, score, rank, or winner until a separately approved
+measurement design establishes eligible data and interpretation.
+
+**Consequences:**
+
+- Backend correctness and evidence binding precede the product-first Windows UI.
+- The Task-5 foundation is narrowed to two closed adapters; it is not discarded.
+- No-PPL is explicit server state, never inferred from missing allocation data.
+- Missing or unsupported inputs produce `request_info`, `test`, `skip`, or an
+  abstention rather than fabricated certainty.
+- Recording an owner decision does not book a slot, contact a vendor, spend
+  money, deploy, merge, or push.
+
+---
+
+## ADR-012: Add the single-owner policy foundation without activating it (2026-07-20)
+
+**Status:** Accepted local foundation; runtime policy remains inactive and
+owner-center, deployment, booking, spend, merge, and push remain separately
+authorized
+
+**Context:**
+The selected private deployment has one operational user, one owner account,
+one persistent authenticated owner session, one laptop, and—after separately
+routed client work—one installed Windows PWA. The current public
+`ppl-offer-api-v1` activation and initial-format commands and historical local
+fixtures are two-owner paths. Rewriting append-only history would erase which
+quorum authorized an older record, while treating every old row as single-owner
+would silently weaken its original approval contract.
+
+**Decision:**
+Add `single_owner_v1` as an additive, versioned quorum beside
+`two_owner_v1` on policy-activation and initial-format-ruling history. Existing
+public v1 activation and ruling commands continue to write `two_owner_v1`.
+Private quorum consumers accept `single_owner_v1` only when exactly one current
+active owner exists and the required formula/risk approval or format ruling is
+bound to the matching persisted digest. Historical rows are neither rewritten
+nor reinterpreted.
+
+The approved server action policy has exactly six rows in this order:
+`needs_info_required → NEEDS_INFO`, `hard_skip_required → SKIP`,
+`buy_eligible → BUY`, `test_eligible → TEST`,
+`negotiate_eligible → NEGOTIATE`, and `always → SKIP`. Both the PPL-offer and
+product-first package evaluators compute these composite eligibility facts on
+the server and fail closed when policy selection produces an ineligible BUY,
+TEST, or NEGOTIATE. The product-first evaluator reads
+`experimental_allowed` from the linked choice-set revision for PPL candidates
+and fixes it to false for no-PPL candidates.
+
+The six-row table is materialized in this foundation only as a closed synthetic
+test policy. A real server-materialized policy is deferred to separately routed
+owner-center work.
+
+**Consequences:**
+
+- The selected one-user operating model can be represented without weakening
+  or mutating `two_owner_v1` compatibility history.
+- The supported allocation mode is
+  `campaign_level_action_no_target_break_even`: mixed denominators affect only
+  target-level sales/unit break-even evidence, not campaign-level economics or
+  action eligibility, while unsupported allocation modes fail closed.
+- Foundation Tasks 1-4 create no real single-owner policy row, private rate or
+  amount, format ruling, formula/risk approval, activation, booking, spend, or
+  deployment. Gate D remains `owner_ruling_required` until later owner-center
+  work records the authorized `manual_only` ruling and rereads capability.
+
+---
+
+## ADR-013: Retire Claude-specific process surfaces; retain executable governance (2026-07-18)
 
 **Status:** Accepted
+
+**Integration note:** This decision was branch-local ADR-008 at `cdd71c0`.
+The 2026-07-20 integration preserved the product ADR-008 through ADR-012
+lineage and renumbered only this governance identifier; its decision and
+consequences are unchanged.
 
 **Context:**
 ADR-001 partially adopted a governance bundle when this repository was operated

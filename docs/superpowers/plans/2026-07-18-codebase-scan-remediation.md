@@ -16,7 +16,7 @@
 - Keep real workbooks and generated business-data reports out of Git.
 - Do not change the iOS models or views.
 - Do not commit, merge, push, or publish without a separate user authorization.
-- Keep `DECISIONS.md` append-only: ADR-001 remains unchanged and ADR-008 records its partial supersession.
+- Keep `DECISIONS.md` append-only: ADR-001 remains unchanged and ADR-013 records its partial supersession.
 
 ## File Structure
 
@@ -24,8 +24,8 @@
 - `import/profile_agency_workbook.py`: guarded year correction.
 - `import/tests/test_parse_agency_schedule.py`: standalone CLI policy regression.
 - `import/parse_agency_schedule.py`: canonical proposal-policy use and exclusion warnings.
-- `DECISIONS.md`: append ADR-008.
-- `ARCHITECTURE.md`: remove dead Claude-process claims, index ADR-008, and refresh import-suite facts.
+- `DECISIONS.md`: append ADR-013.
+- `ARCHITECTURE.md`: remove dead Claude-process claims, index ADR-013, and refresh import-suite facts.
 - `OPERATIONS.md`: replace automatic SessionStart-hook instructions with the explicit smoke command.
 - `RUNBOOK-DAILY.md`: route process questions to retained live documents and commands.
 - `coordination/presence/README.md`: remove the dead `CLAUDE.md` reference.
@@ -258,9 +258,9 @@ Run `env -u GIT_INDEX_FILE git diff -- import/parse_agency_schedule.py import/te
 
 **Interfaces:**
 - Consumes: approved decision to preserve the staged retirement.
-- Produces: ADR-008 plus live operational documentation with no dead process links.
+- Produces: ADR-013 plus live operational documentation with no dead process links.
 
-- [ ] **Step 1: Append ADR-008 without editing ADR-001**
+- [ ] **Step 1: Append ADR-013 without editing ADR-001**
 
 Append this decision to `DECISIONS.md`:
 
@@ -268,7 +268,7 @@ Append this decision to `DECISIONS.md`:
 
 ---
 
-## ADR-008: Retire Claude-specific process surfaces; retain executable governance (2026-07-18)
+## ADR-013: Retire Claude-specific process surfaces; retain executable governance (2026-07-18)
 
 **Status:** Accepted
 
@@ -307,7 +307,7 @@ Make these exact semantic replacements:
 - `ARCHITECTURE.md`: name `ARCHITECTURE.md`, `OPERATIONS.md`, and executable
   gates as the truth/process layers; rename the governance subsystem to
   “gates and CI”; replace the former-hooks placeholder with the explicit smoke
-  command and ADR-008 tradeoff; add ADR-008 to the decision index and mark the
+  command and ADR-013 tradeoff; add ADR-013 to the decision index and mark the
   Claude-specific portion of ADR-001 superseded.
 - `OPERATIONS.md`: rename “automatic” session smoke to “explicit”; remove the
   dead hook behavior and bad-bootstrap-hint discussion; state the command,
@@ -317,7 +317,7 @@ Make these exact semantic replacements:
   edges, measurement evidence, and decision provenance to retained files and
   commands (`RUNBOOK-DAILY.md`, `OPERATIONS.md`, `ARCHITECTURE.md`, and
   `DECISIONS.md`).
-- `coordination/presence/README.md`: replace the `CLAUDE.md` link with ADR-008
+- `coordination/presence/README.md`: replace the `CLAUDE.md` link with ADR-013
   and the retained single-controller/collision-signal description.
 
 - [ ] **Step 3: Prove no live dead references remain**
@@ -405,5 +405,5 @@ review without any commit or publication.
 - [ ] **Step 5: Final handoff**
 
 Report the exact test counts, the real profiler and CLI behavior changes, the
-ADR-008 governance disposition, and the unchanged iOS product decision. List
+ADR-013 governance disposition, and the unchanged iOS product decision. List
 all files changed and explicitly state that no commit, merge, or push occurred.

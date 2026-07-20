@@ -166,3 +166,42 @@ def test_pnl_views_never_double_count_agency_lane(db):
     assert float(alloc_total) == 12_000_000.0            # internal lane ONLY (not 24M)
     assert float(agency_alloc_total) == 12_000_000.0
     assert float(diff) == -12_000_000.0                  # paid(0) - internal alloc, agency excluded
+
+
+def test_nested_metric_views_hide_rows_from_authenticated_nonmember(db):
+    owner = "11111111-1111-4111-8111-111111111111"
+    outsider = "33333333-3333-4333-8333-333333333333"
+    db.execute(
+        "insert into app.members(user_id,role,active,created_by) "
+        "values (%s,'owner',true,%s)",
+        (owner, owner),
+    )
+    slot = _seed_full(db)
+    db.execute(
+        "insert into biz.ppl_payments(pay_month,amount,source,entered_by) "
+        "values ('2026-01-01',1000,'excel_import','합성입력자')"
+    )
+    db.execute("set role authenticated")
+    db.execute("select set_config('request.jwt.claim.sub',%s,false)", (outsider,))
+    assert db.execute("select count(*) from biz.latest_results").fetchone()[0] == 0
+    assert db.execute("select count(*) from biz.slot_pnl").fetchone()[0] == 0
+    assert db.execute("select count(*) from biz.ppl_monthly").fetchone()[0] == 0
+    db.execute("reset role")
+    assert db.execute(
+        "select count(*) from biz.latest_results where slot_id=%s", (slot,)
+    ).fetchone()[0] == 1
+
+
+def test_effective_ppl_views_use_positive_internal_sources_and_invoker(db):
+    rows = db.execute(
+        """select c.relname,pg_get_viewdef(c.oid,true),c.reloptions
+             from pg_class c join pg_namespace n on n.oid=c.relnamespace
+            where n.nspname='biz' and c.relname in ('slot_pnl','ppl_monthly')"""
+    ).fetchall()
+    assert {name for name,_,_ in rows} == {"slot_pnl","ppl_monthly"}
+    for name, definition, options in rows:
+        compact = " ".join(definition.lower().split())
+        assert "agency_excel_import" in compact
+        assert "<> 'agency_excel_import'" not in compact
+        assert "form" in compact and "excel_import" in compact
+        assert "security_invoker=true" in (options or [])

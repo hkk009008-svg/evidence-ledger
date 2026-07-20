@@ -17,5 +17,5 @@ at once — which this repo has already near-missed twice (DECISIONS.md ADR-001)
 
 This repo uses one controller for the working tree; parallel workers must not
 write the same paths concurrently. This directory retains only the active-writer
-collision signal from the former runtime-specific process bundle. ADR-008
+collision signal from the former runtime-specific process bundle. ADR-013
 records that retirement and preserves these coordination primitives.

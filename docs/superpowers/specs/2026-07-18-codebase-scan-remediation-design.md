@@ -30,7 +30,7 @@ production parser's string-date branch is also out of scope because its fixed
 
 ### 1. Governance retirement
 
-Preserve the currently staged deletions. Append ADR-008 to `DECISIONS.md` to
+Preserve the currently staged deletions. Append ADR-013 to `DECISIONS.md` to
 partially supersede ADR-001:
 
 - retire `.claude/`, `CLAUDE.md`, `AGENTS.md`,
@@ -119,7 +119,7 @@ the DB lane live-stack integration coverage rather than pure unit coverage.
 
 ## Acceptance Criteria
 
-- ADR-008 and all live documentation agree on the retained versus retired
+- ADR-013 and all live documentation agree on the retained versus retired
   governance surfaces.
 - No live documentation points readers to a deleted Claude-specific file,
   except historical ADR-001 text explaining the original adoption.

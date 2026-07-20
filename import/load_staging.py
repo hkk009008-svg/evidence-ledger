@@ -121,14 +121,14 @@ def load(conn, rows, ppl_payments, checklist, entered_by) -> LoadReport:
             "target_amount": r.target_amount, "target_qty": r.target_qty,
             "source": "excel_import", "source_ref": r.source_ref, "entered_by": entered_by,
         }
-        res = conn.execute("SELECT biz.record_slot(%s::jsonb)",
+        res = conn.execute("SELECT biz._record_slot_trusted(%s::jsonb)",
                            (json.dumps(slot_payload, ensure_ascii=False),)).fetchone()[0]
         slot_id = res["id"]
         rep.slots_inserted += 1
         rep.warnings += [(r.source_ref, w) for w in res["warnings"]]
 
         if r.gross_amount is not None and r.net_amount is not None:
-            res2 = conn.execute("SELECT biz.record_result(%s::jsonb)", (json.dumps({
+            res2 = conn.execute("SELECT biz._record_result_trusted(%s::jsonb)", (json.dumps({
                 "slot_id": slot_id, "stage": "provisional",
                 "gross_amount": r.gross_amount, "net_amount": r.net_amount,
                 "source": "excel_import", "source_ref": r.source_ref, "entered_by": entered_by,
