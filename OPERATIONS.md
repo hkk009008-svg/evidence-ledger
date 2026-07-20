@@ -8,18 +8,24 @@
 
 ## §1 Prerequisites
 
-- OS: macOS (the verified dev machine; Docker Desktop + Xcode are macOS-hosted). CI runs the four Python lanes on ubuntu-latest (`.github/workflows/ci.yml:45`).
+- OS: macOS (the verified dev machine; Docker Desktop is macOS-hosted). CI runs the four Python lanes on ubuntu-latest (`.github/workflows/ci.yml:45`).
 - Runtime: Python >= 3.11 (`pyproject.toml:9` — tomllib floor; no 3.12+ features in the tree).
-- Docker Desktop — hard requirement for `supabase start` (`README.md:19`). Verified this session: `docker --version` → `Docker version 29.6.1`.
+- Docker Desktop — hard requirement for `supabase start` (`README.md:40`). Verified this session: `docker --version` → `Docker version 29.6.1`.
 - supabase CLI **2.109.0** — the version the stack was verified against and the CI pin (`.github/workflows/ci.yml:159`). Verified this session: `supabase --version` → `2.109.0`. Keep local and CI on the same pin.
-- Xcode + xcodegen — iOS lane only (generate `ios/EvidenceLedger/EvidenceLedger.xcodeproj` from `ios/EvidenceLedger/project.yml`). Not needed for the DB/import/governance lanes.
-- codex CLI — repo verification convention: independent read-only cross-checks at verification decision points; e.g. the Phase-1 final review independently audited the iOS write surface (`docs/HANDOFF-phase1-2026-07-02.md:29-31`).
+- codex CLI — repo verification convention: independent read-only cross-checks at verification decision points.
 
-One-time macOS install (from the quickstart, `README.md:19-23`):
+One-time macOS install (from the quickstart, `README.md:39-43`):
 
 ```bash
-brew install supabase/tap/supabase xcodegen && brew install --cask docker
+brew install supabase/tap/supabase && brew install --cask docker
 ```
+
+### Retained iOS source (unsupported archive)
+
+`ios/EvidenceLedger/` remains in the repository as historical reference code.
+It has no supported setup, configuration, execution, troubleshooting, test,
+CI, beta, release, or compatibility workflow. Do not use this runbook to build
+or operate it.
 
 ### Windows web foundation — local Tasks 5A/5B
 
@@ -41,8 +47,7 @@ This is not yet the complete product. Task 5C still owns the Korean
 product-first decision workspace; Task 5D owns installability, the static-only
 offline shell, security acceptance, preview, and Playwright coverage. Offline
 operation, authenticated-response caching, business DTO/draft persistence, and
-command-body persistence remain prohibited. Existing iOS setup below remains
-valid and is not part of the PWA task.
+command-body persistence remain prohibited.
 
 Even after local web tests pass, do not choose a host, deploy, alter managed
 Supabase Auth/redirect settings, provision managed users, or claim a physical
@@ -72,11 +77,6 @@ supabase start
 # 5. Seed the two user accounts — DOCUMENT-ONLY here, see warning below
 scripts/seed_users.sh PASSWORD1 PASSWORD2
 
-# 6. iOS config: copy the sample plist and fill it, then generate the project
-cp ios/EvidenceLedger/Sources/Config.sample.plist ios/EvidenceLedger/Sources/Config.plist
-# edit Config.plist: keep SUPABASE_URL http://127.0.0.1:54321 for local dev and
-# paste SUPABASE_ANON_KEY from `supabase status`
-cd ios/EvidenceLedger && xcodegen generate && open EvidenceLedger.xcodeproj
 ```
 
 Notes on step 5 (`scripts/seed_users.sh` — documented, deliberately NOT run while the
@@ -117,18 +117,12 @@ tests; it is not the selected production operating model. The private
 owner values, complete settings page, installed PWA, or managed activation are
 created by this repository integration.
 
-Note on step 6: the app hard-crashes at launch with
-`Config.plist 누락 — Config.sample.plist를 복사해 채우세요` when Config.plist is
-missing from the bundle (`ios/EvidenceLedger/Sources/AppConfig.swift:9`).
-Config.sample.plist itself is excluded from the app's build phase — it is a
-template only, never read at runtime (`ios/EvidenceLedger/project.yml:14-18`).
-
 ---
 
 ## §3 Running the Program
 
-The runnable program is the import pipeline (the iOS app is run from Xcode after
-§2 step 6). Two lanes. Both are Python CLIs; run them from the repo root — the
+The operational program documented here is the import pipeline. It has two
+lanes. Both are Python CLIs; run them from the repo root — the
 signed import writes its report CSVs to the **relative** path `data/reports/`
 (`import/run_import.py:364-371` internal lane, agency lane `:223-227`), so cwd matters.
 
@@ -248,8 +242,8 @@ ADR-006 proposal policy at :666-670. The signed agency load is `run_import.py`'s
 
 | Key | Value | Where | Why it matters |
 |-----|-------|-------|----------------|
-| `[api]` port | 54321 | `supabase/config.toml:10` | REST/GoTrue endpoint the iOS app and seed script hit |
-| `[api]` schemas | includes `biz`, `trust`; excludes `app` | `supabase/config.toml:13` | Removing biz/trust 404s iOS queries; exposing app would break the private membership boundary |
+| `[api]` port | 54321 | `supabase/config.toml:10` | REST/GoTrue endpoint used by supported clients and the seed script |
+| `[api]` schemas | includes `biz`, `trust`; excludes `app` | `supabase/config.toml:13` | Removing biz/trust breaks supported reads; exposing app would break the private membership boundary |
 | `[api]` max_rows | 1000 | `supabase/config.toml:18` | Hard cap on EVERY PostgREST response — larger result sets silently truncate; clients must paginate |
 | `[db]` port | 54322 | `supabase/config.toml:35` | Postgres; the hardcoded DSN in run_import and all test conftests |
 | `[db]` major_version | 17 | `supabase/config.toml:42` | Must match any remote; pinned |
@@ -278,20 +272,10 @@ an active owner (`supabase/migrations/20260717000100_app_membership.sql:68-118`,
 Authentication alone grants neither business-row visibility nor owner mutation
 authority.
 
-### `ios/EvidenceLedger/Sources/Config.plist` (iOS app config, not committed)
-
-| Key | Required | Sample value | Notes |
-|-----|----------|--------------|-------|
-| `SUPABASE_URL` | yes | `http://127.0.0.1:54321` | `ios/EvidenceLedger/Sources/Config.sample.plist:5`; ATS only allows plain-http to LOCAL hosts (`ios/EvidenceLedger/Sources/Info.plist:5-9`) — a non-local http URL fails ATS |
-| `SUPABASE_ANON_KEY` | yes | paste from `supabase status` | `ios/EvidenceLedger/Sources/Config.sample.plist:6` |
-
-Missing Config.plist = fatalError at launch (`ios/EvidenceLedger/Sources/AppConfig.swift:9`).
-
 **Environment variable overrides:**
 
 | Var | Overrides key | Notes |
 |-----|--------------|-------|
-| `SIM_DEVICE` | xcodebuild simulator destination in `scripts/ci_local.sh:9` | Default `iPhone 17` — the verified dev machine has no such device; use `SIM_DEVICE="iPhone 17 Pro"` (`docs/HANDOFF-phase1-2026-07-02.md:108-110`) |
 | `CI` | ci_smoke doc-anchor gate severity | When set, doc-anchor drift is WARN-only instead of hard-fail (`scripts/ci_smoke.py:198-222`) |
 
 ---
@@ -304,7 +288,7 @@ Bare `pytest` runs ONLY `tests/` — the governance suite — per
 (`pyproject.toml:20-29`).
 
 **Worktree caveat:** `scripts/db_test.sh:3-4`, `scripts/import_test.sh:3-4`, and
-`scripts/ci_local.sh:4-10` all resolve `.venv/bin/python` from their own repo
+`scripts/ci_local.sh:4-5` all resolve `.venv/bin/python` from their own repo
 root. Fresh git worktrees have no `.venv`, so there the scripts fail with
 `.venv/bin/python: No such file or directory` (reproduced 2026-07-04) — bootstrap
 a worktree-local `.venv` (§2 step 3) or run the underlying pytest command with an
@@ -317,7 +301,6 @@ explicit interpreter instead.
 | governance unit | `.venv/bin/python -m pytest tests/unit -q` | 94 passed | **Integration inventory** — `94 tests collected` |
 | CI import-hermetic lane (no stack; five files) | `.venv/bin/python -m pytest import/tests/test_parse_workbook.py import/tests/test_parse_agency_schedule.py import/tests/test_propose_merges.py import/tests/test_load_agency_unit.py import/tests/test_profile_agency_workbook.py -q` | 80 passed | **Integration inventory** — `80 tests collected` |
 | web (Vitest) | `cd web && npm test` | 140 passed across 11 files | **Operator2 GO at `edd148f`** — `140 passed`; rerun after local integration |
-| iOS (7 XCTest) | `env -u GIT_INDEX_FILE xcodebuild -project ios/EvidenceLedger/EvidenceLedger.xcodeproj -scheme EvidenceLedger -destination 'platform=iOS Simulator,name=iPhone 17 Pro' test` | 7/7 | **Recorded direct xcodebuild evidence (2026-07-18)** — `Executed 7 tests, with 0 failures`; `** TEST SUCCEEDED **` |
 | governance smoke (all-in-one) | `.venv/bin/python scripts/ci_smoke.py` | exit 0, final line `OK` | Required after local integration |
 
 Collected inventory is not execution evidence. The merge postcheck reruns the
@@ -429,12 +412,11 @@ hand and bump the footer yourself:
 ### Full local verification (main checkout, stack up)
 
 ```bash
-SIM_DEVICE="iPhone 17 Pro" scripts/ci_local.sh
+scripts/ci_local.sh
 ```
 
-Expected: db 506 passed, import 128 passed, then xcodebuild runs the 7 iOS tests
-(`scripts/ci_local.sh:4-10`; skips iOS with a message if the project is not
-generated). Requires repo-root `.venv`, Docker/stack, and Xcode. The direct
+Expected: db 506 passed, then import 128 passed (`scripts/ci_local.sh:4-5`).
+Requires the repo-root `.venv` and an already-running local stack. The direct
 lane evidence is recorded in §5; `scripts/ci_local.sh` itself was not run in
 this review session.
 
@@ -464,9 +446,6 @@ jobs, all must pass (maiden green run: 28669957605):
 | pytest-unit | `pytest tests/unit -q`, then `pytest tests/unit --runxfail -q` (executes strict-xfail pins; also satisfies check_no_ceremony R4 — do not remove the flag, `.github/workflows/ci.yml:94-99`), then `check_no_ceremony.py` |
 | import-hermetic | five hermetic suite files / 80 tests; the three live-DSN files are excluded (`.github/workflows/ci.yml:127-134`) |
 | db-tests | supabase/setup-cli@v1 pinned `2.109.0` + GITHUB_TOKEN (`.github/workflows/ci.yml:155-163`), `supabase start`, `pytest db/tests -q` — no seeded users needed (`:171-182`) |
-
-iOS is intentionally omitted (no paid macOS runner) — commented stub at
-`.github/workflows/ci.yml:184-197`; the iOS lane stays local via ci_local.sh.
 
 ### Placeholder allowlist shrink discipline
 
@@ -504,13 +483,9 @@ first commit that lands the real file must self-police its stamp.
 | Both users suddenly cannot log in ("invalid credentials") or see no business rows after a reset | `supabase db reset` wipes the seeded `auth.users` accounts and leaves the re-created `app.members` table empty | Re-seed both layers with `scripts/seed_users.sh PASSWORD1 PASSWORD2`. Avoid `db reset` entirely while the stack is shared infra |
 | config.toml edit has no effect | Stack config is read at start | `supabase stop && supabase start` (owner-gated on the shared stack — the harness safety classifier can block restarts, `docs/HANDOFF-phase1-2026-07-02.md:125-126`) |
 | CI db-tests job fails installing the supabase CLI | setup-cli `latest` resolves via unauthenticated GitHub API — rate-limited on the maiden run | Keep the version pin `2.109.0` AND the GITHUB_TOKEN env (`.github/workflows/ci.yml:153-161`) |
-| iOS Simulator login fails with correct password | Simulator typing drops characters | Paste credentials with cmd+V (`docs/HANDOFF-phase1-2026-07-02.md:122-124`); if xcodebuild booted a duplicate simulator, grep Booted in `xcrun simctl list devices` output and shut extras down |
 | `scripts/db_test.sh: line 4: .venv/bin/python: No such file or directory` | Running the harness scripts from a git worktree — worktrees have no `.venv` | Run the underlying pytest with an explicit interpreter, e.g. `/path/to/main-checkout/.venv/bin/python -m pytest db/tests -q` from the worktree root |
-| xcodebuild: no simulator named "iPhone 17" | `scripts/ci_local.sh:9` default device does not exist on this machine | `SIM_DEVICE="iPhone 17 Pro" scripts/ci_local.sh` |
-| iOS app crashes at launch: `Config.plist 누락` | Config.plist missing from the bundle (`ios/EvidenceLedger/Sources/AppConfig.swift:9`) | §2 step 6: copy Config.sample.plist to Config.plist, fill both keys, regenerate |
-| iOS queries 404 on `biz.slot_pnl` | `biz`/`trust` removed from `[api]` schemas | Restore `supabase/config.toml:13`, restart stack |
 | Bare `pytest` is green but db/import bugs slip through | testpaths runs only `tests/` (`pyproject.toml:15`) | Invoke the domain suites explicitly (§5) |
-| Query silently returns exactly 1000 rows | `max_rows = 1000` caps every PostgREST response (`supabase/config.toml:18`) | Paginate in the client; do not raise the cap casually |
+| Query silently returns exactly 1000 rows | `max_rows = 1000` caps every PostgREST response (`supabase/config.toml:18`) | Paginate in the supported consumer; do not raise the cap casually |
 | `재실행 차단: 동일 워크북이 이미 반영됨` on import | Re-run guard: an `import_root` evidence row already exists for this (workbook_sha256, year) (`import/run_import.py:322-333`) | This is the fence working. A genuinely new import needs a genuinely new workbook file; note a re-saved-in-Excel copy changes the sha and will NOT be blocked |
 | A previously green suite reddens after a dep/Python upgrade, failure is a warning | `filterwarnings = ["error"]` (`pyproject.toml:20-29`) | Fix the warning, or pin a narrow exception with a dated comment like the existing openpyxl ResourceWarning one |
 | Files exist in `data/reports/` but no matching trust.evidence rows | The CSVs are written inside the import transaction before commit; a rejected/rolled-back run leaves the files with their evidence discarded (`import/run_import.py:354-363` comment; agency `:221-242`) | Expected: the next successful run rewrites them. Trust the evidence chain, not stray CSVs |
@@ -580,9 +555,7 @@ first commit that lands the real file must self-police its stamp.
 ## §10 Security Notes
 
 - **No secrets in the repo.** Local stack keys (anon + service-role) are the
-  Supabase local demo keys, read live from `supabase status`. The iOS
-  `Config.plist` (which holds the anon key) is not committed; only
-  `Config.sample.plist` with a placeholder is (`ios/EvidenceLedger/Sources/Config.sample.plist:5-6`).
+  Supabase local demo keys, read live from `supabase status`.
   Seed passwords are CLI arguments only; fixed passwords are not recorded here.
 - **Two-layer account and authorization fence**: self-signup and anonymous
   sign-ins are off (`supabase/config.toml:176`, `:178`), while the private,
@@ -610,9 +583,8 @@ first commit that lands the real file must self-police its stamp.
 - **Real data never leaves the machine**: `data/` and `*.xlsx` are gitignored;
   never commit the real workbook (`docs/HANDOFF-phase1-2026-07-02.md:128-129`).
 - Rotation: nothing to rotate in the local-only Phase-1 posture. If the backend
-  ever moves off the local stack, this section must be rewritten first (real
-  keys, ATS exception review — local-networking-only today,
-  `ios/EvidenceLedger/Sources/Info.plist:5-9`).
+  ever moves off the local stack, this section must be rewritten first for real
+  keys and the supported client boundary.
 
 ---
 *Last verified: 2026-07-20 @ cdd71c0 + edd148f integration*

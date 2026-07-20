@@ -15,9 +15,8 @@
 # Scope intentionally NOT included:
 #   - Linting (ruff, swiftlint)     - Deployment / release / changelog workflows
 #   - Code coverage reporting       - Matrix builds
-#   - iOS/macOS: omitted per adaptation decision #7 (no paid macOS runner);
-#     iOS tests stay local in scripts/ci_local.sh — see the commented stub at
-#     the bottom of this file.
+#   - Archived iOS client: retained source is unsupported and outside current
+#     CI, beta, and release scope.
 #
 # Action majors pinned at v6 (Node-24 runtimes, per GitHub's 2026-06-16 forcing).
 #
@@ -180,18 +179,3 @@ jobs:
         # future test ever needs seeded users, seed them in an explicit step
         # here rather than skipping silently.
         run: python -m pytest db/tests --tb=short -q
-
-  # ios-tests: OMITTED per adaptation decision #7 — no paid macOS runner is
-  # budgeted for this repo, so iOS unit/UI tests stay in the local harness:
-  # scripts/ci_local.sh runs xcodebuild against the XcodeGen-generated project
-  # (ios/EvidenceLedger) on the developer machine. If a macOS runner is ever
-  # budgeted, add a macos-latest job here mirroring that xcodebuild invocation.
-  # ios-tests:
-  #   runs-on: macos-latest
-  #   steps:
-  #     - uses: actions/checkout@v6
-  #     - run: brew install xcodegen && (cd ios/EvidenceLedger && xcodegen generate)
-  #     - run: |
-  #         xcodebuild -project ios/EvidenceLedger/EvidenceLedger.xcodeproj \
-  #           -scheme EvidenceLedger \
-  #           -destination "platform=iOS Simulator,name=iPhone 17" test

@@ -6,15 +6,15 @@
 > enforce the repository's binding checks. Fix staleness in the same commit
 > that exposes it.
 
-*Last verified: 2026-07-20 @ cdd71c0 + edd148f integration*
+*Last verified: 2026-07-21 @ 1ad4eb2*
 
 ---
 
 ## §1 Purpose
 
 evidence-ledger (증거원장) is a private home-shopping decision system with an
-existing read-only iOS client and a local Windows web foundation for a
-product-first selling-package workflow. The selected future deployment has one
+archived, unsupported iOS reference tree and a local Windows web foundation for
+a product-first selling-package workflow. The selected future deployment has one
 operational owner account, one persistent authenticated owner session, one
 laptop, and one installed Windows PWA. The private owner-settings API and the
 Task-5A/5B client shell now exist locally; the complete Korean decision
@@ -133,7 +133,7 @@ Excel sources (gitignored; NEVER committed)
                └─ trust.evidence   append-only, server-side hash chain
                                                 │ active-member reads + active-owner command RPCs
                                                 ▼
-                     ios/EvidenceLedger — existing SwiftUI app (방송 / PPL tabs)
+                     ios/EvidenceLedger — archived, unsupported historical SwiftUI source
                      web/ — local Windows client foundation (Tasks 5A/5B; not installed or deployed)
 
   scripts/ + tests/unit/ + .github/workflows/ci.yml = governance harness
@@ -145,7 +145,7 @@ Excel sources (gitignored; NEVER committed)
 - `scripts/configure_ppl_decision_policy.py` — `main` (`scripts/configure_ppl_decision_policy.py:270`) — guarded owner-side policy operation client; Task 3A does not invoke it.
 - `scripts/measure_ppl_offer_decision.py` — `main` (`scripts/measure_ppl_offer_decision.py:79`) — privileged persisted batch/result measurement over immutable sealed batch/evaluation sources; performs no formula or action selection.
 - `web/src/main.tsx` — local Task-5A/5B React entry point; builds and tests against synthetic/test configuration but is not an installed or deployed product.
-- `ios/EvidenceLedger/Sources/EvidenceLedgerApp.swift:3-4` — `@main` SwiftUI app.
+- Historical archived entry point: `ios/EvidenceLedger/Sources/EvidenceLedgerApp.swift:3-4` — `@main` SwiftUI app source; unsupported and not executed.
 - `scripts/ci_smoke.py` — `main` (`scripts/ci_smoke.py:190`) — the single smoke/gate entry (project smoke + all governance gates).
 
 The `web/` Task-5A/5B foundation is locally runnable and buildable. It contains
@@ -160,13 +160,13 @@ imply managed deployment or physical Edge activation.
 | `import/` | Python import pipeline: 2 pure parsers, 2 loaders (internal + agency), merge-checklist, reconciler, orchestrator, profiler, measurement instrument (+ `import/tests/`, 126 tests) |
 | `supabase/` | Schema source of truth: 25 migrations in `supabase/migrations/` + `supabase/config.toml` (local-stack posture pins; verified via `$ rg --files supabase/migrations | sort` → 25 paths) |
 | `db/` | `db/tests/` — 506 pytest tests against a live local stack via per-test scratch databases (`.venv/bin/python -m pytest -p no:cacheprovider --collect-only -q db/tests` → `506 tests collected`) |
-| `ios/` | `ios/EvidenceLedger/` — XcodeGen project, SwiftUI sources, 7 XCTest model/format tests |
+| `ios/` | `ios/EvidenceLedger/` — archived, unsupported historical project/source/test inventory; not a current compatibility or acceptance surface |
 | `web/` | Local Task-5A/5B React/Vite foundation: strict RPC adapters, auth/session fencing, actor-scoped recovery, 140 Vitest tests; no Task-5C decision workspace or Task-5D installability assets |
 | `scripts/` | Governance gates + shell harnesses, plus guarded Task-3 policy operations and persisted-snapshot measurement clients |
 | `tests/` | `tests/unit/` — 94 tests (gate scripts, cross-source reconciliation, and policy/package measurement clients; `pytest -p no:cacheprovider --collect-only -q tests/unit` → 94) |
 | `docs/` | Owner manual (`docs/MANUAL.md`), approved design spec, handoff, data-source analyses |
 | `coordination/` | Tree-collision primitives: `coordination/bin/` claim/release-lock + `coordination/presence/` active-writer signal |
-| `.github/` | `.github/workflows/ci.yml` — 4 parallel Python CI jobs (no macOS/iOS job) |
+| `.github/` | `.github/workflows/ci.yml` — 4 parallel Python CI jobs; archived iOS source is outside current CI, beta, and release scope |
 | `data/` | Gitignored runtime output (report CSVs, agency CSVs); real workbooks never enter git |
 
 ---
@@ -213,10 +213,10 @@ imply managed deployment or physical Edge activation.
 | Task-3 decision reads | `supabase/migrations/20260717000600_offer_evaluation.sql:1724-2323` | One authenticated capability probe plus five volatile snapshot/keyset paged reads requiring active membership |
 | Task-3P selling-package reads | `supabase/migrations/20260718000200_selling_package_evaluation.sql:1216-2013` | One closed authenticated capability probe plus eight active-member recovery/product/case/offer/scenario/recommendation/evidence/history RPCs with fixed projections and filter-bound snapshot cursors |
 | `evidence_chain` | `supabase/migrations/20260717000600_offer_evaluation.sql:19-32` | Currently executed server-side hash-chain trigger function body; the trigger was originally installed at `supabase/migrations/20260702000600_trust_evidence.sql:27-29` |
-| `Supa` | `ios/EvidenceLedger/Sources/Services/Supa.swift:3-8` | Single static SupabaseClient |
-| `BroadcastListModel` | `ios/EvidenceLedger/Sources/Features/Broadcasts/BroadcastListModel.swift:4-15` | @Observable slot_pnl fetch + by-month grouping |
-| `SlotPnl` | `ios/EvidenceLedger/Sources/Models/SlotPnl.swift:3-60` | 24-field mirror of view biz.slot_pnl (20 base + 4 provenance) |
-| `KRW` | `ios/EvidenceLedger/Sources/Models/SlotPnl.swift:62-94` | Compact 만원/억원 formatter (signed/unsigned rules) |
+| `Supa` | `ios/EvidenceLedger/Sources/Services/Supa.swift:3-8` | Archived historical SupabaseClient source; unsupported |
+| `BroadcastListModel` | `ios/EvidenceLedger/Sources/Features/Broadcasts/BroadcastListModel.swift:4-15` | Archived historical slot_pnl fetch/grouping source; unsupported |
+| `SlotPnl` | `ios/EvidenceLedger/Sources/Models/SlotPnl.swift:3-60` | Archived historical 24-field view mirror; current decode compatibility is not asserted |
+| `KRW` | `ios/EvidenceLedger/Sources/Models/SlotPnl.swift:62-94` | Archived historical formatter source; unsupported |
 | `db` | `db/tests/conftest.py:39` | Per-test scratch-database fixture (create → migrate → drop WITH (FORCE)) |
 | `_project_smoke` | `scripts/ci_smoke.py:71` | Hermetic project-runtime smoke (§N contract) |
 | `arch_freshness_violation` | `scripts/check_arch_freshness.py:45` | Pure gate fn: body change without a Last-verified bump |
@@ -225,7 +225,7 @@ imply managed deployment or physical Edge activation.
 
 ---
 
-## §4 Subsystems — product runtime (DB/trust layer, import pipeline, iOS client)
+## §4 Subsystems — product runtime plus archived reference (DB/trust layer, import pipeline, archived iOS source)
 
 ### §4.1 DB / trust layer (Supabase Postgres)
 
@@ -329,26 +329,39 @@ Test inventory: 128 tests — 93 hermetic plus 35 live-DB tests
 `$ .venv/bin/python -m pytest -p no:cacheprovider --collect-only -q import/tests`
 → `128 tests collected`.
 
-### §4.3 iOS client (`ios/EvidenceLedger/`)
+### §4.3 Archived iOS reference (`ios/EvidenceLedger/`, unsupported)
 
-**Invariant:** the app can authenticate and SELECT today, with zero mutation
-call sites (verified via `$ grep -rnE '\.(insert|update|delete|upsert|rpc)\(' ios/` → exit 1, no matches). Future app writes must use the two server-stamped entry RPCs; the DB still denies direct table writes (§4.1 grants).
+> **Archive boundary (2026-07-21):** This source tree is retained for historical
+> reference only. It is not built, tested, supported, shipped, or included in
+> beta/release acceptance. Current database decode, build, and runtime
+> compatibility are not asserted; for example, `commission_model` may be NULL
+> in the database while the archived `SlotPnl` model expects a non-optional
+> `String`.
 
-- **Complete Supabase call-site inventory:** auth state stream (`ios/EvidenceLedger/Sources/EvidenceLedgerApp.swift:18`), `auth.signIn` (`ios/EvidenceLedger/Sources/Features/Auth/LoginView.swift:35`), SELECT biz.slot_pnl (`ios/EvidenceLedger/Sources/Features/Broadcasts/BroadcastListModel.swift:21-27`), SELECT biz.ppl_monthly (`ios/EvidenceLedger/Sources/Features/PPL/PplMonthlyView.swift:34-35`).
-- **Session-driven auth** — isAuthenticated is set ONLY by the authStateChanges for-await loop (`ios/EvidenceLedger/Sources/EvidenceLedgerApp.swift:16-21`); LoginView deliberately discards the signIn result (`ios/EvidenceLedger/Sources/Features/Auth/LoginView.swift:34-35`). Setting isAuthenticated directly in signIn() reintroduces the T15 bug (.signedOut no longer flips the UI back).
-- **Config convention** — AppConfig reads bundled Config.plist (SUPABASE_URL, SUPABASE_ANON_KEY) and fatalErrors with a Korean message if missing (`ios/EvidenceLedger/Sources/AppConfig.swift:4-15`); Config.plist is intentionally NOT in the repo; Config.sample.plist is the template (`ios/EvidenceLedger/Sources/Config.sample.plist:5-6`) and is excluded from the app's build sources (`ios/EvidenceLedger/project.yml:17-18`).
-- **ATS** — only local plain-HTTP networking is allowed: partial Info.plist sets NSAllowsLocalNetworking (`ios/EvidenceLedger/Sources/Info.plist:5-9`), merged via INFOPLIST_FILE because the INFOPLIST_KEY_NSAppTransportSecurity route does not materialize a nested dict under xcodegen 2.45.4 / Xcode 26.6 (`ios/EvidenceLedger/project.yml:28-34`).
-- **Models mirror the views** — biz.slot_pnl now has 25 columns; `SlotPnl` mirrors columns 1-24 one-to-one (20 base formulas, live definition `supabase/migrations/20260704001000_source_aware_ppl_views.sql:27-94`; + 4 provenance columns at positions 21-24, `:77-85`; model fields `ios/EvidenceLedger/Sources/Models/SlotPnl.swift:4-29`, decode-optional so pre-provenance payloads still decode :24-25); the 25th column `agency_ppl_allocated` is a cross-source reconciliation column deliberately NOT decoded by the model (Codable ignores extra keys; it must never enter displayed P&L — ADR-002). `PplMonthly` uses NON-optional Doubles, safe only because the view coalesces paid/alloc/diff to 0 and month (`ios/EvidenceLedger/Sources/Models/PplMonthly.swift:3-10` vs `supabase/migrations/20260704001000_source_aware_ppl_views.sql:96-110`; its 5th column agency_alloc_total is likewise not decoded). Decoding via JSONDecoder.postgrest = .convertFromSnakeCase; dates stay Strings ("rendered, not computed on" — `ios/EvidenceLedger/Sources/Models/SlotPnl.swift:5`, decoder :96-102).
-- **Provenance footer** — the detail screen renders 편성/결과 출처·입력 lines built from the 4 provenance columns (`SlotPnl.provenanceLine`, `ios/EvidenceLedger/Sources/Models/SlotPnl.swift:38-49`; rendered `ios/EvidenceLedger/Sources/Features/Broadcasts/BroadcastDetailView.swift:31-33`); DB source enums map to Korean labels, unknown values pass through verbatim — never laundered (:53-58). Spec §4.1 / T14 item-7 owner decision.
-- **Cancellation guards** — both fetch sites swallow CancellationError AND URLError.cancelled (supabase-swift surfaces mid-flight URLSession cancellation that way) before showing errors (`ios/EvidenceLedger/Sources/Features/Broadcasts/BroadcastListModel.swift:30-33`, `ios/EvidenceLedger/Sources/Features/PPL/PplMonthlyView.swift:38-41`). A new fetch site that omits them shows spurious 불러오기 실패 on tab switches.
-- **KRW formatting** — signed mode keeps +/- for directional P&L; anything whose displayed magnitude rounds to 0 (abs < 5000) prints 0만원 with NO sign; the 억 boundary is >= 100,000,000 (`ios/EvidenceLedger/Sources/Models/SlotPnl.swift:74-93`; pinned by the 4 KRW tests, `ios/EvidenceLedger/Tests/ModelDecodingTests.swift:67-92`).
+**Historical inventory:** at its archived state, the source contained auth and
+SELECT call sites with zero mutation call sites (verified historically via
+`$ grep -rnE '\.(insert|update|delete|upsert|rpc)\(' ios/` → exit 1, no matches).
+This records retained source shape only; it is not a current behavior,
+compatibility, or write-path guarantee.
 
-**Sharp edges / known traps:**
+- **Historical Supabase call-site inventory:** auth state stream (`ios/EvidenceLedger/Sources/EvidenceLedgerApp.swift:18`), `auth.signIn` (`ios/EvidenceLedger/Sources/Features/Auth/LoginView.swift:35`), SELECT biz.slot_pnl (`ios/EvidenceLedger/Sources/Features/Broadcasts/BroadcastListModel.swift:21-27`), SELECT biz.ppl_monthly (`ios/EvidenceLedger/Sources/Features/PPL/PplMonthlyView.swift:34-35`).
+- **Historical session-driven auth source** — isAuthenticated is set only by the authStateChanges for-await loop (`ios/EvidenceLedger/Sources/EvidenceLedgerApp.swift:16-21`); LoginView discards the signIn result (`ios/EvidenceLedger/Sources/Features/Auth/LoginView.swift:34-35`).
+- **Historical configuration source** — AppConfig reads a bundled property list and fatalErrors if values are missing (`ios/EvidenceLedger/Sources/AppConfig.swift:4-15`); the populated file is not committed, while the retained sample is excluded from archived build sources (`ios/EvidenceLedger/project.yml:17-18`). This is inventory, not setup guidance.
+- **Historical networking source** — the retained property list allows local plain-HTTP networking (`ios/EvidenceLedger/Sources/Info.plist:5-9`; archived project wiring at `ios/EvidenceLedger/project.yml:28-34`). No current network compatibility is asserted.
+- **Historical model source** — at archive time, `SlotPnl` mirrored columns 1-24 of a then-25-column biz.slot_pnl view (`supabase/migrations/20260704001000_source_aware_ppl_views.sql:27-94`; model fields `ios/EvidenceLedger/Sources/Models/SlotPnl.swift:4-29`). The archived model deliberately omitted `agency_ppl_allocated`, while `PplMonthly` omitted `agency_alloc_total`; these descriptions do not assert compatibility with the current database.
+- **Historical provenance source** — the retained detail screen renders 편성/결과 출처·입력 lines from four provenance fields (`ios/EvidenceLedger/Sources/Models/SlotPnl.swift:38-49`; `ios/EvidenceLedger/Sources/Features/Broadcasts/BroadcastDetailView.swift:31-33`).
+- **Historical cancellation source** — the two retained fetch sites handle CancellationError and URLError.cancelled (`ios/EvidenceLedger/Sources/Features/Broadcasts/BroadcastListModel.swift:30-33`, `ios/EvidenceLedger/Sources/Features/PPL/PplMonthlyView.swift:38-41`).
+- **Historical KRW source** — the retained formatter keeps directional signs, suppresses a sign below the displayed rounding threshold, and uses the 억 boundary at 100,000,000 (`ios/EvidenceLedger/Sources/Models/SlotPnl.swift:74-93`; historical tests at `ios/EvidenceLedger/Tests/ModelDecodingTests.swift:67-92`).
+
+**Historical source notes (unsupported):**
 - Removing GENERATE_INFOPLIST_FILE from the test target breaks test-bundle code-signing (`ios/EvidenceLedger/project.yml:41-47`).
 - `AppConfig.dict` is nonisolated(unsafe) (`ios/EvidenceLedger/Sources/AppConfig.swift:4`) — acceptable for an immutable let; copying the pattern to mutable state is a data race.
 - Sorting/grouping relies on ISO-8601 lexicographic date strings (`ios/EvidenceLedger/Sources/Features/Broadcasts/BroadcastListModel.swift:11-15`); introducing Date decoding or locale formatting breaks byMonth.
 
-Test state: 7 XCTest functions (verified via `$ grep -c 'func test' ios/EvidenceLedger/Tests/ModelDecodingTests.swift` → 7). The 7/7 pass was RUN via xcodebuild in the T14 task-B worktree session (commit e388576 evidence body); prior 6/6 + simulator verification: `docs/HANDOFF-phase1-2026-07-02.md:16` and :22-24. iOS runs locally via `scripts/ci_local.sh` only — there is no CI job for it.
+Historical evidence: seven XCTest functions passed in the 2026-07-18 T14
+session. That result is retained as dated history only; iOS is no longer a
+current local/CI lane or an acceptance signal, and it is not rerun by this
+repository.
 
 ---
 
@@ -376,11 +389,11 @@ the binding remote enforcement path.
 - pytest-unit (:69) — `tests/unit` (94 tests), then `pytest tests/unit --runxfail` (:99, satisfies no-ceremony R4), then check_no_ceremony (:102).
 - import-hermetic (:104) — five hermetic suite files, 80 tests (`.github/workflows/ci.yml:127-134`; live-DSN files excluded).
 - db-tests (:136, timeout 25m) — supabase/setup-cli pinned 2.109.0 with GITHUB_TOKEN (:155-163; unauthenticated "latest" was rate-limited on the maiden run), `supabase start` (:171), `pytest db/tests` (:182) — needs no seeded users.
-- iOS is intentionally omitted (no paid macOS runner; commented stub at the bottom of the file).
+- Archived iOS source is outside every current CI, beta, and release acceptance lane.
 
 **Sharp edges / known traps:**
 - Bare `pytest` runs ONLY `tests/` (governance suite) — testpaths pin at `pyproject.toml:15`; db/import suites must be invoked explicitly. `filterwarnings = error` (`pyproject.toml:20-29`) promotes any new warning to a failure (one openpyxl ResourceWarning pinned as the sole exception).
-- Git worktrees have no `.venv`: `scripts/db_test.sh:3-4` and `scripts/import_test.sh:3-4` resolve `.venv/bin/python` at the repo root and fail in a worktree (reproduced this session: `scripts/db_test.sh` → `.venv/bin/python: No such file or directory`); run pytest with an explicit interpreter instead. `scripts/ci_local.sh` additionally needs Xcode and a real simulator name (default "iPhone 17" does not exist on the dev machine — use SIM_DEVICE="iPhone 17 Pro"; `scripts/ci_local.sh:9`, `docs/HANDOFF-phase1-2026-07-02.md:109-110`).
+- Git worktrees have no `.venv`: `scripts/db_test.sh:3-4` and `scripts/import_test.sh:3-4` resolve `.venv/bin/python` at the repo root and fail in a worktree (reproduced this session: `scripts/db_test.sh` → `.venv/bin/python: No such file or directory`); run pytest with an explicit interpreter instead. `scripts/ci_local.sh` now contains only those active DB/import harness calls.
 - `scripts/seed_users.sh` mutates the default database's `auth.users` through the
   local GoTrue Admin API and upserts the corresponding two active owner rows in
   `app.members` (`scripts/seed_users.sh:94-211`) — never run it casually against
@@ -457,11 +470,13 @@ Evidence payload shapes per import run (import_root / merge_checklist / import_r
 
 ## §7 Configuration
 
-Config files: `supabase/config.toml` (local stack), `ios/EvidenceLedger/Sources/Config.sample.plist` (client template → copy to Config.plist), `pyproject.toml` (pytest posture).
+Current config files: `supabase/config.toml` (local stack) and `pyproject.toml`
+(pytest posture). The archived, unsupported iOS tree retains a historical sample
+property list, but it is not a current configuration surface.
 
 | Key | Value | Effect if wrong |
 |-----|-------|-----------------|
-| `[api]` `schemas` | includes biz + trust, excludes app (`supabase/config.toml:13`) | removing biz/trust → iOS queries 404; adding app breaks the private-membership boundary |
+| `[api]` `schemas` | includes biz + trust, excludes app (`supabase/config.toml:13`) | removing biz/trust breaks supported PostgREST reads; adding app breaks the private-membership boundary |
 | `max_rows` | 1000 (`supabase/config.toml:18`) | silently truncates every PostgREST response above 1000 rows — larger result sets need pagination |
 | API port | 54321 (`supabase/config.toml:10`) | — |
 | DB port | 54322 (`supabase/config.toml:35`); shadow 54320 (:37); pooler 54329 (:47) | every DSN in tests/pipeline hardcodes 54322 |
@@ -472,7 +487,7 @@ Config files: `supabase/config.toml` (local stack), `ios/EvidenceLedger/Sources/
 | `jwt_expiry` / `enable_refresh_token_rotation` | 3600 (:165) / true (:171) | — |
 | `[auth.email]` `enable_signup` | **true** (`supabase/config.toml:225`) — LOAD-BEARING ASYMMETRY | the CLI maps this to GOTRUE_EXTERNAL_EMAIL_ENABLED: false disables the whole email provider INCLUDING password login (422 email_provider_disabled), not just signup. Self-signup is blocked separately by [auth] enable_signup=false (comment :219-225). "Fixing" this pin locks out both users — the `2a78ec4` regression, twice burned |
 | `[auth.sms]` `enable_signup` | false (`supabase/config.toml:263`) | — |
-| Config.plist keys | SUPABASE_URL, SUPABASE_ANON_KEY (`ios/EvidenceLedger/Sources/Config.sample.plist:5-6`) | app fatalErrors at launch if Config.plist missing (`ios/EvidenceLedger/Sources/AppConfig.swift:9`) |
+| Archived iOS sample keys | SUPABASE_URL, SUPABASE_ANON_KEY (`ios/EvidenceLedger/Sources/Config.sample.plist:5-6`) | historical source inventory only; unsupported and not a current setup or compatibility contract |
 
 Auth posture is triple-pinned: `db/tests/test_auth_posture.py:53` (password login reachable), :81 (self-signup disabled), and the ci_smoke HALF A auth-posture assertion — §N row 7 (`scripts/ci_smoke.py:161-179`; the script's internal comment at :158 labels it `# 5.` in its own numbering, which does NOT match the §N row numbers). config.toml edits take effect only after a stack restart (assertion message at `db/tests/test_auth_posture.py:72`) — restarting is owner-gated on shared infra.
 
@@ -486,11 +501,11 @@ Auth posture is triple-pinned: `db/tests/test_auth_posture.py:53` (password logi
 | Docker | 29.6.1 | `supabase start` | `$ docker --version` → 29.6.1 (this session) |
 | Postgres | 17 | the database | `supabase/config.toml:42` |
 | GoTrue (bundled) | v2.192.0 | auth | `$ curl -s http://127.0.0.1:54321/auth/v1/health` (this session) |
-| supabase-swift | from: 2.0.0 | iOS client | `ios/EvidenceLedger/project.yml:6-9` |
+| supabase-swift | from: 2.0.0 | archived, unsupported historical iOS source | `ios/EvidenceLedger/project.yml:6-9` |
 | psycopg[binary], openpyxl, pytest | unpinned | pipeline + db tests | `import/requirements.txt:1-3` |
 | pytest | >= 8.0 | governance suite | requirements-dev.txt |
 | Python | >= 3.11 | tomllib floor | `pyproject.toml:9` |
-| xcodegen / Xcode | 2.45.4 / 26.6 | project generation (documented, not re-verified here) | `ios/EvidenceLedger/project.yml:30` comment |
+| xcodegen / Xcode | 2.45.4 / 26.6 | archived historical project metadata only; not required or supported | `ios/EvidenceLedger/project.yml:30` comment |
 | gh CLI | any recent | CI verification (`gh run view`) | used this session |
 
 ---
@@ -511,7 +526,7 @@ Auth posture is triple-pinned: `db/tests/test_auth_posture.py:53` (password logi
 | False "all tests pass" | bare `pytest` | only `tests/` ran (49 unit tests) | `pyproject.toml:15` testpaths pin; invoke db/import suites explicitly |
 | max_rows truncation | result set > 1000 rows | silently capped response | `supabase/config.toml:18`; paginate |
 | Agency mis-year | 2027-era agency workbook | every string date silently mis-yeared | era hardcode `import/parse_agency_schedule.py:137`, :277 — must be revisited for a new era |
-| ATS block | pointing SUPABASE_URL at a non-local http:// host | requests fail ATS | only NSAllowsLocalNetworking is granted (`ios/EvidenceLedger/Sources/Info.plist:5-9`) |
+| Archived ATS behavior | historical source points at a non-local http:// host | retained code would reject the request | historical inventory only (`ios/EvidenceLedger/Sources/Info.plist:5-9`); no supported mitigation workflow |
 
 ---
 
@@ -527,8 +542,8 @@ Auth posture is triple-pinned: `db/tests/test_auth_posture.py:53` (password logi
   `scripts/measure_ppl_offer_decision.py` (privileged persisted measurement of
   immutable sealed Task-3 batch/evaluation sources).
 - Structural note (not a measurement): PostgREST responses are capped at
-  max_rows = 1000 (`supabase/config.toml:18`), so iOS list views hit a hard
-  ceiling there before any performance cliff.
+  max_rows = 1000 (`supabase/config.toml:18`), so every current consumer must
+  paginate beyond that limit.
 - No current full-suite wall-time claim is recorded; test inventory is derived by
   collection and pass/fail evidence is recorded separately from performance.
 
@@ -553,7 +568,7 @@ This section is the contract for `_project_smoke` (`scripts/ci_smoke.py:71`) —
 HALF A of the smoke entry. It is referenced as "ARCHITECTURE.md §15" by
 `.github/workflows/ci.yml:5` and :66 (origin-repo numbering; this file's smoke
 section is §N). All checks are hermetic: pure imports + file reads, no stack,
-no Xcode (`scripts/ci_smoke.py:72-76`). One row per assertion, one-to-one with
+and no platform-specific toolchain (`scripts/ci_smoke.py:72-76`). One row per assertion, one-to-one with
 the code:
 
 | # | Assertion (gate code) | Ground truth |
@@ -574,4 +589,4 @@ relied upon.
 
 ---
 
-*Last verified: 2026-07-20 @ cdd71c0 + edd148f integration*
+*Last verified: 2026-07-21 @ 1ad4eb2*
