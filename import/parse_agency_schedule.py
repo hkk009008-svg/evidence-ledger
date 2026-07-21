@@ -105,7 +105,8 @@ class Anomaly:
     (whole-row one-column shift heuristic), `noise_channel_token` (broadcast
     cell matched a known noise token / wasn't a parseable channel),
     `non_numeric_cost`, `non_finite_cost`, or `sub_krw_cost` (비용 cannot be
-    represented as a finite whole-KRW Decimal value), `sheet_unparseable`
+    represented as a finite whole-KRW Decimal value), `negative_cost` (the
+    exact signed Decimal is retained as evidence but blocks import), `sheet_unparseable`
     (no header row found in a sheet's first 6 rows -- `source_ref` =
     `<sheet>!r0`), `same_snapshot_date_tie` (two or more sheets in a family
     collapsed to the same `snapshot_date`; `source_ref` = `<later-sheet>!r0`,
@@ -480,6 +481,8 @@ def _extract_rows(ws, header_row: int, cols: dict[str, str], sheet_name: str,
         cost, cost_anom = _to_cost(rec.get("cost"))
         if cost_anom:
             anomalies.append(Anomaly(source_ref, cost_anom, f"cost={rec.get('cost')!r}"))
+        if cost is not None and cost < 0:
+            anomalies.append(Anomaly(source_ref, "negative_cost", f"cost={cost!r}"))
 
         company_raw = str(rec["company"]).strip() if rec.get("company") is not None else None
         agency_raw = rec.get("agency")

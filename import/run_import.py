@@ -97,6 +97,17 @@ def _lock_agency_lane(conn) -> None:
                  ("agency_import_root",))
 
 
+AGENCY_BLOCKING_ANOMALY_KINDS = frozenset({"negative_cost"})
+
+
+def agency_blocking_anomalies(output):
+    return [
+        anomaly
+        for anomaly in output.anomalies
+        if anomaly.kind in AGENCY_BLOCKING_ANOMALY_KINDS
+    ]
+
+
 def _agency_main(args) -> None:
     """Agency load lane (T14 item 6 build half). Fixture-driven until the
     owner locates the real workbook (TalkFile_루템 편성 공유.xlsx,
@@ -123,6 +134,14 @@ def _agency_main(args) -> None:
         print(f"체크리스트 작성 완료 (agency): {args.checklist} — "
               f"decision 열을 채운 뒤 다시 실행하세요")
         return
+
+    blockers = agency_blocking_anomalies(output)
+    if blockers:
+        print("반영 차단(대행사 비용): 음수 비용은 환불/크레딧 의미가 승인되지 "
+              "않아 데이터베이스 연결 전에 반영을 중단합니다.")
+        for anomaly in blockers:
+            print(f"  - {anomaly.kind}:{anomaly.source_ref}")
+        raise SystemExit(1)
 
     checklist = read_checklist(pathlib.Path(args.checklist))  # raises if unsigned
     workbook_sha = hashlib.sha256(wb_path.read_bytes()).hexdigest()

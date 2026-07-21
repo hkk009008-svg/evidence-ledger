@@ -1,3 +1,4 @@
+import csv
 import pathlib
 import sys
 
@@ -37,9 +38,28 @@ def test_checklist_roundtrip_requires_decisions(rows, tmp_path):
     write_checklist(merges, path)
     with pytest.raises(ValueError, match="decision"):
         read_checklist(path)          # blank decisions → refuse
-    # owner stand-in: decide everything, rewrite, reload
-    for m in merges:
-        m.decision = "MERGE" if m.note != "단독" else "KEEP"
-    write_checklist(merges, path)
+    # owner stand-in: edit the already-created proposal; proposal creation is
+    # intentionally one-shot and must never overwrite this owner file.
+    with path.open(newline="", encoding="utf-8-sig") as handle:
+        fieldnames = next(csv.reader(handle))
+        handle.seek(0)
+        records = list(csv.DictReader(handle))
+    for record in records:
+        record["decision"] = "MERGE" if record["note"] != "단독" else "KEEP"
+    with path.open("w", newline="", encoding="utf-8-sig") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(records)
     decided = read_checklist(path)
     assert decided and all(m.decision in ("MERGE", "KEEP") for m in decided)
+
+
+def test_write_checklist_refuses_to_change_existing_owner_bytes(rows, tmp_path):
+    path = tmp_path / "merges.csv"
+    path.write_bytes(b"owner-signed-existing-bytes\n")
+    before = path.read_bytes()
+
+    with pytest.raises(FileExistsError):
+        write_checklist(propose(rows), path)
+
+    assert path.read_bytes() == before

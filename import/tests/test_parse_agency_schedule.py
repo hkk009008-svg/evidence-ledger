@@ -451,6 +451,32 @@ def test_fractional_manwon_costs_are_preserved_exactly():
     assert _to_cost("0.00015") == (None, "sub_krw_cost")
 
 
+def test_negative_cost_is_retained_as_typed_source_referenced_evidence(tmp_path):
+    path = tmp_path / "negative_cost.xlsx"
+    _write_synthetic_sheet(
+        path,
+        title="음수비용 0102",
+        header=make_agency_fixture.SHEET2_HEADER,
+        rows=[[
+            datetime.datetime(2026, 1, 2), "금", "합성쇼", "", "GS 0930",
+            "", "지", -12.5, "합성대행사",
+        ]],
+    )
+
+    out = parse(path)
+
+    row = next(r for r in out.all_rows if r.ppl_show_raw == "합성쇼")
+    assert row.cost == Decimal("-12.5")
+    matches = [
+        anomaly
+        for anomaly in out.anomalies
+        if anomaly.source_ref == row.source_ref and anomaly.kind == "negative_cost"
+    ]
+    assert len(matches) == 1
+    assert matches[0].source_ref == "음수비용 0102!r2"
+    assert "-12.5" in matches[0].detail
+
+
 # ---------------------------------------------------------------------------
 # compensation row -> NULL cost by design (no anomaly required, just no crash)
 # ---------------------------------------------------------------------------

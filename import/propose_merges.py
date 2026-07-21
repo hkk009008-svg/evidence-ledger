@@ -55,7 +55,7 @@ def propose(rows) -> list[MergeRow]:
 
 
 def write_checklist(merges: list[MergeRow], path: pathlib.Path) -> None:
-    with open(path, "w", newline="", encoding="utf-8-sig") as f:
+    with open(path, "x", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f)
         w.writerow(["entity_type", "canonical", "variant", "decision", "note"])
         for m in merges:

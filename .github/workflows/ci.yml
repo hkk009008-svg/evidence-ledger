@@ -8,7 +8,8 @@
 #   - smoke           — governance gates + project runtime smoke (ci_smoke.py).
 #   - pytest-unit     — unit tests for the governance gate scripts, plus the
 #                       --runxfail pin-execution step and the no-ceremony detector.
-#   - import-hermetic — five hermetic import-pipeline suites (no DB required).
+#   - import-hermetic — eight hermetic import-pipeline suites / 108 tests
+#                       (no DB required).
 #   - db-tests        — pytest db/tests against a live local Supabase stack
 #                       (Postgres 54322 + GoTrue 54321 via `supabase start`).
 #
@@ -118,11 +119,12 @@ jobs:
         run: pip install -r import/requirements.txt
 
       - name: Run hermetic import tests
-        # Only the five hermetic suites run here (pure parse/match/propose logic
-        # on generated fixtures). test_load_staging.py, test_import_end_to_end.py
-        # and test_agency_load.py are EXCLUDED: all hardcode the live local
-        # Supabase DSN (postgresql://postgres:postgres@127.0.0.1:54322) and need
-        # the running stack — locally they run via scripts/import_test.sh.
+        # Only the eight hermetic suites run here (108 tests over generated
+        # fixtures and deterministic fakes). test_load_staging.py,
+        # test_import_end_to_end.py and test_agency_load.py are EXCLUDED: all
+        # hardcode the live local Supabase DSN
+        # (postgresql://postgres:postgres@127.0.0.1:54322) and need the running
+        # stack — locally they run via scripts/import_test.sh.
         run: >-
           python -m pytest
           import/tests/test_parse_workbook.py
@@ -130,6 +132,9 @@ jobs:
           import/tests/test_propose_merges.py
           import/tests/test_load_agency_unit.py
           import/tests/test_profile_agency_workbook.py
+          import/tests/test_alias_integrity_unit.py
+          import/tests/test_run_import_unit.py
+          import/tests/test_reconcile_unit.py
           --tb=short -q
 
   db-tests:

@@ -146,7 +146,10 @@ stack: `postgresql://postgres:postgres@127.0.0.1:54322/` + db-name.
   --propose-only
 # prints: 체크리스트 작성 완료: … — decision 열을 채운 뒤 다시 실행하세요
 
-# (owner fills every row's decision column with MERGE or KEEP)
+# Proposal creation is exclusive: an existing path raises FileExistsError and
+# preserves every byte. Choose a new path; there is no overwrite/force mode.
+# The owner edits this one created file in place and fills every decision with
+# MERGE or KEEP.
 
 # Pass 2 — signed import: ONE transaction; any rejected row rolls back everything.
 .venv/bin/python import/run_import.py \
@@ -186,6 +189,10 @@ reconciliation columns (ADR-002; `supabase/migrations/20260704001000_source_awar
 
 Behavior you must know before running pass 2:
 
+- New internal rows and anomalies carry immutable workbook-bound references in
+  the form `sha256:<full-64-hex>:방송스케줄!rN`. The parser computes that digest
+  once, the importer reuses it, and reconciliation queries the exact complete
+  emitted reference. Existing database rows are not rewritten or backfilled.
 - An unsigned/undecided checklist row aborts before any DB work:
   `read_checklist` raises `ValueError` listing the undecided rows
   (`import/propose_merges.py:72-76`, called at `import/run_import.py:301`
@@ -200,6 +207,15 @@ Behavior you must know before running pass 2:
 - Reject = full rollback: any loader reject prints `거부된 행 발생 — 전체 롤백` and
   exits 1 inside the transaction (`import/run_import.py:348-351` internal lane,
   `:216-219` agency lane).
+- Alias decisions fail closed before canonical entity materialization. Both
+  loaders aggregate every existing alias that points at a different canonical
+  identity; after each race-safe `ON CONFLICT DO NOTHING`, they re-read the
+  authoritative target. A contradiction raises `AliasConflictError`, and the
+  surrounding one transaction rolls back.
+- A negative agency cost remains an exact signed `Decimal` plus a typed
+  `negative_cost` anomaly, but non-proposal import prints
+  `반영 차단(대행사 비용)` and exits 1 before checklist reading, DSN
+  construction, or `psycopg.connect`. No refund or credit meaning is inferred.
 - Dropped-row accounting is loud: a per-reason Korean warning is printed whenever
   the parser dropped rows (`import/run_import.py:387-392`); kept-row coercions
   for PPL amount annotations and derived-cell formula errors get separate loud
@@ -297,9 +313,9 @@ explicit interpreter instead.
 | Suite | Command | Expected | Verification evidence |
 |-------|---------|----------|---------------------|
 | db (live stack) | `.venv/bin/python -m pytest db/tests -q` (or `scripts/db_test.sh`) | 506 passed | **Integration inventory** — `506 tests collected`; this integration postcheck does not start or alter the local stack |
-| import (live stack; 93 hermetic + 35 live-DB) | `.venv/bin/python -m pytest import/tests -q` (or `scripts/import_test.sh`) | 128 passed | **Integration inventory** — `128 tests collected`; full execution requires the already-running local stack |
+| import (live stack; 121 hermetic + 35 live-DB) | `.venv/bin/python -m pytest import/tests -q` (or `scripts/import_test.sh`) | 156 passed | **Integration inventory** — `156 tests collected`; full execution requires the already-running local stack |
 | governance unit | `.venv/bin/python -m pytest tests/unit -q` | 94 passed | **Integration inventory** — `94 tests collected` |
-| CI import-hermetic lane (no stack; five files) | `.venv/bin/python -m pytest import/tests/test_parse_workbook.py import/tests/test_parse_agency_schedule.py import/tests/test_propose_merges.py import/tests/test_load_agency_unit.py import/tests/test_profile_agency_workbook.py -q` | 80 passed | **Integration inventory** — `80 tests collected` |
+| CI import-hermetic lane (no stack; eight files) | `.venv/bin/python -m pytest import/tests/test_parse_workbook.py import/tests/test_parse_agency_schedule.py import/tests/test_propose_merges.py import/tests/test_load_agency_unit.py import/tests/test_profile_agency_workbook.py import/tests/test_alias_integrity_unit.py import/tests/test_run_import_unit.py import/tests/test_reconcile_unit.py --tb=short -q` | 108 passed | **Packet 3 execution evidence** — `108 tests collected`; checklist coverage remains reserved for Packet 4 |
 | web (Vitest) | `cd web && npm test` | 140 passed across 11 files | **Operator2 GO at `edd148f`** — `140 passed`; rerun after local integration |
 | governance smoke (all-in-one) | `.venv/bin/python scripts/ci_smoke.py` | exit 0, final line `OK` | Required after local integration |
 
@@ -444,7 +460,7 @@ jobs, all must pass (maiden green run: 28669957605):
 |-----|--------------|
 | smoke | `python scripts/ci_smoke.py` (fetch-depth 0 so arch-freshness can resolve a merge-base, `.github/workflows/ci.yml:53`; installs BOTH requirements files, `:64`) |
 | pytest-unit | `pytest tests/unit -q`, then `pytest tests/unit --runxfail -q` (executes strict-xfail pins; also satisfies check_no_ceremony R4 — do not remove the flag, `.github/workflows/ci.yml:94-99`), then `check_no_ceremony.py` |
-| import-hermetic | five hermetic suite files / 80 tests; the three live-DSN files are excluded (`.github/workflows/ci.yml:127-134`) |
+| import-hermetic | eight hermetic suite files / 108 tests; the three live-DSN files and Packet-4 checklist-coverage addition are excluded (`.github/workflows/ci.yml:122-138`) |
 | db-tests | supabase/setup-cli@v1 pinned `2.109.0` + GITHUB_TOKEN (`.github/workflows/ci.yml:155-163`), `supabase start`, `pytest db/tests -q` — no seeded users needed (`:171-182`) |
 
 ### Placeholder allowlist shrink discipline
@@ -487,6 +503,9 @@ first commit that lands the real file must self-police its stamp.
 | Bare `pytest` is green but db/import bugs slip through | testpaths runs only `tests/` (`pyproject.toml:15`) | Invoke the domain suites explicitly (§5) |
 | Query silently returns exactly 1000 rows | `max_rows = 1000` caps every PostgREST response (`supabase/config.toml:18`) | Paginate in the supported consumer; do not raise the cap casually |
 | `재실행 차단: 동일 워크북이 이미 반영됨` on import | Re-run guard: an `import_root` evidence row already exists for this (workbook_sha256, year) (`import/run_import.py:322-333`) | This is the fence working. A genuinely new import needs a genuinely new workbook file; note a re-saved-in-Excel copy changes the sha and will NOT be blocked |
+| `FileExistsError` while creating a merge checklist | The requested owner file already exists; proposal creation is exclusive (`import/propose_merges.py:57-63`) | Preserve that file. Choose a new proposal path; do not overwrite or delete the owner-signed bytes |
+| `contradictory alias bindings` | A proposed alias already resolves to a different canonical identity, or a concurrent insert won with a different target (`import/alias_integrity.py:24-128`) | Stop the complete import and reconcile the owner decision; do not silently remap or retry around the conflict |
+| `반영 차단(대행사 비용)` with `negative_cost:<source_ref>` | The parser retained a signed negative Decimal but refund/credit semantics are not approved (`import/parse_agency_schedule.py:481-485`; `import/run_import.py:100-145`) | Correct or separately adjudicate the source. The blocker occurs before any database connection |
 | A previously green suite reddens after a dep/Python upgrade, failure is a warning | `filterwarnings = ["error"]` (`pyproject.toml:20-29`) | Fix the warning, or pin a narrow exception with a dated comment like the existing openpyxl ResourceWarning one |
 | Files exist in `data/reports/` but no matching trust.evidence rows | The CSVs are written inside the import transaction before commit; a rejected/rolled-back run leaves the files with their evidence discarded (`import/run_import.py:354-363` comment; agency `:221-242`) | Expected: the next successful run rewrites them. Trust the evidence chain, not stray CSVs |
 
@@ -587,4 +606,4 @@ first commit that lands the real file must self-police its stamp.
   keys and the supported client boundary.
 
 ---
-*Last verified: 2026-07-20 @ cdd71c0 + edd148f integration*
+*Last verified: 2026-07-21 @ 538c9dab07e93ada190ef318ec06dc225ec54b3b*

@@ -4,6 +4,8 @@ from __future__ import annotations
 import dataclasses
 import json
 
+from alias_integrity import AliasBinding, insert_alias_checked, validate_alias_plan
+
 
 @dataclasses.dataclass
 class LoadReport:
@@ -51,6 +53,13 @@ def _ensure_entities(conn, rows, checklist, entered_by):
     seen = {"channel": {}, "product": {}, "tv_show": {}, "producer": {}}
     for etype, raw in entity_pairs(rows):
         seen[etype][raw] = cmap.get((etype, raw), raw)
+    alias_bindings = [
+        AliasBinding(etype, variant, canonical)
+        for etype, mapping in seen.items()
+        for variant, canonical in mapping.items()
+        if variant != canonical
+    ]
+    validate_alias_plan(conn, alias_bindings)
     inserts = {
         "channel":  "INSERT INTO biz.channels(code, name_ko) VALUES (%s,%s) ON CONFLICT (code) DO NOTHING",
         "product":  "INSERT INTO biz.products(name_ko) VALUES (%s) ON CONFLICT (name_ko) DO NOTHING",
@@ -72,11 +81,12 @@ def _ensure_entities(conn, rows, checklist, entered_by):
         for variant, canonical in mapping.items():
             if variant != canonical:
                 eid = conn.execute(id_lookup[etype], (canonical,)).fetchone()[0]
-                conn.execute(
-                    """INSERT INTO biz.entity_aliases(entity_type, entity_id, alias, source, approved_by)
-                       VALUES (%s,%s,%s,'excel_import',%s)
-                       ON CONFLICT (entity_type, alias) DO NOTHING""",
-                    (etype, eid, variant, entered_by),
+                insert_alias_checked(
+                    conn,
+                    AliasBinding(etype, variant, canonical),
+                    eid,
+                    "excel_import",
+                    entered_by,
                 )
     return seen
 

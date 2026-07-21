@@ -67,6 +67,11 @@ import sys
 from decimal import Decimal
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from alias_integrity import (  # noqa: E402
+    AliasBinding,
+    insert_alias_checked,
+    validate_alias_plan,
+)
 from load_staging import _canonical_map  # noqa: E402
 from propose_merges import MergeRow, _group  # noqa: E402
 
@@ -403,6 +408,13 @@ def _ensure_entities(conn, rows, checklist, entered_by):
     # reaches `seen` here.
     for etype, raw in agency_entity_pairs(rows):
         seen[etype][raw] = cmap.get((etype, raw), raw)
+    alias_bindings = [
+        AliasBinding(etype, variant, canonical)
+        for etype, mapping in seen.items()
+        for variant, canonical in mapping.items()
+        if variant != canonical
+    ]
+    validate_alias_plan(conn, alias_bindings)
     # ADR-006 seams 1+4 accounting: the values agency_entity_pairs deliberately
     # does NOT yield (company_raw memo strings, placeholder product tokens) are
     # counted in a SEPARATE pass — the exact complement of the generator's
@@ -438,11 +450,12 @@ def _ensure_entities(conn, rows, checklist, entered_by):
         for variant, canonical in mapping.items():
             if variant != canonical:
                 eid = conn.execute(id_lookup[etype], (canonical,)).fetchone()[0]
-                conn.execute(
-                    """INSERT INTO biz.entity_aliases(entity_type, entity_id, alias, source, approved_by)
-                       VALUES (%s,%s,%s,'agency_excel_import',%s)
-                       ON CONFLICT (entity_type, alias) DO NOTHING""",
-                    (etype, eid, variant, entered_by),
+                insert_alias_checked(
+                    conn,
+                    AliasBinding(etype, variant, canonical),
+                    eid,
+                    "agency_excel_import",
+                    entered_by,
                 )
     channel_ids = {
         canonical: conn.execute("SELECT biz.resolve_channel(%s)",
