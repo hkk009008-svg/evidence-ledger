@@ -607,6 +607,15 @@ owner-center work.
   deployment. Gate D remains `owner_ruling_required` until later owner-center
   work records the authorized `manual_only` ruling and rereads capability.
 
+**Implementation note (2026-07-21):** Owner-center Tasks 1-4 now locally
+implement the separate four-read/four-command `owner-settings-api-v1` contract,
+append-only drafts and reviews, one-session controller, and Korean owner-settings
+UI. This supersedes only the statements above that defer the server materializer
+and owner-center implementation. Legacy `two_owner_v1` records and explicit v1
+operations remain unchanged. Task 5 adds documentation and synthetic browser
+verification only; no real value, policy row, Gate-D ruling, activation,
+deployment, installation, booking, or spend is created.
+
 ---
 
 ## ADR-013: Retire Claude-specific process surfaces; retain executable governance (2026-07-18)

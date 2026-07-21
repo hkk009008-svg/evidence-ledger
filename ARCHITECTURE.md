@@ -6,19 +6,20 @@
 > enforce the repository's binding checks. Fix staleness in the same commit
 > that exposes it.
 
-*Last verified: 2026-07-21 @ 09127b5e486c0b6ca25f84d1bf4b835f41f52375*
+*Last verified: 2026-07-21 @ e593cc516bea0800bfa997c46e0f758cbae6a83f + Task 5 working tree*
 
 ---
 
 ## §1 Purpose
 
 evidence-ledger (증거원장) is a private home-shopping decision system with an
-archived, unsupported iOS reference tree and a local Windows web foundation for
-a product-first selling-package workflow. The selected future deployment has one
+archived, unsupported iOS reference tree and a local Windows web client for a
+product-first selling-package workflow. The selected future deployment has one
 operational owner account, one persistent authenticated owner session, one
 laptop, and one installed Windows PWA. The private owner-settings API and the
-Task-5A/5B client shell now exist locally; the complete Korean decision
-workspace, installable PWA, and managed deployment do not.
+one-user Korean owner-settings center now exist locally with synthetic browser
+coverage; the broader product-first decision workspace, installable PWA, and
+managed deployment do not.
 Legacy local-development setup and historical fixtures retain two-owner
 compatibility. Owners record broadcast slots and results, PPL contracts,
 payments, and allocations; the database derives every P&L metric in exactly
@@ -73,13 +74,15 @@ and correct the two server evaluators (`supabase/migrations/20260717000500_decis
 The existing public v1 activation and initial-format commands still create
 `two_owner_v1` history. Private consumers recognize `single_owner_v1` only
 when exactly one current active owner exists and the required digest-bound
-formula/risk approvals or matching format ruling exist. No public single-owner
-materializer exists in this tree. Owner-selected formula/risk rows, approvals,
-activation, optional import, owner-center/PWA work, and all private rates and
-amounts remain later gated. Task 3A and the foundation supply only fail-closed
-infrastructure and synthetic test policies. Provider/network/scraping work is
-absent from this milestone. Broad chat and learning phases are deferred, not
-removed.
+formula/risk approvals or matching format ruling exist. The separate
+`owner-settings-api-v1` surface in
+`supabase/migrations/20260720000100_owner_settings_api.sql` can materialize a
+reviewed complete `single_owner_v1` / `manual_only` draft through its explicit
+activation command; it does not rewrite the legacy public v1 operations or
+history. All private rates and amounts start unanswered, and no real values,
+policy row, ruling, activation, deployment, or installation has been performed.
+Provider/network/scraping work is absent from this milestone. Broad chat and
+learning phases are deferred, not removed.
 
 ### Product-first selling-package backend layer
 
@@ -134,7 +137,7 @@ Excel sources (gitignored; NEVER committed)
                                                 │ active-member reads + active-owner command RPCs
                                                 ▼
                      ios/EvidenceLedger — archived, unsupported historical SwiftUI source
-                     web/ — local Windows client foundation (Tasks 5A/5B; not installed or deployed)
+                     web/ — local one-user Windows owner center (not installed or deployed)
 
   scripts/ + tests/unit/ + .github/workflows/ci.yml = governance harness
 ```
@@ -144,15 +147,17 @@ Excel sources (gitignored; NEVER committed)
 - `import/parse_agency_schedule.py` — `main` (`import/parse_agency_schedule.py:701`) — propose-only agency-workbook CLI (no DB access).
 - `scripts/configure_ppl_decision_policy.py` — `main` (`scripts/configure_ppl_decision_policy.py:270`) — guarded owner-side policy operation client; Task 3A does not invoke it.
 - `scripts/measure_ppl_offer_decision.py` — `main` (`scripts/measure_ppl_offer_decision.py:79`) — privileged persisted batch/result measurement over immutable sealed batch/evaluation sources; performs no formula or action selection.
-- `web/src/main.tsx` — local Task-5A/5B React entry point; builds and tests against synthetic/test configuration but is not an installed or deployed product.
+- `web/src/main.tsx` — local one-user owner-settings React entry point; builds and tests against synthetic/test configuration but is not an installed or deployed product.
 - Historical archived entry point: `ios/EvidenceLedger/Sources/EvidenceLedgerApp.swift:3-4` — `@main` SwiftUI app source; unsupported and not executed.
 - `scripts/ci_smoke.py` — `main` (`scripts/ci_smoke.py:190`) — the single smoke/gate entry (project smoke + all governance gates).
 
-The `web/` Task-5A/5B foundation is locally runnable and buildable. It contains
-strict wire adapters, session/capability fencing, and actor-scoped recovery.
-Task 5C still owns the Korean product-first decision workspace and Task 5D owns
-installability/offline/security acceptance. Local implementation GO does not
-imply managed deployment or physical Edge activation.
+The `web/` owner center is locally runnable and buildable. It contains strict
+wire adapters, one-session auth/capability fencing, actor-scoped recovery, the
+Korean needed-information workflow, explicit review/activation confirmation,
+history/restore, and a loopback-only synthetic Playwright contract. The broader
+product-first decision workspace and installability assets remain later work.
+Local implementation GO does not imply managed deployment or physical Edge
+activation.
 
 **Key directories:**
 | Path | Role |
@@ -161,7 +166,7 @@ imply managed deployment or physical Edge activation.
 | `supabase/` | Schema source of truth: 25 migrations in `supabase/migrations/` + `supabase/config.toml` (local-stack posture pins; verified via `$ rg --files supabase/migrations | sort` → 25 paths) |
 | `db/` | `db/tests/` — 506 pytest tests against a live local stack via per-test scratch databases (`.venv/bin/python -m pytest -p no:cacheprovider --collect-only -q db/tests` → `506 tests collected`) |
 | `ios/` | `ios/EvidenceLedger/` — archived, unsupported historical project/source/test inventory; not a current compatibility or acceptance surface |
-| `web/` | Local Task-5A/5B React/Vite foundation: strict RPC adapters, auth/session fencing, actor-scoped recovery, 140 Vitest tests; no Task-5C decision workspace or Task-5D installability assets |
+| `web/` | Local one-user React/Vite owner center: strict RPC adapters, auth/session fencing, actor-scoped recovery, Korean needed-information/review/activation/history UI, 153 Vitest tests, and 5 synthetic Playwright tests; no managed deployment, physical installation, or broader product-first decision workspace |
 | `scripts/` | Governance gates + shell harnesses, plus guarded Task-3 policy operations and persisted-snapshot measurement clients |
 | `tests/` | `tests/unit/` — 94 tests (gate scripts, cross-source reconciliation, and policy/package measurement clients; `pytest -p no:cacheprovider --collect-only -q tests/unit` → 94) |
 | `docs/` | Owner manual (`docs/MANUAL.md`), approved design spec, handoff, data-source analyses |
@@ -287,9 +292,15 @@ reads: `get_selling_package_capabilities`, `get_selling_package_command_result`,
 `get_selling_package_scenario_requirements`,
 `get_selling_package_recommendation`, `get_selling_package_evidence`, and
 `get_selling_package_revision_history`. The public v1 activation and ruling
-commands remain explicit `two_owner_v1` compatibility paths; the foundation
-adds no authenticated command that creates a `single_owner_v1` policy,
-approval, ruling, or activation.
+commands remain explicit `two_owner_v1` compatibility paths. Separately,
+`owner-settings-api-v1` exposes exactly four reads—`get_owner_settings_status`,
+`get_owner_settings_draft`, `list_owner_policy_versions`, and
+`get_owner_settings_command_result`—and exactly four commands—
+`save_owner_settings_field`, `review_owner_settings_draft`,
+`activate_owner_settings_draft`, and `restore_owner_settings_version`. The
+activation command alone can materialize a complete reviewed
+`single_owner_v1` / `manual_only` draft; every call remains membership-bound,
+receipt-bound where applicable, and server-owned.
 
 **Sharp edges / known traps:**
 - pgcrypto is created in migration 1 (`supabase/migrations/20260702000100_schemas_roles.sql:2`) — the chain trigger's digest() calls depend on it.
@@ -582,7 +593,7 @@ the code:
 | 3 | `supabase/migrations/*.sql` inventory is non-empty AND every basename is timestamp-prefixed, `_MIGRATION_NAME_RE` (`scripts/ci_smoke.py:68`, checked :112-122) | the 25 migrations, all named 20260702000100-20260720000100 (verified via `$ rg --files supabase/migrations | sort` → 25 paths) |
 | 4 | DDL pins in the single `*_trust_evidence.sql`: tokens content_sha256, prev_hash, chain_hash, pg_advisory_xact_lock (`scripts/ci_smoke.py:138-141`; helper :126-136) | columns at `supabase/migrations/20260702000600_trust_evidence.sql:7-9`; lock call :54 |
 | 5 | DDL pins in the single `*_biz_metric_views.sql`: tokens commission_revenue, operating_profit, bep_ratio (`scripts/ci_smoke.py:142-145`) | `supabase/migrations/20260702000500_biz_metric_views.sql:37`, :43, :56 |
-| 6 | `docs/MANUAL.md` exists and carries a real Last-verified stamp, `_MANUAL_STAMP_RE` (`scripts/ci_smoke.py:65`, checked :147-157) | stamp at `docs/MANUAL.md:596` |
+| 6 | `docs/MANUAL.md` exists and carries a real Last-verified stamp, `_MANUAL_STAMP_RE` (`scripts/ci_smoke.py:65`, checked :147-157) | stamp at `docs/MANUAL.md:636` |
 | 7 | auth posture in `supabase/config.toml`: `[auth]` enable_signup is false AND `[auth.email]` enable_signup is true (`scripts/ci_smoke.py:161-179`) | `supabase/config.toml:176` + :225 (the twice-burned regression, §7) |
 
 **Co-evolution contract:** a new smoke invariant lands as ONE commit that adds
@@ -593,4 +604,4 @@ relied upon.
 
 ---
 
-*Last verified: 2026-07-21 @ 09127b5e486c0b6ca25f84d1bf4b835f41f52375*
+*Last verified: 2026-07-21 @ e593cc516bea0800bfa997c46e0f758cbae6a83f + Task 5 working tree*

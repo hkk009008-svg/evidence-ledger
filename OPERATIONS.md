@@ -27,13 +27,15 @@ It has no supported setup, configuration, execution, troubleshooting, test,
 CI, beta, release, or compatibility workflow. Do not use this runbook to build
 or operate it.
 
-### Windows web foundation — local Tasks 5A/5B
+### Windows owner center — local implementation
 
 The approved PPL client pivot is an internet-required Windows PWA backed by
-managed Supabase. The `web/` directory now contains the reviewed Task-5A/5B
-foundation: exact dependencies and lockfile, strict RPC adapters, auth/session
-fencing, actor-scoped recovery, Vitest tests, and a Vite build. Use Node.js
-22.12 or newer (the exact development line is pinned in `web/.nvmrc`):
+managed Supabase. The `web/` directory now contains the locally reviewed
+one-user owner center: exact dependencies and lockfile, strict RPC adapters,
+one persistent auth session, actor-scoped recovery, the Korean `필요 정보`
+status-plus-step page, explicit review/activation confirmation, history/restore,
+Vitest coverage, and a loopback-only Playwright harness. Use Node.js 22.12 or
+newer (the exact development line is pinned in `web/.nvmrc`):
 
 ```bash
 cd web
@@ -41,13 +43,14 @@ npm ci
 npm test
 npm run typecheck
 npm run build:ci
+npm run test:e2e
 ```
 
-This is not yet the complete product. Task 5C still owns the Korean
-product-first decision workspace; Task 5D owns installability, the static-only
-offline shell, security acceptance, preview, and Playwright coverage. Offline
-operation, authenticated-response caching, business DTO/draft persistence, and
-command-body persistence remain prohibited.
+The owner center is a complete local slice, not product availability. The
+broader product-first decision workspace, installability assets, static-only
+offline shell, managed hosting, and physical Edge installation remain later
+work. Offline business operation, authenticated-response caching, business
+DTO/draft persistence, and command-body persistence remain prohibited.
 
 Even after local web tests pass, do not choose a host, deploy, alter managed
 Supabase Auth/redirect settings, provision managed users, or claim a physical
@@ -74,7 +77,8 @@ python3 -m venv .venv
 # 4. Start the local Supabase stack (Docker must be running)
 supabase start
 
-# 5. Seed the two user accounts — DOCUMENT-ONLY here, see warning below
+# 5. Legacy two-account synthetic/development compatibility only
+#    (not the selected one-user product setup; DOCUMENT-ONLY here)
 scripts/seed_users.sh PASSWORD1 PASSWORD2
 
 ```
@@ -109,13 +113,38 @@ Production membership is different: an owner supplies the production auth UUIDs
 and provisions `app.members` out of band through the controlled database channel.
 No production email, UUID, credential, or other production identifier is committed.
 
-The selected future deployment has one operational user and one owner account.
+The selected deployment has one operational user, one owner account, one
+persistent authenticated session, one laptop, and one program. Two people may
+share that laptop and operating process; the product does not model them as two
+accounts, sessions, approvals, or personas.
 The two-account seed command above remains a legacy local-development
 compatibility path for the public v1 activation/ruling procedures and synthetic
 tests; it is not the selected production operating model. The private
-`owner-settings-api-v1` and local Task-5A/5B controller now exist, but no real
-owner values, complete settings page, installed PWA, or managed activation are
-created by this repository integration.
+`owner-settings-api-v1` and local Korean owner center now exist, but no real
+owner value, installed PWA, managed deployment, or runtime activation is
+created by local implementation or synthetic verification.
+
+### One-user owner-settings workflow (local source only)
+
+After a separately authorized deployment and one-owner provisioning, the one
+authenticated owner session reads the server-owned `필요 정보` status. Each
+field starts unanswered. `아직 모름` persists an explicit unknown state with
+no value; `저장하고 다음` appends a protected server-side draft revision.
+Saving never changes the current active policy.
+
+A complete draft is reviewed before the separate `정책 활성화` confirmation.
+Activation rechecks the reviewed digest, current active owner, and active-policy
+head atomically and materializes the versioned `single_owner_v1` /
+`manual_only` policy only when every guard passes. An incomplete replacement
+draft leaves the current active version in use. History is immutable; restore
+copies an older version into a new draft and never activates it directly.
+Offline, logout, actor change, stale bindings, unavailable transport, and an
+unresolved actor-scoped command journal fail closed and clear visible private
+state before another mutation.
+
+This describes implemented local behavior, not an executed owner action. No
+real value, policy row, Gate-D ruling, activation, managed project change, or
+Windows installation has been performed.
 
 ---
 
@@ -386,11 +415,12 @@ for `ppl-offer-api-v1.md`. The Task-4 range must contain only
 must contain the eight accepted migration/test paths plus those three docs.
 
 Do not infer private rates or amounts from workbooks, history, source code,
-defaults, fixtures, or chat. They may be entered only through the future
-owner-center flow. This foundation creates no real policy, approval, Gate-D
-ruling, activation, booking, spend, managed data, deployment, or owner-center
-runtime. After separately authorized owner-center work records Gate D as
-`manual_only` and activates a real policy, the client must reread
+defaults, fixtures, or chat. The local owner center accepts them only through a
+protected server-side draft; `아직 모름` carries no value. The implementation
+and its synthetic tests create no real policy, approval, Gate-D ruling,
+activation, booking, spend, managed data, or deployment. After a separately
+authorized real owner action records Gate D as `manual_only` and activates a
+policy, the client must reread
 `get_ppl_decision_capabilities` before treating the decision workflow as usable.
 
 ### Governance gates (each directly invocable with `.venv/bin/python scripts/NAME.py`)
