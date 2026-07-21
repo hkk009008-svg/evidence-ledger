@@ -1,4 +1,6 @@
 import { PplExpectedError } from "../../api/errors";
+import { decodeCommandResponse, decodeSellingPackageCommandResponse } from "../../api/decoders";
+import { decodeOwnerSettingsCommandResponse } from "../../api/owner-settings-decoders";
 import type { OwnerSettingsCommandOperation } from "../../domain/owner-settings-wire";
 import { SELLING_WORKFLOW_PPL_OPERATIONS, type SellingWorkflowPplCommandOperation } from "../../domain/ppl-wire";
 import { SELLING_PACKAGE_COMMAND_OPERATIONS, type SellingPackageCommandOperation } from "../../domain/selling-package-wire";
@@ -114,14 +116,36 @@ export function createCommandRunner(dependencies: CommandRunnerDependencies) {
     throw new Error("허용되지 않은 명령입니다.");
   }
 
+  function validateDirectResponse(pending: PendingMetadata, response: unknown): unknown {
+    if (pending.namespace === "owner_settings") {
+      return decodeOwnerSettingsCommandResponse(
+        pending.operation as OwnerSettingsCommandOperation,
+        response,
+        { request_id: pending.request_id },
+      );
+    }
+    if (SELLING_WORKFLOW_PPL_OPERATIONS.includes(pending.operation as SellingWorkflowPplCommandOperation)) {
+      const decoded = decodeCommandResponse(pending.operation as SellingWorkflowPplCommandOperation, response);
+      if (decoded.request_id !== pending.request_id) throw new Error("요청 ID가 일치하지 않습니다.");
+      return decoded;
+    }
+    if (SELLING_PACKAGE_COMMAND_OPERATIONS.includes(pending.operation as SellingPackageCommandOperation)) {
+      const decoded = decodeSellingPackageCommandResponse(pending.operation as SellingPackageCommandOperation, response);
+      if (decoded.request_id !== pending.request_id) throw new Error("요청 ID가 일치하지 않습니다.");
+      return decoded;
+    }
+    throw new Error("허용되지 않은 명령입니다.");
+  }
+
   async function attempt(
     pending: PendingMetadata,
     canonicalCommand: unknown,
   ): Promise<AttemptOutcome> {
     try {
+      const response = await withTimeout(send(pending, cloneCommand(canonicalCommand)));
       return {
         kind: "applied",
-        response: await withTimeout(send(pending, cloneCommand(canonicalCommand))),
+        response: validateDirectResponse(pending, response),
       };
     } catch (error: unknown) {
       if (error instanceof PplExpectedError) return { kind: "rejected", error };

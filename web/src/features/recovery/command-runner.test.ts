@@ -164,6 +164,38 @@ describe("metadata-only ambiguous command runner", () => {
     expect(values.size).toBe(0);
   });
 
+  it("retains the initial direct command when a valid response carries another request ID", async () => {
+    const response = { ...commandEnvelope(packageCommandData.create_selling_case), request_id: ACTOR_B };
+    const selling = { command: vi.fn().mockResolvedValue(response), commandResult: vi.fn() };
+    const { runner, values } = harness({ selling });
+
+    await expect(runner.execute(UUID, "selling_workflow", "create_selling_case",
+      (requestId) => ({ ...packageCommand("create_selling_case"), request_id: requestId }),
+    )).rejects.toBeInstanceOf(AmbiguousCommandError);
+
+    expect(runner.pending(UUID)).toMatchObject({ request_id: UUID, operation: "create_selling_case" });
+    expect(values.size).toBe(1);
+  });
+
+  it("retains canonical retry bytes when a valid retry response carries another request ID", async () => {
+    const mismatched = { ...commandEnvelope(packageCommandData.create_selling_case), request_id: ACTOR_B };
+    const selling = {
+      command: vi.fn().mockRejectedValueOnce(new TypeError("network")).mockResolvedValueOnce(mismatched),
+      commandResult: vi.fn().mockResolvedValue(readEnvelope({ state: "confirmed_absent", response: null })),
+    };
+    const { runner, values } = harness({ selling });
+
+    await expect(runner.execute(UUID, "selling_workflow", "create_selling_case",
+      (requestId) => ({ ...packageCommand("create_selling_case"), request_id: requestId }),
+    )).rejects.toBeInstanceOf(AmbiguousCommandError);
+    await expect(runner.recover(UUID)).resolves.toMatchObject({ kind: "retryable" });
+    await expect(runner.retryConfirmedAbsent(UUID)).rejects.toBeInstanceOf(AmbiguousCommandError);
+
+    expect(runner.pending(UUID)).toMatchObject({ request_id: UUID, operation: "create_selling_case" });
+    expect(selling.command.mock.calls[1]![1]).toEqual(selling.command.mock.calls[0]![1]);
+    expect(values.size).toBe(1);
+  });
+
   it("routes recovery through only the API matching the namespace and closed operation", async () => {
     const cases = [
       ["selling_workflow", "create_ppl_vendor", "ppl", commandEnvelope(pplCommandData.create_ppl_vendor, true)],
@@ -260,7 +292,7 @@ describe("metadata-only ambiguous command runner", () => {
       command: vi.fn()
         .mockRejectedValueOnce(new TypeError("network"))
         .mockImplementationOnce(() => retryGate.promise)
-        .mockResolvedValueOnce(commandEnvelope(packageCommandData.create_selling_case)),
+        .mockResolvedValueOnce({ ...commandEnvelope(packageCommandData.create_selling_case), request_id: ACTOR_B }),
       commandResult: vi.fn().mockResolvedValue(readEnvelope({ state: "confirmed_absent", response: null })),
     };
     const first = harness({ journal: createPendingJournal(storage, locks), selling }).runner;

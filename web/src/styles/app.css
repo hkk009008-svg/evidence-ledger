@@ -1,0 +1,21 @@
+:root { color: #18202b; background: #f5f7fa; font-family: "Malgun Gothic", "Segoe UI", sans-serif; }
+body { margin: 0; }
+button, input, select, textarea { font: inherit; }
+button { min-height: 2.75rem; padding: .6rem .9rem; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid #155eef; outline-offset: 2px; }
+.selling-workspace { display: grid; grid-template-columns: minmax(12rem, 16rem) minmax(0, 1fr) minmax(16rem, 22rem); gap: 1rem; padding: 1rem; }
+.selling-workspace nav { display: flex; flex-direction: column; gap: .5rem; }
+.selling-workspace section, .selling-workspace aside { background: white; border: 1px solid #ccd5e0; border-radius: .5rem; padding: 1rem; }
+.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+label { display: flex; flex-direction: column; gap: .25rem; margin-block: .5rem; }
+input, select, textarea { min-height: 2.5rem; border: 1px solid #6b7787; border-radius: .25rem; padding-inline: .5rem; }
+table { border-collapse: collapse; inline-size: 100%; margin-block: 1rem; }
+th, td { border: 1px solid #ccd5e0; padding: .5rem; text-align: start; }
+.status-badge { display: inline-flex; gap: .3rem; font-weight: 700; }
+.status-badge--positive { color: #126b3b; }
+.status-badge--caution { color: #8a4b00; }
+.status-badge--negative, .field-error { color: #a11a1a; }
+.option-card { margin-block: .75rem; }
+dialog { max-inline-size: 32rem; border: 1px solid #4b5563; border-radius: .5rem; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: .5rem; }
+@media (max-width: 860px) { .selling-workspace { grid-template-columns: 1fr; } .selling-workspace nav { flex-direction: row; flex-wrap: wrap; } .selling-workspace aside { order: 3; } .form-grid { grid-template-columns: 1fr; } }
