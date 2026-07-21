@@ -1,4 +1,4 @@
-# CI for evidence-ledger (Python lanes only). Four verification jobs run in
+# CI for evidence-ledger. Six verification jobs run in
 # parallel on push/PR; all must pass for the workflow to succeed.
 #
 # Single source of truth for the smoke invariants: scripts/ci_smoke.py — if the
@@ -12,6 +12,8 @@
 #                       (no DB required).
 #   - db-tests        — pytest db/tests against a live local Supabase stack
 #                       (Postgres 54322 + GoTrue 54321 via `supabase start`).
+#   - web-tests       — unit, type, production build, and artifact checks.
+#   - web-browser     — synthetic production-preview Chromium checks.
 #
 # Scope intentionally NOT included:
 #   - Linting (ruff, swiftlint)     - Deployment / release / changelog workflows
@@ -181,3 +183,53 @@ jobs:
         # future test ever needs seeded users, seed them in an explicit step
         # here rather than skipping silently.
         run: python -m pytest db/tests --tb=short -q
+
+  web-tests:
+    name: web unit and production build gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22.12.0
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install locked web dependencies without lifecycle scripts
+        working-directory: web
+        run: npm ci --ignore-scripts
+
+      - name: Run web unit tests
+        working-directory: web
+        run: npm run test
+
+      - name: Build and inspect the production test artifact
+        working-directory: web
+        run: npm run build:ci
+
+  web-browser:
+    name: web synthetic Chromium gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22.12.0
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install locked web dependencies without lifecycle scripts
+        working-directory: web
+        run: npm ci --ignore-scripts
+
+      - name: Acquire Chromium for this CI job only
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+
+      - name: Run synthetic production-preview browser tests
+        working-directory: web
+        run: npm run test:e2e

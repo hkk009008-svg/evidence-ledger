@@ -48,6 +48,12 @@ test("offline, logout, and actor change clear the visible owner state and preser
   await page.goto("/");
   await signIn(page, SYNTHETIC_ACTOR_ID);
 
+  const capabilityCallsBeforePageShow = backend.calls.filter((call) => call.name === "get_owner_settings_status").length;
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+  await expect(page.getByRole("heading", { name: "필요 정보", exact: true })).toBeVisible();
+  await expect.poll(() => backend.calls.filter((call) => call.name === "get_owner_settings_status").length)
+    .toBeGreaterThan(capabilityCallsBeforePageShow);
+
   await context.setOffline(true);
   await expect(page.getByText("인터넷 연결이 필요합니다", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "필요 정보", exact: true })).toHaveCount(0);
@@ -81,6 +87,101 @@ test("offline, logout, and actor change clear the visible owner state and preser
   expect(backend.unexpectedTraffic).toEqual([]);
 });
 
+test("an RPC transport loss clears the ready owner view without a browser offline event", async ({ page }) => {
+  const backend = new SyntheticOwnerBackend();
+  await backend.install(page);
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "필요 정보", exact: true })).toBeVisible();
+  await page.evaluate(() => {
+    const monitoredWindow = window as unknown as { syntheticOfflineEvents: number };
+    monitoredWindow.syntheticOfflineEvents = 0;
+    window.addEventListener("offline", () => {
+      monitoredWindow.syntheticOfflineEvents += 1;
+    });
+  });
+
+  backend.transportFailureRpc = "get_owner_settings_status";
+  await page.getByRole("textbox", { name: "정률 수수료율" }).fill(SYNTHETIC_OWNER_VALUE);
+  await page.getByRole("button", { name: "저장하고 다음" }).click();
+
+  await expect(page.getByText("인터넷 연결이 필요합니다", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "필요 정보", exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as { syntheticOfflineEvents: number }).syntheticOfflineEvents)).toBe(0);
+  expect(backend.calls.some((call) => call.name === "save_owner_settings_field")).toBe(false);
+  expect(backend.unexpectedTraffic).toEqual([]);
+});
+
+test("a command-phase transport loss clears the owner view before the promise reports failure", async ({ page }) => {
+  const backend = new SyntheticOwnerBackend();
+  await backend.install(page);
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "필요 정보", exact: true })).toBeVisible();
+
+  backend.transportFailureRpc = "save_owner_settings_field";
+  await page.getByRole("textbox", { name: "정률 수수료율" }).fill(SYNTHETIC_OWNER_VALUE);
+  await page.getByRole("button", { name: "저장하고 다음" }).click();
+
+  await expect(page.getByText("인터넷 연결이 필요합니다", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "필요 정보", exact: true })).toHaveCount(0);
+  expect(backend.unexpectedTraffic).toEqual([]);
+});
+
+test("persisted-command recovery transport loss renders only the static offline shell", async ({ page }) => {
+  const backend = new SyntheticOwnerBackend();
+  await backend.install(page);
+  await page.addInitScript(({ actorId }) => {
+    window.localStorage.setItem(`evidence-ledger:decision-pending:v1:${actorId}`, JSON.stringify({
+      namespace: "owner_settings",
+      operation: "save_owner_settings_field",
+      request_id: "33333333-3333-4333-8333-333333333333",
+      created_at: "2026-07-21T18:00:00Z",
+    }));
+  }, { actorId: SYNTHETIC_ACTOR_ID });
+  backend.transportFailureRpc = "get_owner_settings_command_result";
+
+  await page.goto("/");
+
+  await expect(page.getByText("인터넷 연결이 필요합니다", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "보류 명령", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "필요 정보", exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => Object.values(window.sessionStorage).join("\n"))).not.toContain("0.424242");
+  expect(backend.unexpectedTraffic).toEqual([]);
+});
+
+test("the product-first workspace paginates, compares one HS offer with PPL and no-PPL, and restores ambiguous recovery", async ({ page }) => {
+  const backend = new SyntheticOwnerBackend();
+  await backend.install(page);
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "필요 정보", exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "판매 판단 작업공간" }).click();
+  await expect(page.getByRole("heading", { name: "상품", exact: true })).toBeVisible();
+  const continuation = page.getByRole("region", { name: "페이지 이어보기" }).filter({ hasText: "상품" });
+  await continuation.getByRole("button", { name: "더 보기" }).click();
+  await expect(page.getByLabel("판매 상품").locator("option", { hasText: "합성 상품 21" })).toHaveCount(1);
+
+  await page.getByLabel("기존 판매 판단").selectOption("22");
+  await expect(page.getByLabel("판단 제목")).toHaveValue("합성 판매 판단");
+  await page.getByRole("button", { name: "2. 홈쇼핑 제안" }).click();
+  await expect(page.getByRole("table", { name: "홈쇼핑 제안 목록" })).toContainText("#33");
+  await page.getByRole("button", { name: "3. PPL 선택지" }).click();
+  await expect(page.getByText("서버가 반환한 PPL 없음 대안")).toBeVisible();
+  await expect(page.getByText("서버 후보 PPL #42")).toBeVisible();
+  await page.getByRole("button", { name: "4. 추천" }).click();
+  await expect(page.getByLabel("서버 우승 후보")).toContainText("홈쇼핑 #32 · PPL 없음 · BUY");
+  await expect(page.getByRole("table", { name: "서버 순위" })).toContainText("TEST");
+
+  await page.getByRole("button", { name: "소유자 설정 작업공간" }).click();
+  backend.malformedNextOwnerCommand = true;
+  await page.getByRole("textbox", { name: "정률 수수료율" }).fill(SYNTHETIC_OWNER_VALUE);
+  await page.getByRole("button", { name: "저장하고 다음" }).click();
+  await expect(page.getByText("인터넷 연결이 필요합니다", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "보류 명령", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "보류 명령 폐기" })).toBeVisible();
+  expect(backend.unexpectedTraffic).toEqual([]);
+});
+
 test("stale commands and unavailable rereads fail closed without echoing the submitted value", async ({ page }) => {
   const backend = new SyntheticOwnerBackend();
   await backend.install(page, { authenticated: false });
@@ -96,7 +197,7 @@ test("stale commands and unavailable rereads fail closed without echoing the sub
 
   backend.unavailableRpc = "get_owner_settings_status";
   await page.reload();
-  await expect(page.getByText("현재 기능을 사용할 수 없습니다", { exact: true })).toBeVisible();
+  await expect(page.getByText("인터넷 연결이 필요합니다", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "필요 정보", exact: true })).toHaveCount(0);
   expect(backend.unexpectedTraffic).toEqual([]);
 });

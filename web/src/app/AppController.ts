@@ -1,5 +1,6 @@
 import { canonicalUuid } from "../domain/primitives";
 import { decodeCommandRequest, decodeCommandResponse, decodeSellingPackageCommandRequest, decodeSellingPackageCommandResponse } from "../api/decoders";
+import { PplInternalError } from "../api/errors";
 import type {
   OwnerPolicyVersionsPage,
   OwnerSettingFieldCode,
@@ -86,6 +87,7 @@ export interface AppSnapshot {
   readonly pending: PendingMetadata | { readonly invalid: true } | null;
   readonly recovery: RecoveryState | null;
   readonly loginBusy: boolean;
+  readonly pwaUpdateAvailable: boolean;
 }
 
 export interface OwnerSettingsView {
@@ -135,10 +137,16 @@ const SIGNED_OUT: AppSnapshot = {
   pending: null,
   recovery: null,
   loginBusy: false,
+  pwaUpdateAvailable: false,
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isTransportUnavailableCommandError(error: unknown): boolean {
+  return error instanceof AmbiguousCommandError
+    && (error as AmbiguousCommandError & { readonly transportUnavailable?: unknown }).transportUnavailable === true;
 }
 
 function envelopeData(value: unknown): Record<string, unknown> {
@@ -205,6 +213,8 @@ export class AppController {
   private sellingBinding: { readonly actorId: string; readonly generation: number; readonly sellingCaseId: number | null; readonly sellingCaseRevisionId: number | null; readonly evaluationBatchId: number | null } | null = null;
   private sellingBaseSources: SellingWorkspaceSources | null = null;
   private sellingSelectionEpoch = 0;
+  private inFlightCommands = 0;
+  private pwaUpdateAvailable = false;
 
   constructor(private readonly dependencies: AppControllerDependencies) {}
 
@@ -215,9 +225,40 @@ export class AppController {
     return () => this.listeners.delete(listener);
   };
 
+  isCommandInFlight = (): boolean => this.inFlightCommands > 0;
+
+  offerPwaUpdate = (): void => {
+    this.pwaUpdateAvailable = true;
+    this.publish({ ...this.snapshot, pwaUpdateAvailable: true });
+  };
+
   private publish(snapshot: AppSnapshot) {
-    this.snapshot = snapshot;
+    this.snapshot = this.pwaUpdateAvailable
+      ? { ...snapshot, pwaUpdateAvailable: true }
+      : snapshot;
     for (const listener of this.listeners) listener();
+  }
+
+  private async readWithTransportBoundary<T>(context: OwnerActionContext, read: () => Promise<T>): Promise<T> {
+    try {
+      return await read();
+    } catch (error: unknown) {
+      if (error instanceof PplInternalError &&
+          context.generation === this.generation &&
+          context.actorId === this.snapshot.actorId) {
+        this.handleTransportLoss();
+      }
+      throw error;
+    }
+  }
+
+  private async trackCommand<T>(command: () => Promise<T>): Promise<T> {
+    this.inFlightCommands += 1;
+    try {
+      return await command();
+    } finally {
+      this.inFlightCommands -= 1;
+    }
   }
 
   private beginTransition(clearCommandMemory: boolean) {
@@ -266,11 +307,14 @@ export class AppController {
     try { pending = this.dependencies.commandRunner.pending(actorId); } catch { pending = { invalid: true }; }
 
     try {
-      const [pplEnvelope, sellingEnvelope, ownerEnvelope] = await Promise.all([
-        this.dependencies.ppl.capabilities(),
-        this.dependencies.selling.capabilities(),
-        this.dependencies.owner.status(),
-      ]);
+      const [pplEnvelope, sellingEnvelope, ownerEnvelope] = await this.readWithTransportBoundary(
+        { actorId, generation },
+        () => Promise.all([
+          this.dependencies.ppl.capabilities(),
+          this.dependencies.selling.capabilities(),
+          this.dependencies.owner.status(),
+        ]),
+      );
       if (authEpoch !== this.authEpoch || generation !== this.generation) return;
       const ppl = envelopeData(pplEnvelope);
       const selling = envelopeData(sellingEnvelope);
@@ -286,30 +330,34 @@ export class AppController {
       const canMutateOwnerSettings = owner.member_state === "owner" && owner.can_mutate === true;
       if (pending !== null) {
         if ("invalid" in pending) {
-          this.publish({ phase: "recovery", actorId, canMutateDecision: false, canMutateOwnerSettings: false, message: "보류 명령을 먼저 확인해 주세요", pending, recovery: { kind: "invalid_journal" }, loginBusy: false });
+          this.publish({ phase: "recovery", actorId, canMutateDecision: false, canMutateOwnerSettings: false, message: "보류 명령을 먼저 확인해 주세요", pending, recovery: { kind: "invalid_journal" }, loginBusy: false, pwaUpdateAvailable: false });
           return;
         }
-        this.publish({ phase: "recovery", actorId, canMutateDecision: false, canMutateOwnerSettings: false, message: "보류 명령을 먼저 확인해 주세요", pending, recovery: { kind: "checking", pending }, loginBusy: false });
+        this.publish({ phase: "recovery", actorId, canMutateDecision: false, canMutateOwnerSettings: false, message: "보류 명령을 먼저 확인해 주세요", pending, recovery: { kind: "checking", pending }, loginBusy: false, pwaUpdateAvailable: false });
         let recovery: RecoveryState;
         try {
           recovery = await this.dependencies.commandRunner.recover(actorId);
-        } catch {
+        } catch (error: unknown) {
+          if (error instanceof PplInternalError) {
+            this.handleTransportLoss();
+            return;
+          }
           recovery = { kind: "unresolved", pending };
         }
         if (authEpoch !== this.authEpoch || generation !== this.generation) return;
         if (recovery.kind === "clear") {
           const readOnly = !canMutateDecision && !canMutateOwnerSettings;
-          this.publish({ phase: "ready", actorId, canMutateDecision, canMutateOwnerSettings, message: readOnly ? "현재 상태에서는 읽기만 가능합니다" : null, pending: null, recovery: null, loginBusy: false });
+          this.publish({ phase: "ready", actorId, canMutateDecision, canMutateOwnerSettings, message: readOnly ? "현재 상태에서는 읽기만 가능합니다" : null, pending: null, recovery: null, loginBusy: false, pwaUpdateAvailable: false });
           return;
         }
-        this.publish({ phase: "recovery", actorId, canMutateDecision: false, canMutateOwnerSettings: false, message: "보류 명령을 먼저 확인해 주세요", pending, recovery, loginBusy: false });
+        this.publish({ phase: "recovery", actorId, canMutateDecision: false, canMutateOwnerSettings: false, message: "보류 명령을 먼저 확인해 주세요", pending, recovery, loginBusy: false, pwaUpdateAvailable: false });
         return;
       }
       const readOnly = !canMutateDecision && !canMutateOwnerSettings;
-      this.publish({ phase: "ready", actorId, canMutateDecision, canMutateOwnerSettings, message: readOnly ? "현재 상태에서는 읽기만 가능합니다" : null, pending: null, recovery: null, loginBusy: false });
+      this.publish({ phase: "ready", actorId, canMutateDecision, canMutateOwnerSettings, message: readOnly ? "현재 상태에서는 읽기만 가능합니다" : null, pending: null, recovery: null, loginBusy: false, pwaUpdateAvailable: false });
     } catch {
       if (authEpoch !== this.authEpoch || generation !== this.generation) return;
-      this.publish({ phase: "unavailable", actorId, canMutateDecision: false, canMutateOwnerSettings: false, message: "현재 기능을 사용할 수 없습니다", pending, recovery: null, loginBusy: false });
+      this.publish({ phase: "unavailable", actorId, canMutateDecision: false, canMutateOwnerSettings: false, message: "현재 기능을 사용할 수 없습니다", pending, recovery: null, loginBusy: false, pwaUpdateAvailable: false });
     }
   }
 
@@ -337,16 +385,22 @@ export class AppController {
     if (draft === undefined || policyVersions === undefined) {
       throw new Error("소유자 설정을 사용할 수 없습니다");
     }
-    const statusEnvelope = await this.dependencies.owner.status();
+    const statusEnvelope = await this.readWithTransportBoundary(
+      context,
+      () => this.dependencies.owner.status(),
+    );
     this.assertOwnerContext(context);
     const status = statusEnvelope.data;
     if (status.member_state !== "owner" || !status.can_read) {
       throw new Error("소유자 설정을 사용할 수 없습니다");
     }
-    const [draftEnvelope, historyEnvelope] = await Promise.all([
-      draft.call(this.dependencies.owner, { schema_version: 1, draft_revision_id: status.draft_revision_id }),
-      policyVersions.call(this.dependencies.owner, { schema_version: 1, limit: 20, after: null }),
-    ]);
+    const [draftEnvelope, historyEnvelope] = await this.readWithTransportBoundary(
+      context,
+      () => Promise.all([
+        draft.call(this.dependencies.owner, { schema_version: 1, draft_revision_id: status.draft_revision_id }),
+        policyVersions.call(this.dependencies.owner, { schema_version: 1, limit: 20, after: null }),
+      ]),
+    );
     this.assertOwnerContext(context);
     return {
       status,
@@ -373,14 +427,17 @@ export class AppController {
     const choiceSetCards = this.dependencies.ppl.choiceSetCards;
     const caseCards = this.dependencies.selling.caseCards;
     if (products === undefined || referenceData === undefined || choiceSetCards === undefined || caseCards === undefined) throw new Error("판매 판단을 사용할 수 없습니다");
-    const [productEnvelope, channelEnvelope, vendorEnvelope, programEnvelope, choiceSetEnvelope, caseEnvelope] = await Promise.all([
-      products.call(this.dependencies.selling, { schema_version: 1, query: null, limit: 20, after: null }),
-      referenceData.call(this.dependencies.ppl, { schema_version: 1, kind: "channel", filters: { query: null, channel_id: null }, limit: 20, after: null }),
-      referenceData.call(this.dependencies.ppl, { schema_version: 1, kind: "vendor", filters: { query: null, channel_id: null }, limit: 20, after: null }),
-      referenceData.call(this.dependencies.ppl, { schema_version: 1, kind: "tv_show", filters: { query: null, channel_id: null }, limit: 20, after: null }),
-      choiceSetCards.call(this.dependencies.ppl, { schema_version: 1, statuses: null, limit: 20, after: null }),
-      caseCards.call(this.dependencies.selling, { schema_version: 1, product_id: null, query: null, limit: 20, after: null }),
-    ]);
+    const [productEnvelope, channelEnvelope, vendorEnvelope, programEnvelope, choiceSetEnvelope, caseEnvelope] = await this.readWithTransportBoundary(
+      context,
+      () => Promise.all([
+        products.call(this.dependencies.selling, { schema_version: 1, query: null, limit: 20, after: null }),
+        referenceData.call(this.dependencies.ppl, { schema_version: 1, kind: "channel", filters: { query: null, channel_id: null }, limit: 20, after: null }),
+        referenceData.call(this.dependencies.ppl, { schema_version: 1, kind: "vendor", filters: { query: null, channel_id: null }, limit: 20, after: null }),
+        referenceData.call(this.dependencies.ppl, { schema_version: 1, kind: "tv_show", filters: { query: null, channel_id: null }, limit: 20, after: null }),
+        choiceSetCards.call(this.dependencies.ppl, { schema_version: 1, statuses: null, limit: 20, after: null }),
+        caseCards.call(this.dependencies.selling, { schema_version: 1, product_id: null, query: null, limit: 20, after: null }),
+      ]),
+    );
     this.assertDecisionContext(context);
     const sources = { products: productEnvelope, channels: channelEnvelope, vendors: vendorEnvelope, programs: programEnvelope, choiceSets: choiceSetEnvelope, cases: caseEnvelope, hsOffers: null, scenarioRequirements: null, recommendation: null, evidence: [], history: [] } satisfies SellingWorkspaceSources;
     this.sellingBinding = { ...context, sellingCaseId: null, sellingCaseRevisionId: null, evaluationBatchId: null };
@@ -405,12 +462,15 @@ export class AppController {
     const revisionHistory = this.dependencies.selling.revisionHistory;
     if (hsOfferCards === undefined || scenarioRequirements === undefined || revisionHistory === undefined) throw new Error("판매 판단을 사용할 수 없습니다");
     const historyKinds = ["selling_case", "hs_offer", "candidate_links", "scenario", "evaluation", "owner_decision"] as const;
-    const [hsOfferEnvelope, confirmedHsOfferEnvelope, scenarioEnvelope, ...historyEnvelopes] = await Promise.all([
-      hsOfferCards.call(this.dependencies.selling, { schema_version: 1, selling_case_revision_id: sellingCaseRevisionId, state: null, limit: 20, after: null }),
-      hsOfferCards.call(this.dependencies.selling, { schema_version: 1, selling_case_revision_id: sellingCaseRevisionId, state: "confirmed", limit: 20, after: null }),
-      scenarioRequirements.call(this.dependencies.selling, { schema_version: 1, selling_case_revision_id: sellingCaseRevisionId, limit: 20, after: null }),
-      ...historyKinds.map((kind) => revisionHistory.call(this.dependencies.selling, { schema_version: 1, selling_case_id: sellingCaseId, kind, limit: 20, after: null })),
-    ]);
+    const [hsOfferEnvelope, confirmedHsOfferEnvelope, scenarioEnvelope, ...historyEnvelopes] = await this.readWithTransportBoundary(
+      context,
+      () => Promise.all([
+        hsOfferCards.call(this.dependencies.selling, { schema_version: 1, selling_case_revision_id: sellingCaseRevisionId, state: null, limit: 20, after: null }),
+        hsOfferCards.call(this.dependencies.selling, { schema_version: 1, selling_case_revision_id: sellingCaseRevisionId, state: "confirmed", limit: 20, after: null }),
+        scenarioRequirements.call(this.dependencies.selling, { schema_version: 1, selling_case_revision_id: sellingCaseRevisionId, limit: 20, after: null }),
+        ...historyKinds.map((kind) => revisionHistory.call(this.dependencies.selling, { schema_version: 1, selling_case_id: sellingCaseId, kind, limit: 20, after: null })),
+      ]),
+    );
     this.assertDecisionContext(context);
     if (selectionEpoch !== this.sellingSelectionEpoch) throw new Error("판매 판단을 선택할 수 없습니다");
     assertSellingPageBinding("hs_offers", hsOfferEnvelope, nextBinding);
@@ -429,10 +489,13 @@ export class AppController {
     const evidence = this.dependencies.selling.evidence;
     if (recommendation === undefined || evidence === undefined) throw new Error("판매 판단을 사용할 수 없습니다");
     const evidenceSections = ["input_bindings", "hs_terms", "ppl_terms", "constraints", "scenarios", "historical_shadow", "calculation", "ranking"] as const;
-    const [recommendationEnvelope, ...evidenceEnvelopes] = await Promise.all([
-      recommendation.call(this.dependencies.selling, { schema_version: 1, evaluation_batch_id: latestEvaluationBatchId, limit: 20, after: null }),
-      ...evidenceSections.map((section) => evidence.call(this.dependencies.selling, { schema_version: 1, evaluation_batch_id: latestEvaluationBatchId, package_evaluation_id: null, section, limit: 20, after: null })),
-    ]);
+    const [recommendationEnvelope, ...evidenceEnvelopes] = await this.readWithTransportBoundary(
+      context,
+      () => Promise.all([
+        recommendation.call(this.dependencies.selling, { schema_version: 1, evaluation_batch_id: latestEvaluationBatchId, limit: 20, after: null }),
+        ...evidenceSections.map((section) => evidence.call(this.dependencies.selling, { schema_version: 1, evaluation_batch_id: latestEvaluationBatchId, package_evaluation_id: null, section, limit: 20, after: null })),
+      ]),
+    );
     this.assertDecisionContext(context);
     if (selectionEpoch !== this.sellingSelectionEpoch) throw new Error("판매 판단을 선택할 수 없습니다");
     assertSellingPageBinding("recommendation", recommendationEnvelope, nextBinding);
@@ -487,7 +550,7 @@ export class AppController {
       const kinds: Record<HistoryPageSurface, "selling_case" | "hs_offer" | "candidate_links" | "scenario" | "evaluation" | "owner_decision"> = { history_selling_case: "selling_case", history_hs_offer: "hs_offer", history_candidate_links: "candidate_links", history_scenario: "scenario", history_evaluation: "evaluation", history_owner_decision: "owner_decision" };
       page = method.call(this.dependencies.selling, { schema_version: 1, selling_case_id: binding.sellingCaseId, kind: kinds[surface], limit: 20, after });
     }
-    const result = await page;
+    const result = await this.readWithTransportBoundary(context, () => page);
     this.assertDecisionContext(context);
     if (selectionEpoch !== this.sellingSelectionEpoch) throw new Error("판매 판단을 사용할 수 없습니다");
     if (this.sellingBinding !== binding) throw new Error("판매 판단을 사용할 수 없습니다");
@@ -524,8 +587,18 @@ export class AppController {
     };
     let result: unknown;
     try {
-      result = await execute.call(this.dependencies.commandRunner, context.actorId, "selling_workflow", operation, validatedMapper);
+      result = await this.trackCommand(() => execute.call(
+        this.dependencies.commandRunner,
+        context.actorId,
+        "selling_workflow",
+        operation,
+        validatedMapper,
+      ));
     } catch (error: unknown) {
+      if (isTransportUnavailableCommandError(error)) {
+        this.handleTransportLoss();
+        throw new Error("판매 판단 명령을 처리할 수 없습니다");
+      }
       if (!(error instanceof AmbiguousCommandError)) throw new Error("판매 판단 명령을 처리할 수 없습니다");
       let pending: PendingMetadata | { readonly invalid: true } | null;
       try { pending = this.dependencies.commandRunner.pending(context.actorId); } catch { pending = { invalid: true }; }
@@ -564,13 +637,18 @@ export class AppController {
     if (execute === undefined) throw new Error("소유자 설정을 변경할 수 없습니다");
     const current = await this.readOwnerSettings(context);
     if (!current.status.can_mutate) throw new Error("소유자 설정을 변경할 수 없습니다");
-    await execute.call(
-      this.dependencies.commandRunner,
-      context.actorId,
-      "owner_settings",
-      operation,
-      (requestId) => mapCommand(requestId, current),
-    );
+    try {
+      await this.trackCommand(() => execute.call(
+        this.dependencies.commandRunner,
+        context.actorId,
+        "owner_settings",
+        operation,
+        (requestId) => mapCommand(requestId, current),
+      ));
+    } catch (error: unknown) {
+      if (isTransportUnavailableCommandError(error)) this.handleTransportLoss();
+      throw error;
+    }
     this.assertOwnerContext(context);
     return this.readOwnerSettings(context);
   }
@@ -660,15 +738,20 @@ export class AppController {
   async retryRecovery(): Promise<void> {
     const current = this.snapshot;
     if (current.phase !== "recovery" || current.actorId === null || current.recovery?.kind !== "retryable") return;
+    const actorId = current.actorId;
     const actionEpoch = ++this.authEpoch;
     this.publish({ ...current, recovery: { kind: "checking", pending: current.recovery.pending } });
     try {
-      await this.dependencies.commandRunner.retryConfirmedAbsent(current.actorId);
-    } catch {
+      await this.trackCommand(() => this.dependencies.commandRunner.retryConfirmedAbsent(actorId));
+    } catch (error: unknown) {
       if (actionEpoch !== this.authEpoch) return;
+      if (isTransportUnavailableCommandError(error)) {
+        this.handleTransportLoss();
+        return;
+      }
       let stillPending: PendingMetadata | { readonly invalid: true } | null;
       try {
-        stillPending = this.dependencies.commandRunner.pending(current.actorId);
+        stillPending = this.dependencies.commandRunner.pending(actorId);
       } catch {
         stillPending = { invalid: true };
       }
@@ -679,21 +762,22 @@ export class AppController {
         return;
       }
     }
-    if (actionEpoch === this.authEpoch) await this.revalidateAfterRecovery(current.actorId);
+    if (actionEpoch === this.authEpoch) await this.revalidateAfterRecovery(actorId);
   }
 
   async retireRecovery(confirmation: string): Promise<void> {
     const current = this.snapshot;
     if (current.phase !== "recovery" || current.actorId === null || current.recovery?.kind !== "body_lost") return;
+    const actorId = current.actorId;
     const actionEpoch = ++this.authEpoch;
     this.publish({ ...current, recovery: { kind: "checking", pending: current.recovery.pending } });
     try {
-      await this.dependencies.commandRunner.retireConfirmedAbsent(current.actorId, confirmation);
+      await this.trackCommand(() => this.dependencies.commandRunner.retireConfirmedAbsent(actorId, confirmation));
     } catch {
       if (actionEpoch === this.authEpoch) this.publish({ ...current, recovery: { kind: "unresolved", pending: current.recovery.pending } });
       return;
     }
-    if (actionEpoch === this.authEpoch) await this.revalidateAfterRecovery(current.actorId);
+    if (actionEpoch === this.authEpoch) await this.revalidateAfterRecovery(actorId);
   }
 
   private async bootstrapSession(authEpoch: number): Promise<void> {
@@ -793,6 +877,7 @@ export class AppController {
   }
 
   async handlePageShow(_event: { persisted: boolean }): Promise<void> {
+    this.authEpoch += 1;
     this.beginTransition(true);
     this.publish({ ...SIGNED_OUT, phase: "loading" });
     await this.start();

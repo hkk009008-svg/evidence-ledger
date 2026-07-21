@@ -1,6 +1,7 @@
 import { Buffer } from "node:buffer";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { isAbsolute, join, normalize, resolve } from "node:path";
+import { isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createScanner, LanguageVariant, SyntaxKind } from "typescript/unstable/ast";
 
@@ -832,6 +833,136 @@ export function runDistCheck() {
 if (!existsSync(join(dist, "index.html"))) fail("missing dist/index.html");
 const builtFiles = filesUnder(dist);
 if (builtFiles.some((file) => file.endsWith(".map"))) fail("source map present");
+
+const relativeBuiltFiles = builtFiles.map((file) => relative(dist, file).split(sep).join("/")).sort();
+const bundleAssets = relativeBuiltFiles
+  .filter((file) => /^assets\/[A-Za-z0-9._-]+-[A-Za-z0-9_-]{8,}\.(?:js|css)$/.test(file))
+  .map((file) => `/${file}`);
+if (!bundleAssets.some((file) => file.endsWith(".js")) || !bundleAssets.some((file) => file.endsWith(".css"))) {
+  fail("missing hashed PWA bundle assets");
+}
+const fixedPwaAssets = [
+  "/icons/icon-192.png",
+  "/icons/icon-512.png",
+  "/manifest.webmanifest",
+  "/offline.html",
+];
+const expectedPwaAssets = [...bundleAssets, ...fixedPwaAssets].sort();
+const pwaAssetManifest = JSON.parse(readFileSync(join(dist, "pwa-assets.json"), "utf8"));
+if (JSON.stringify(Object.keys(pwaAssetManifest)) !== JSON.stringify(["schema_version", "cache_name", "assets"])) {
+  fail("PWA asset manifest keys changed");
+}
+if (pwaAssetManifest.schema_version !== 1 || JSON.stringify(pwaAssetManifest.assets) !== JSON.stringify(expectedPwaAssets)) {
+  fail("PWA asset manifest allowlist mismatch");
+}
+const pwaAssetDigests = {};
+const pwaContentInventory = expectedPwaAssets.map((asset) => {
+  const content = readFileSync(join(dist, asset.slice(1)));
+  const contentDigest = createHash("sha256").update(content).digest("hex");
+  pwaAssetDigests[asset] = contentDigest;
+  return `${asset}\0${contentDigest}\n`;
+}).join("");
+const pwaDigest = createHash("sha256").update(pwaContentInventory, "utf8").digest("hex").slice(0, 16);
+if (pwaAssetManifest.cache_name !== `ppl-static-${pwaDigest}`) fail("PWA cache name is not content-bound");
+if (expectedPwaAssets.some((asset) => (
+  !asset.startsWith("/")
+  || asset.includes("?")
+  || asset.includes("#")
+  || asset.includes("\\")
+  || /(^|\/)(rest|auth|rpc)(\/|$)/i.test(asset)
+))) {
+  fail("unsafe PWA cache asset");
+}
+
+const expectedManifest = {
+  background_color: "#0b1f33",
+  display: "standalone",
+  icons: [
+    { purpose: "any maskable", sizes: "192x192", src: "/icons/icon-192.png", type: "image/png" },
+    { purpose: "any maskable", sizes: "512x512", src: "/icons/icon-512.png", type: "image/png" },
+  ],
+  lang: "ko-KR",
+  name: "판매 의사결정",
+  scope: "/",
+  short_name: "판매 판단",
+  start_url: "/",
+  theme_color: "#0b1f33",
+};
+if (JSON.stringify(JSON.parse(readFileSync(join(dist, "manifest.webmanifest"), "utf8"))) !== JSON.stringify(expectedManifest)) {
+  fail("web app manifest mismatch");
+}
+
+for (const size of [192, 512]) {
+  const bytes = readFileSync(join(dist, `icons/icon-${size}.png`));
+  if (bytes.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a") fail(`icon-${size} is not PNG`);
+  if (bytes.readUInt32BE(16) !== size || bytes.readUInt32BE(20) !== size || bytes[24] !== 8 || bytes[25] !== 6) {
+    fail(`icon-${size} IHDR mismatch`);
+  }
+  const chunks = [];
+  for (let offset = 8; offset < bytes.length;) {
+    const length = bytes.readUInt32BE(offset);
+    chunks.push(bytes.subarray(offset + 4, offset + 8).toString("ascii"));
+    offset += 12 + length;
+  }
+  if (JSON.stringify(chunks) !== JSON.stringify(["IHDR", "IDAT", "IEND"])) fail(`icon-${size} contains metadata`);
+}
+
+const expectedCsp = [
+  "default-src 'self'",
+  "base-uri 'none'",
+  "object-src 'none'",
+  "script-src 'self'",
+  "style-src 'self'",
+  "img-src 'self'",
+  "font-src 'self'",
+  "manifest-src 'self'",
+  "worker-src 'self'",
+  "connect-src 'self' https://synthetic.supabase.co wss://synthetic.supabase.co",
+].join("; ");
+const indexHtml = readFileSync(join(dist, "index.html"), "utf8");
+const cspMatches = [...indexHtml.matchAll(/<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]+)">/g)];
+if (cspMatches.length !== 1 || cspMatches[0][1].replaceAll("&#39;", "'") !== expectedCsp) fail("meta CSP mismatch");
+if (!indexHtml.includes('<link rel="manifest" href="/manifest.webmanifest"')) fail("manifest link missing");
+
+const offlineHtml = readFileSync(join(dist, "offline.html"), "utf8");
+if (!offlineHtml.includes("인터넷 연결이 필요합니다") || /<script\b|supabase|request_id|evaluation_batch|owner_settings/i.test(offlineHtml)) {
+  fail("offline shell contains executable or business state");
+}
+const serviceWorker = readFileSync(join(dist, "sw.js"), "utf8");
+if (/__PWA_(?:CACHE_NAME|ASSET_DIGESTS|WORKER_VERSION)__/.test(serviceWorker)) {
+  fail("unbound PWA service-worker marker");
+}
+if (!serviceWorker.includes(`const EXPECTED_CACHE_NAME = ${JSON.stringify(pwaAssetManifest.cache_name)};`)) {
+  fail("service-worker cache binding mismatch");
+}
+if (!serviceWorker.includes(`const EXPECTED_ASSET_DIGESTS_JSON = ${JSON.stringify(JSON.stringify(pwaAssetDigests))};`)) {
+  fail("service-worker asset-digest binding mismatch");
+}
+const workerVersionMatch = serviceWorker.match(/^const EXPECTED_WORKER_VERSION = "([0-9a-f]{64})";$/m);
+if (workerVersionMatch === null || !bundleAssets.filter((asset) => asset.endsWith(".js")).some((asset) => (
+  readFileSync(join(dist, asset.slice(1)), "utf8").includes(workerVersionMatch[1])
+))) {
+  fail("service-worker build-version binding mismatch");
+}
+const workerListeners = [...serviceWorker.matchAll(/self\.addEventListener\("([a-z]+)"/g)].map((match) => match[1]);
+if (JSON.stringify(workerListeners) !== JSON.stringify(["install", "activate", "fetch"])) {
+  fail("service-worker listener inventory mismatch");
+}
+for (const forbidden of [
+  "SKIP_WAITING",
+  "PWA_UPDATE_PREPARE",
+  "PWA_UPDATE_READY",
+  "PWA_UPDATE_ABORT",
+  "skipWaiting",
+]) {
+  if (serviceWorker.includes(forbidden)) fail(`service-worker live update protocol present: ${forbidden}`);
+}
+if (/addEventListener\(["'](?:sync|periodicsync|push)["']|indexedDB|localStorage|sessionStorage|WebSocket|EventSource/.test(serviceWorker)) {
+  fail("service worker contains persistence or background capability");
+}
+if ((serviceWorker.match(/cache\.put\(/g) ?? []).length !== 1 || serviceWorker.includes("cache.addAll")) {
+  fail("service-worker cache write inventory mismatch");
+}
 
 for (const file of builtFiles) {
   const source = readFileSync(file, "utf8");

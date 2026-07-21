@@ -15,6 +15,7 @@ import {
   SHA,
 } from "../test/synthetic-wire";
 import { AmbiguousCommandError } from "../features/recovery/command-runner";
+import { PplInternalError } from "../api/errors";
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
@@ -204,6 +205,175 @@ describe("session, capability, and transition controller", () => {
     gate.resolve({ applied: true });
     await expect(saving).rejects.toThrow("소유자 설정을 사용할 수 없습니다");
     expect(current.controller.getSnapshot().phase).toBe("signed_out");
+  });
+
+  it("shows restart-only PWA guidance without an activation action or private-state mutation", async () => {
+    const gate = deferred<unknown>();
+    const clearAll = vi.fn();
+    const current = harness({ sensitiveState: { clearAll } });
+    current.commandRunner.execute.mockImplementationOnce(async (_actorId, _namespace, _operation, mapCommand) => {
+      mapCommand(REQUEST);
+      return gate.promise;
+    });
+    await current.controller.start();
+    render(createElement(AppControllerProvider, { controller: current.controller, children: createElement(ConfiguredApp) }));
+    clearAll.mockClear();
+    act(() => current.controller.offerPwaUpdate());
+    expect(screen.getByText("새 버전을 사용할 수 있습니다", { exact: true })).toBeVisible();
+    expect(screen.getByText("열려 있는 모든 증거원장 창을 닫고 프로그램을 다시 여세요", { exact: true })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "새 버전 적용" })).toBeNull();
+
+    const saving = current.controller.saveOwnerSetting({
+      field_code: "linear_rate_regular",
+      state: "unknown",
+      value: null,
+    });
+    await vi.waitFor(() => expect(current.controller.isCommandInFlight()).toBe(true));
+    expect(current.controller.getSnapshot()).toMatchObject({
+      pwaUpdateAvailable: true,
+    });
+    expect(clearAll).not.toHaveBeenCalled();
+
+    gate.resolve({ applied: true });
+    await saving;
+    expect(current.controller.isCommandInFlight()).toBe(false);
+    expect(current.controller.getSnapshot()).toMatchObject({
+      phase: "ready",
+      pwaUpdateAvailable: true,
+    });
+    expect(clearAll).not.toHaveBeenCalled();
+  });
+
+  it("keeps restart-only PWA guidance visible during a retained recovery retry", async () => {
+    const pending = { namespace: "selling_workflow", operation: "create_selling_case", request_id: OWNER, created_at: "2026-01-02T03:04:05Z" } as const;
+    const retry = deferred<{ kind: "applied" }>();
+    const order: string[] = [];
+    const commandRunner = {
+      clearMemory: vi.fn(() => order.push("memory")),
+      pending: vi.fn().mockReturnValueOnce(pending).mockReturnValue(null),
+      recover: vi.fn().mockResolvedValue({ kind: "retryable", pending }),
+      retryConfirmedAbsent: vi.fn(() => retry.promise),
+      retireConfirmedAbsent: vi.fn(),
+    };
+    const current = harness({
+      commandRunner,
+      sensitiveState: { clearAll: vi.fn(() => order.push("clear")) },
+    });
+    await current.controller.start();
+    render(createElement(AppControllerProvider, { controller: current.controller, children: createElement(ConfiguredApp) }));
+    act(() => current.controller.offerPwaUpdate());
+    expect(screen.getByText("새 버전을 사용할 수 있습니다", { exact: true })).toBeVisible();
+    expect(screen.getByText("열려 있는 모든 증거원장 창을 닫고 프로그램을 다시 여세요", { exact: true })).toBeVisible();
+    order.length = 0;
+
+    const retrying = current.controller.retryRecovery();
+    await vi.waitFor(() => expect(commandRunner.retryConfirmedAbsent).toHaveBeenCalledOnce());
+    expect(current.controller.isCommandInFlight()).toBe(true);
+    expect(current.controller.getSnapshot().pwaUpdateAvailable).toBe(true);
+    expect(screen.getByText("열려 있는 모든 증거원장 창을 닫고 프로그램을 다시 여세요", { exact: true })).toBeVisible();
+    expect(order).toEqual([]);
+
+    retry.resolve({ kind: "applied" });
+    await retrying;
+    expect(current.controller.isCommandInFlight()).toBe(false);
+  });
+
+  it("clears to static offline state when a command reports transport unavailability", async () => {
+    const current = harness();
+    await current.controller.start();
+    const error = Object.assign(new AmbiguousCommandError(), { transportUnavailable: true as const });
+    current.commandRunner.execute.mockRejectedValueOnce(error);
+
+    await expect(current.controller.saveOwnerSetting({
+      field_code: "linear_rate_regular",
+      state: "unknown",
+      value: null,
+    })).rejects.toThrow();
+
+    expect(current.controller.getSnapshot()).toMatchObject({
+      phase: "offline",
+      actorId: null,
+      canMutateDecision: false,
+      canMutateOwnerSettings: false,
+      message: "인터넷 연결이 필요합니다",
+    });
+    expect(current.sensitiveState.clearAll).toHaveBeenCalled();
+    expect(current.commandRunner.clearMemory).toHaveBeenCalled();
+  });
+
+  it("clears to static offline state when persisted recovery loses transport", async () => {
+    const pending = { namespace: "owner_settings", operation: "save_owner_settings_field", request_id: OWNER, created_at: "2026-01-02T03:04:05Z" } as const;
+    const commandRunner = {
+      clearMemory: vi.fn(),
+      pending: vi.fn().mockReturnValue(pending),
+      recover: vi.fn().mockRejectedValue(new PplInternalError()),
+      retryConfirmedAbsent: vi.fn(),
+      retireConfirmedAbsent: vi.fn(),
+    };
+    const current = harness({ commandRunner });
+
+    await current.controller.start();
+
+    expect(current.controller.getSnapshot()).toMatchObject({
+      phase: "offline",
+      actorId: null,
+      message: "인터넷 연결이 필요합니다",
+    });
+    expect(commandRunner.clearMemory).toHaveBeenCalled();
+  });
+
+  it("clears to static offline state when a retained recovery retry loses transport", async () => {
+    const pending = { namespace: "selling_workflow", operation: "create_selling_case", request_id: OWNER, created_at: "2026-01-02T03:04:05Z" } as const;
+    const transportError = Object.assign(new AmbiguousCommandError(), { transportUnavailable: true as const });
+    const commandRunner = {
+      clearMemory: vi.fn(),
+      pending: vi.fn().mockReturnValue(pending),
+      recover: vi.fn().mockResolvedValue({ kind: "retryable", pending }),
+      retryConfirmedAbsent: vi.fn().mockRejectedValue(transportError),
+      retireConfirmedAbsent: vi.fn(),
+    };
+    const current = harness({ commandRunner });
+    await current.controller.start();
+
+    await current.controller.retryRecovery();
+
+    expect(current.controller.getSnapshot()).toMatchObject({
+      phase: "offline",
+      actorId: null,
+      message: "인터넷 연결이 필요합니다",
+    });
+    expect(commandRunner.clearMemory).toHaveBeenCalled();
+  });
+
+  it("keeps a waiting PWA update visible across a capability revalidation", async () => {
+    const current = harness();
+    await current.controller.start();
+    current.controller.offerPwaUpdate();
+
+    await current.controller.handlePageShow({ persisted: true });
+
+    expect(current.controller.getSnapshot()).toMatchObject({
+      phase: "ready",
+      pwaUpdateAvailable: true,
+    });
+  });
+
+  it("clears private state when an in-scope read loses its transport", async () => {
+    const current = harness();
+    await current.controller.start();
+    current.owner.status.mockRejectedValueOnce(new PplInternalError());
+
+    await expect(current.controller.loadOwnerSettings()).rejects.toBeInstanceOf(PplInternalError);
+
+    expect(current.controller.getSnapshot()).toMatchObject({
+      phase: "offline",
+      actorId: null,
+      canMutateDecision: false,
+      canMutateOwnerSettings: false,
+      message: "인터넷 연결이 필요합니다",
+    });
+    expect(current.sensitiveState.clearAll).toHaveBeenCalled();
+    expect(current.commandRunner.clearMemory).toHaveBeenCalled();
   });
 
   it("rechecks fresh owner mutation capability before dispatch", async () => {
@@ -497,6 +667,28 @@ describe("session, capability, and transition controller", () => {
     expect(current.auth.getSession).toHaveBeenCalledOnce();
     pendingSession.resolve({ data: { session: session() }, error: null });
     await Promise.all([first, second]);
+    expect(current.controller.getSnapshot()).toMatchObject({ phase: "ready", actorId: OWNER });
+  });
+
+  it("starts a replacement bootstrap when pageshow invalidates an in-flight capability load", async () => {
+    const oldCapabilities = deferred<unknown>();
+    const current = harness({
+      ppl: {
+        capabilities: vi.fn()
+          .mockReturnValueOnce(oldCapabilities.promise)
+          .mockResolvedValueOnce(activePpl()),
+      },
+    });
+    const first = current.controller.start();
+    await vi.waitFor(() => expect(current.controller.getSnapshot()).toMatchObject({ phase: "loading", actorId: OWNER }));
+
+    const replacement = current.controller.handlePageShow({ persisted: true });
+    await vi.waitFor(() => expect(current.auth.getSession).toHaveBeenCalledTimes(2));
+    await replacement;
+    expect(current.controller.getSnapshot()).toMatchObject({ phase: "ready", actorId: OWNER });
+
+    oldCapabilities.resolve(activePpl());
+    await first;
     expect(current.controller.getSnapshot()).toMatchObject({ phase: "ready", actorId: OWNER });
   });
 
