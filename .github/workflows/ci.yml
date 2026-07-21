@@ -7,8 +7,8 @@
 # Lanes:
 #   - smoke           — governance gates + project runtime smoke (ci_smoke.py).
 #   - pytest-unit     — unit tests for the governance gate scripts, plus the
-#                       --runxfail pin-execution step and the no-ceremony detector.
-#   - import-hermetic — eight hermetic import-pipeline suites / 108 tests
+#                       fixed regression-pin runner and no-ceremony detector.
+#   - import-hermetic — nine hermetic import-pipeline suites / 121 tests
 #                       (no DB required).
 #   - db-tests        — pytest db/tests against a live local Supabase stack
 #                       (Postgres 54322 + GoTrue 54321 via `supabase start`).
@@ -91,12 +91,8 @@ jobs:
       - name: Run unit tests
         run: python -m pytest tests/unit --tb=short -q
 
-      - name: Execute strict-xfail regression pins (--runxfail)
-        # ADR-027 FIX-2: run any strict-xfail regression pins with --runxfail so a
-        # landed fix (XPASS) fails CI rather than passing silently. This step also
-        # satisfies check_no_ceremony R4, which hard-fails unless a workflow file
-        # runs pytest with --runxfail — do NOT remove or rename the flag.
-        run: python -m pytest tests/unit --runxfail -q
+      - name: Execute strict-xfail regression pins
+        run: python scripts/run_regression_pins.py
 
       - name: Run no-ceremony detector (ADR-028)
         run: python scripts/check_no_ceremony.py
@@ -119,8 +115,8 @@ jobs:
         run: pip install -r import/requirements.txt
 
       - name: Run hermetic import tests
-        # Only the eight hermetic suites run here (108 tests over generated
-        # fixtures and deterministic fakes). test_load_staging.py,
+        # Only the nine suites in the full command below run here (121 tests over
+        # generated fixtures and deterministic fakes). test_load_staging.py,
         # test_import_end_to_end.py and test_agency_load.py are EXCLUDED: all
         # hardcode the live local Supabase DSN
         # (postgresql://postgres:postgres@127.0.0.1:54322) and need the running
@@ -135,6 +131,7 @@ jobs:
           import/tests/test_alias_integrity_unit.py
           import/tests/test_run_import_unit.py
           import/tests/test_reconcile_unit.py
+          import/tests/test_checklist_coverage_unit.py
           --tb=short -q
 
   db-tests:

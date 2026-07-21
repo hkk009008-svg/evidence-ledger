@@ -13,14 +13,14 @@ green must be backed by execution (origin-repo ADR; provenance:
 hkk009008-svg/governance-os). It hard-fails (exit 1) on the ceremony patterns
 it can detect with high precision, so new ceremony cannot be introduced and
 any existing systemic ceremony stays RED until the routed fixes
-(FIX-1 = gate executes pins; FIX-2 = CI runs --runxfail) land.
+(FIX-1 = gate executes pins; FIX-2 = CI invokes the fixed regression runner) land.
 
 Rules:
   R1  xfail-strictness     every pytest.mark.xfail must be strict=True + reason=  (AST; prevention)
   R2  invisible-green      importorskip/skipif in a campaign *xfail*.py pin file that would
                            SKIP (dep genuinely absent) -> hard; dep present -> WARN (latent)
   R3  gate-executes-pins   scripts/wave_gate_check.py must EXECUTE the pins, not read status  [FIX-1]
-  R4  ci-runs-runxfail     a CI workflow must run the pin suite with --runxfail               [FIX-2]
+  R4  ci-runs-runxfail     CI must invoke the fixed executable regression-pin runner          [FIX-2]
   R5  utv-not-a-row-status  `unable_to_verify` is a reviewer/operator VERDICT, never an inventory
                            row `status` — else it bypasses wave_gate_check blocking, which only
                            blocks on severity/provisional (origin-repo ADR; provenance:
@@ -44,6 +44,8 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TESTS = ROOT / "tests"
+RUNNER_WORKFLOW_LINE = "run: python scripts/run_regression_pins.py"
+EXPECTED_RUNNER_ARGS = ("-m", "pytest", "tests/unit", "--runxfail", "-q")
 
 
 def _is_xfail_decorator(node: ast.expr) -> ast.Call | ast.Attribute | None:
@@ -153,16 +155,50 @@ def rule_gate_executes() -> tuple[str, list[str]]:
     ]
 
 
+def _workflow_invokes_regression_runner(text: str) -> bool:
+    """Return whether workflow text contains the one exact R4 witness line."""
+    return any(
+        line.strip() == RUNNER_WORKFLOW_LINE
+        for line in text.splitlines()
+        if not line.lstrip().startswith("#")
+    )
+
+
+def _runner_contract_is_executable(path: pathlib.Path) -> bool:
+    """Load the fixed local runner and validate its exported argv contract."""
+    try:
+        spec = importlib.util.spec_from_file_location("_regression_pin_runner", path)
+        if spec is None or spec.loader is None:
+            return False
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return tuple(module.pytest_argv("/synthetic/python")) == (
+            "/synthetic/python",
+            *EXPECTED_RUNNER_ARGS,
+        )
+    except (AttributeError, ImportError, OSError, SyntaxError, TypeError):
+        return False
+
+
 def rule_ci_runs_runxfail() -> tuple[str, list[str]]:
-    """R4 — a CI workflow must run the pin suite with --runxfail (catches XPASS / landed-fix regressions)."""
+    """R4 — CI must invoke the fixed executable strict-xfail runner."""
     wf_dir = ROOT / ".github" / "workflows"
     yamls = list(wf_dir.glob("*.yml")) + list(wf_dir.glob("*.yaml")) if wf_dir.exists() else []
-    if any("--runxfail" in y.read_text() for y in yamls):
-        return "PASS", ["a CI workflow runs --runxfail"]
-    return "FAIL", [
-        ".github/workflows/* never runs pytest with --runxfail, so the 70+ strict-xfail pins are "
-        "never executed as a gate — they are CI-ceremony. [FIX-2: add a --runxfail pin-execution step]"
-    ]
+    if not any(
+        _workflow_invokes_regression_runner(y.read_text(encoding="utf-8"))
+        for y in yamls
+    ):
+        return "FAIL", [
+            "workflow invocation missing: .github/workflows/* must contain the exact "
+            f"non-comment line `{RUNNER_WORKFLOW_LINE}`"
+        ]
+    runner = ROOT / "scripts" / "run_regression_pins.py"
+    if not _runner_contract_is_executable(runner):
+        return "FAIL", [
+            "runner contract invalid: scripts/run_regression_pins.py must export the fixed "
+            "tests/unit --runxfail argv"
+        ]
+    return "PASS", ["a CI workflow invokes the fixed executable regression-pin runner"]
 
 
 def _inventory_data_rows(text: str) -> list[list[str]]:

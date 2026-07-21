@@ -6,7 +6,7 @@
 > enforce the repository's binding checks. Fix staleness in the same commit
 > that exposes it.
 
-*Last verified: 2026-07-21 @ 538c9dab07e93ada190ef318ec06dc225ec54b3b*
+*Last verified: 2026-07-21 @ 09127b5e486c0b6ca25f84d1bf4b835f41f52375*
 
 ---
 
@@ -379,8 +379,8 @@ without a Last-verified bump.
 
 - `scripts/check_doc_claims.py` — verifies file:line anchors (`check_line_anchors`, `scripts/check_doc_claims.py:968`) and commit-SHA refs; default gated doc is ARCHITECTURE.md (`scripts/check_doc_claims.py:1856`); `--fix` auto-repairs fixable drifts. In-smoke behavior: anchor drift hard-fails locally, WARN-only when CI env var is set (`scripts/ci_smoke.py:198-222`); SHA drift is always WARN (:224-237). Coverage gap: this file is the ONLY doc any automatic gate anchors-checks — the smoke call is hardcoded to it (`scripts/ci_smoke.py:203`), and OPERATIONS.md (with its own dense anchor set) is in no gate at all; re-verify it manually with `check_doc_claims.py OPERATIONS.md` after edits (see OPERATIONS.md §5).
 - `scripts/check_placeholders.py` — fail-closed scan for adoption-placeholder tokens; allowlist = `scripts/placeholder_allowlist.txt` (one path per line; filling a skeleton doc means REMOVING its path from the list — file header).
-- `scripts/check_arch_freshness.py` — fails if the ARCHITECTURE.md body changed vs merge-base without a NEW valid stamp; valid = `YYYY-MM-DD @ 7-40-hex-sha` (`_VALID_STAMP_RE`, `scripts/check_arch_freshness.py:38`; pure fn `arch_freshness_violation` :45-76). Inert when the file is absent at base — the first binding commit must self-police the stamp.
-- `scripts/check_no_ceremony.py` — anti-ceremony rules R1-R6 (strict xfail pins, no invisible green, a CI workflow must run pytest --runxfail, reviewer-result rules).
+- `scripts/check_arch_freshness.py` — fails if the ARCHITECTURE.md body changed vs merge-base without a NEW valid stamp; valid = `YYYY-MM-DD @ 7-40-hex-sha` (`_VALID_STAMP_RE`, `scripts/check_arch_freshness.py:38`; pure fn `arch_freshness_violation` :45-76). Inert when the file is absent at base — the first binding commit must self-police the stamp. Packet 4 updates verification prose and stamps but does not change this mechanism.
+- `scripts/check_no_ceremony.py` — anti-ceremony rules R1-R6 (strict xfail pins, no invisible green, fixed executable regression-pin runner, reviewer-result rules). R4 accepts only the exact non-comment workflow line `run: python scripts/run_regression_pins.py` plus the runner's exact exported `tests/unit --runxfail` argv; comments, step names, folded commands, alternate scripts, and unrelated strings are rejected. R1, R2, R3, R5, R6, reviewer authority, and verdict semantics are unchanged.
 - `scripts/consume_reviewer_result.py` — reviewer-result schema validation; ci_smoke runs only its schema half, never re-running historical pytest pins (`scripts/ci_smoke.py:248-259`).
 
 **Local startup:** Run `.venv/bin/python scripts/ci_smoke.py` explicitly and
@@ -388,10 +388,10 @@ require the final `OK` before relying on repository state. No runtime-specific
 local hook invokes it automatically; ADR-013 records that tradeoff. CI remains
 the binding remote enforcement path.
 
-**CI** (`.github/workflows/ci.yml`) — 4 parallel jobs, all required; maiden run green as GitHub Actions run 28669957605 (verified via `$ gh run view 28669957605` → all 4 jobs pass):
+**CI** (`.github/workflows/ci.yml`) — 4 parallel jobs, all required; maiden run green as historical GitHub Actions run 28669957605 (verified via `$ gh run view 28669957605` → all 4 jobs pass). Packet 4 counts below are local committed-target evidence and do not claim a new remote Actions run:
 - smoke (`.github/workflows/ci.yml:43`) — fetch-depth 0 (arch-freshness needs a merge-base), then `python scripts/ci_smoke.py` (:67).
-- pytest-unit (:69) — `tests/unit` (94 tests), then `pytest tests/unit --runxfail` (:99, satisfies no-ceremony R4), then check_no_ceremony (:102).
-- import-hermetic (:105) — eight hermetic suite files, 108 tests (`.github/workflows/ci.yml:122-138`; live-DSN files and Packet-4 checklist-coverage addition excluded).
+- pytest-unit (:69) — `tests/unit` (113 tests), then `python scripts/run_regression_pins.py` (:95), whose standard-library runner uses the active interpreter, no shell, and fixed `tests/unit --runxfail -q` argv before returning the child code unchanged; the exact workflow line and exported argv jointly satisfy R4. `check_no_ceremony.py` follows (:98).
+- import-hermetic (:101) — nine hermetic suite files, 121 tests (`.github/workflows/ci.yml:118-135`), including all 13 checklist-coverage tests; the three live-DSN files remain excluded.
 - db-tests (:136, timeout 25m) — supabase/setup-cli pinned 2.109.0 with GITHUB_TOKEN (:155-163; unauthenticated "latest" was rate-limited on the maiden run), `supabase start` (:171), `pytest db/tests` (:182) — needs no seeded users.
 - Archived iOS source is outside every current CI, beta, and release acceptance lane.
 
@@ -593,4 +593,4 @@ relied upon.
 
 ---
 
-*Last verified: 2026-07-21 @ 538c9dab07e93ada190ef318ec06dc225ec54b3b*
+*Last verified: 2026-07-21 @ 09127b5e486c0b6ca25f84d1bf4b835f41f52375*

@@ -314,8 +314,8 @@ explicit interpreter instead.
 |-------|---------|----------|---------------------|
 | db (live stack) | `.venv/bin/python -m pytest db/tests -q` (or `scripts/db_test.sh`) | 506 passed | **Integration inventory** — `506 tests collected`; this integration postcheck does not start or alter the local stack |
 | import (live stack; 121 hermetic + 35 live-DB) | `.venv/bin/python -m pytest import/tests -q` (or `scripts/import_test.sh`) | 156 passed | **Integration inventory** — `156 tests collected`; full execution requires the already-running local stack |
-| governance unit | `.venv/bin/python -m pytest tests/unit -q` | 94 passed | **Integration inventory** — `94 tests collected` |
-| CI import-hermetic lane (no stack; eight files) | `.venv/bin/python -m pytest import/tests/test_parse_workbook.py import/tests/test_parse_agency_schedule.py import/tests/test_propose_merges.py import/tests/test_load_agency_unit.py import/tests/test_profile_agency_workbook.py import/tests/test_alias_integrity_unit.py import/tests/test_run_import_unit.py import/tests/test_reconcile_unit.py --tb=short -q` | 108 passed | **Packet 3 execution evidence** — `108 tests collected`; checklist coverage remains reserved for Packet 4 |
+| governance unit | `.venv/bin/python -m pytest tests/unit -q` | 113 passed | **Packet 4 local execution evidence** — `113 tests collected`; this is not a remote GitHub Actions result |
+| CI import-hermetic lane (no stack; nine files) | `.venv/bin/python -m pytest import/tests/test_parse_workbook.py import/tests/test_parse_agency_schedule.py import/tests/test_propose_merges.py import/tests/test_load_agency_unit.py import/tests/test_profile_agency_workbook.py import/tests/test_alias_integrity_unit.py import/tests/test_run_import_unit.py import/tests/test_reconcile_unit.py import/tests/test_checklist_coverage_unit.py --tb=short -q` | 121 passed | **Packet 4 local execution evidence** — `121 tests collected`, including all 13 checklist-coverage tests; this is not a remote GitHub Actions result |
 | web (Vitest) | `cd web && npm test` | 140 passed across 11 files | **Operator2 GO at `edd148f`** — `140 passed`; rerun after local integration |
 | governance smoke (all-in-one) | `.venv/bin/python scripts/ci_smoke.py` | exit 0, final line `OK` | Required after local integration |
 
@@ -401,7 +401,7 @@ runtime. After separately authorized owner-center work records Gate D as
 | `check_placeholders.py` | Fail-closed scan for adoption-skeleton tokens outside `scripts/placeholder_allowlist.txt` |
 | `check_arch_freshness.py` | Fails if ARCHITECTURE.md body changed vs merge-base without a Last-verified stamp bump (flag: `--base` plus a git ref) |
 | `check_doc_claims.py` | Verifies doc file:line anchors (default doc ARCHITECTURE.md; pass other docs as args); `--fix` auto-repairs, `--sha-refs` checks commit-SHA citations |
-| `check_no_ceremony.py` | Anti-ceremony rules R1-R6: a green/PASS signal must be backed by actually executing the check (xfail strictness, CI must run pytest --runxfail, reviewer-result rules) |
+| `check_no_ceremony.py` | Anti-ceremony rules R1-R6: R4 requires the exact non-comment workflow line `run: python scripts/run_regression_pins.py` and the runner's exact `tests/unit --runxfail -q` argv; comments, step names, unrelated strings, alternate scripts, and folded commands do not satisfy it. R1/R2/R3/R5/R6 and reviewer-result semantics are unchanged |
 | `consume_reviewer_result.py` | Consumes a reviewer-result/1 block; re-runs its pinned pytest commands to catch fabricated summaries (ci_smoke runs only its schema-validation half) |
 
 Severity notes: doc-anchor drift hard-fails locally but is WARN-only under
@@ -459,8 +459,8 @@ jobs, all must pass (maiden green run: 28669957605):
 | Job | What it runs |
 |-----|--------------|
 | smoke | `python scripts/ci_smoke.py` (fetch-depth 0 so arch-freshness can resolve a merge-base, `.github/workflows/ci.yml:53`; installs BOTH requirements files, `:64`) |
-| pytest-unit | `pytest tests/unit -q`, then `pytest tests/unit --runxfail -q` (executes strict-xfail pins; also satisfies check_no_ceremony R4 — do not remove the flag, `.github/workflows/ci.yml:94-99`), then `check_no_ceremony.py` |
-| import-hermetic | eight hermetic suite files / 108 tests; the three live-DSN files and Packet-4 checklist-coverage addition are excluded (`.github/workflows/ci.yml:122-138`) |
+| pytest-unit | `pytest tests/unit -q`, then `python scripts/run_regression_pins.py`, then `check_no_ceremony.py` (`.github/workflows/ci.yml:90-98`). The fixed standard-library runner uses the active interpreter, no shell, and exactly `tests/unit --runxfail -q`, propagating the child exit code. Packet 4 locally executed and collected 113 unit tests; no new remote run is claimed |
+| import-hermetic | nine hermetic suite files / 121 tests, including all 13 checklist-coverage tests; the three live-DSN files remain excluded (`.github/workflows/ci.yml:118-135`) |
 | db-tests | supabase/setup-cli@v1 pinned `2.109.0` + GITHUB_TOKEN (`.github/workflows/ci.yml:155-163`), `supabase start`, `pytest db/tests -q` — no seeded users needed (`:171-182`) |
 
 ### Placeholder allowlist shrink discipline
@@ -483,6 +483,9 @@ Any commit that changes the substantive body of ARCHITECTURE.md must also bump a
 (enforced in ci_smoke and the smoke CI job). The gate is inert while
 ARCHITECTURE.md has no merge-base version (prints a visible skip note) — the
 first commit that lands the real file must self-police its stamp.
+
+Packet 4 changes the R4 witness and documentation only; the
+architecture-freshness mechanism itself remains unchanged.
 
 ```bash
 .venv/bin/python scripts/check_arch_freshness.py            # vs merge-base
@@ -606,4 +609,4 @@ first commit that lands the real file must self-police its stamp.
   keys and the supported client boundary.
 
 ---
-*Last verified: 2026-07-21 @ 538c9dab07e93ada190ef318ec06dc225ec54b3b*
+*Last verified: 2026-07-21 @ 09127b5e486c0b6ca25f84d1bf4b835f41f52375*
