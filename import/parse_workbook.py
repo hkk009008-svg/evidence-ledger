@@ -139,7 +139,17 @@ def parse(path: pathlib.Path, year: int) -> ParseOutput:
             _drop(i, "unparseable_date", raw_date, product,
                   f"raw_date={raw_date!r} product={product!r}")
             continue
-        d = datetime.date(year, int(m.group(1)), int(m.group(2)))
+        try:
+            d = datetime.date(year, int(m.group(1)), int(m.group(2)))
+        except ValueError as exc:
+            _drop(
+                i,
+                "unparseable_date",
+                raw_date,
+                product,
+                f"raw_date={raw_date!r} product={product!r} error={exc}",
+            )
+            continue
         st = get(r, "시작시간")
         ppl_amount = get(r, "PPL금액")
         if isinstance(ppl_amount, str):

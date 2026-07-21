@@ -106,6 +106,40 @@ def test_clean_fixture_rows_produce_no_anomalies_beyond_drops(workbook):
     assert len(out.anomalies) == 2
 
 
+def test_impossible_calendar_date_is_loud_drop(tmp_path):
+    import openpyxl
+    from make_fixture import HEADER
+    from parse_workbook import parse
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "방송스케줄"
+    ws.append(HEADER)
+    row = [None] * len(HEADER)
+    header_index = {
+        str(name).replace("\n", "").strip(): index
+        for index, name in enumerate(HEADER)
+    }
+    row[header_index["방송일자"]] = "02/30(월)"
+    row[header_index["운영상품"]] = "합성 상품"
+    row[header_index["방송구분"]] = "합성 구분"
+    ws.append(row)
+    ws2 = wb.create_sheet("PPL 지급 요약")
+    ws2.append(["비용 월", "PPL 계"])
+    path = tmp_path / "impossible-date.xlsx"
+    wb.save(path)
+
+    out = parse(path, year=2026)
+
+    assert out.rows == []
+    assert out.rows_scanned == 1
+    assert out.rows_dropped == 1
+    assert out.dropped_by_reason == {"unparseable_date": 1}
+    assert [(a.kind, a.raw_date) for a in out.anomalies] == [
+        ("unparseable_date", "02/30(월)"),
+    ]
+
+
 # ---------------------------------------------------------------------------
 # Owner ruling 2026-07-07 (FINDING-ppl-amount-annotation): annotation strings
 # in the PPL금액 column ('4/3 KT 합' = consolidated into that row's amount) are
