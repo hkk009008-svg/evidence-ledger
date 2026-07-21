@@ -124,7 +124,10 @@ def test_time_tokens_are_hhmm(raw, expected, bump):
 def test_invalid_time_tokens_are_loud_and_unlinked(raw):
     channel, time_value, kind, bump = _extract_channel(raw)
     assert channel == "GS"
-    assert time_value is None
+    assert time_value == raw
+    assert time_value is not None
+    if raw == "GS 2460x0930":
+        assert time_value != "09:30"  # the later token cannot rescue the first match
     assert kind == "invalid_time_token"
     assert bump is False
 
@@ -145,7 +148,7 @@ def test_invalid_time_token_workbook_anomaly_keeps_exact_source_ref(tmp_path):
 
     row = next(r for r in out.all_rows if r.ppl_show_raw == "시간오류쇼")
     assert row.source_ref == "시간테스트 0102!r2"
-    assert row.start_time_raw is None
+    assert row.start_time_raw == "GS 2360"
     anomaly = next(a for a in out.anomalies if a.source_ref == row.source_ref)
     assert anomaly.kind == "invalid_time_token"
 

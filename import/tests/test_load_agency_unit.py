@@ -38,6 +38,7 @@ from parse_agency_schedule import (  # noqa: E402
     AgencyParseOutput,
     AgencyPlacementRow,
     SnapshotSheet,
+    _extract_channel,
 )
 
 
@@ -304,11 +305,27 @@ def test_propose_agency_emits_producer_and_show_streams():
 # start_time gate before the ::time cast (T14 build review round 1)
 # ---------------------------------------------------------------------------
 
+def test_invalid_first_time_token_is_rejected_at_parser_loader_seam():
+    raw = "GS 2460x0930"
+
+    channel, time_value, kind, bump = _extract_channel(raw)
+
+    assert channel == "GS"
+    assert kind == "invalid_time_token"
+    assert bump is False
+    assert not _time_ok(time_value), "invalid parser output passed the loader gate"
+    assert time_value == raw
+    assert time_value is not None
+    assert time_value != "09:30"  # the later token cannot rescue the invalid first token
+    assert _time_ok(None)          # genuinely absent time remains a valid null coordinate
+
+
 def test_time_ok_accepts_none_and_strict_hhmm_only():
     """_find_slot's %s::time cast may only ever see None or strict HH:MM.
     The T17 parser's _normalize_time falls back to the RAW broadcast string
     when the cell has no 3-4 digit token ('NS 불가'). Invalid matched tokens
-    are now rejected by the parser; malformed direct callers remain guarded."""
+    retain raw parser evidence and are rejected here; malformed direct callers
+    remain guarded."""
     assert _time_ok(None)            # no time cell: NULL-start_time linkage is defined
     assert _time_ok("00:00")
     assert _time_ok("09:00")

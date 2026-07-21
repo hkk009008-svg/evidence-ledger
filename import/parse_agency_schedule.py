@@ -341,7 +341,7 @@ def _normalize_time(raw) -> tuple[str | None, bool, str | None]:
     digits = m.group(1).zfill(4)
     hh, mm = int(digits[:-2]), int(digits[-2:])
     if hh > 47 or mm > 59:
-        return None, False, "invalid_time_token"
+        return s, False, "invalid_time_token"
     if hh >= 24:
         hh -= 24
         return f"{hh:02d}:{mm:02d}", True, None
