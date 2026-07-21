@@ -1,4 +1,12 @@
 import { canonicalUuid } from "../domain/primitives";
+import type {
+  OwnerPolicyVersionsPage,
+  OwnerSettingFieldCode,
+  OwnerSettingsCommandOperation,
+  OwnerSettingsDraft,
+  OwnerSettingsReadEnvelope,
+  OwnerSettingsStatus,
+} from "../domain/owner-settings-wire";
 import type { RecoveryState, RetryOutcome } from "../features/recovery/command-runner";
 import type { PendingMetadata } from "../features/recovery/pending-journal";
 import type { SensitiveStatePort } from "./sensitive-state";
@@ -25,8 +33,10 @@ interface CapabilityApi {
   capabilities(): Promise<unknown>;
 }
 
-interface OwnerSettingsStatusApi {
-  status(): Promise<unknown>;
+interface OwnerSettingsApiPort {
+  status(): Promise<OwnerSettingsReadEnvelope<OwnerSettingsStatus>>;
+  draft?(request: unknown): Promise<OwnerSettingsReadEnvelope<OwnerSettingsDraft>>;
+  policyVersions?(request: unknown): Promise<OwnerSettingsReadEnvelope<OwnerPolicyVersionsPage>>;
 }
 
 interface CommandMemoryPort {
@@ -35,6 +45,12 @@ interface CommandMemoryPort {
   recover(actorId: string): Promise<RecoveryState>;
   retryConfirmedAbsent(actorId: string): Promise<RetryOutcome>;
   retireConfirmedAbsent(actorId: string, confirmation: string): Promise<void>;
+  execute?(
+    actorId: string,
+    namespace: "owner_settings",
+    operation: OwnerSettingsCommandOperation,
+    mapCommand: (requestId: string) => unknown,
+  ): Promise<unknown>;
 }
 
 export interface AppControllerDependencies {
@@ -43,7 +59,7 @@ export interface AppControllerDependencies {
   commandRunner: CommandMemoryPort;
   ppl: CapabilityApi;
   selling: CapabilityApi;
-  owner: OwnerSettingsStatusApi;
+  owner: OwnerSettingsApiPort;
   isOnline(): boolean;
 }
 
@@ -58,6 +74,21 @@ export interface AppSnapshot {
   readonly pending: PendingMetadata | { readonly invalid: true } | null;
   readonly recovery: RecoveryState | null;
   readonly loginBusy: boolean;
+}
+
+export interface OwnerSettingsView {
+  readonly status: OwnerSettingsStatus;
+  readonly draft: OwnerSettingsDraft;
+  readonly history: OwnerPolicyVersionsPage;
+}
+
+export type OwnerSettingInput =
+  | { readonly field_code: OwnerSettingFieldCode; readonly state: "unknown"; readonly value: null }
+  | { readonly field_code: OwnerSettingFieldCode; readonly state: "value"; readonly value: string };
+
+interface OwnerActionContext {
+  readonly actorId: string;
+  readonly generation: number;
 }
 
 const SIGNED_OUT: AppSnapshot = {
@@ -195,6 +226,141 @@ export class AppController {
       if (authEpoch !== this.authEpoch || generation !== this.generation) return;
       this.publish({ phase: "unavailable", actorId, canMutateDecision: false, canMutateOwnerSettings: false, message: "현재 기능을 사용할 수 없습니다", pending, recovery: null, loginBusy: false });
     }
+  }
+
+  private ownerContext(mutation: boolean): OwnerActionContext {
+    const current = this.snapshot;
+    if (current.phase !== "ready" || current.actorId === null) {
+      throw new Error("소유자 설정을 사용할 수 없습니다");
+    }
+    if (mutation && !current.canMutateOwnerSettings) {
+      throw new Error("소유자 설정을 변경할 수 없습니다");
+    }
+    return { actorId: current.actorId, generation: this.generation };
+  }
+
+  private assertOwnerContext(context: OwnerActionContext): void {
+    const current = this.snapshot;
+    if (current.phase !== "ready" || current.actorId !== context.actorId || this.generation !== context.generation) {
+      throw new Error("소유자 설정을 사용할 수 없습니다");
+    }
+  }
+
+  private async readOwnerSettings(context: OwnerActionContext): Promise<OwnerSettingsView> {
+    const draft = this.dependencies.owner.draft;
+    const policyVersions = this.dependencies.owner.policyVersions;
+    if (draft === undefined || policyVersions === undefined) {
+      throw new Error("소유자 설정을 사용할 수 없습니다");
+    }
+    const statusEnvelope = await this.dependencies.owner.status();
+    this.assertOwnerContext(context);
+    const status = statusEnvelope.data;
+    if (status.member_state !== "owner" || !status.can_read) {
+      throw new Error("소유자 설정을 사용할 수 없습니다");
+    }
+    const [draftEnvelope, historyEnvelope] = await Promise.all([
+      draft.call(this.dependencies.owner, { schema_version: 1, draft_revision_id: status.draft_revision_id }),
+      policyVersions.call(this.dependencies.owner, { schema_version: 1, limit: 20, after: null }),
+    ]);
+    this.assertOwnerContext(context);
+    return {
+      status,
+      draft: draftEnvelope.data,
+      history: historyEnvelope.data,
+    };
+  }
+
+  async loadOwnerSettings(): Promise<OwnerSettingsView> {
+    return this.readOwnerSettings(this.ownerContext(false));
+  }
+
+  private async executeOwnerCommand(
+    context: OwnerActionContext,
+    operation: OwnerSettingsCommandOperation,
+    mapCommand: (requestId: string, view: OwnerSettingsView) => unknown,
+  ): Promise<OwnerSettingsView> {
+    const execute = this.dependencies.commandRunner.execute;
+    if (execute === undefined) throw new Error("소유자 설정을 변경할 수 없습니다");
+    const current = await this.readOwnerSettings(context);
+    if (!current.status.can_mutate) throw new Error("소유자 설정을 변경할 수 없습니다");
+    await execute.call(
+      this.dependencies.commandRunner,
+      context.actorId,
+      "owner_settings",
+      operation,
+      (requestId) => mapCommand(requestId, current),
+    );
+    this.assertOwnerContext(context);
+    return this.readOwnerSettings(context);
+  }
+
+  async saveOwnerSetting(input: OwnerSettingInput): Promise<OwnerSettingsView> {
+    const context = this.ownerContext(true);
+    return this.executeOwnerCommand(context, "save_owner_settings_field", (requestId, view) => ({
+      schema_version: 1,
+      request_id: requestId,
+      expected_head_id: view.status.draft_revision_id,
+      body: input,
+    }));
+  }
+
+  async reviewOwnerSettings(reviewReason: string): Promise<OwnerSettingsView> {
+    const context = this.ownerContext(true);
+    return this.executeOwnerCommand(context, "review_owner_settings_draft", (requestId, view) => {
+      const draftRevisionId = view.draft.draft_revision_id;
+      const fieldsSha256 = view.draft.fields_sha256;
+      if (draftRevisionId === null || fieldsSha256 === null) {
+        throw new Error("검토할 설정이 준비되지 않았습니다");
+      }
+      return {
+        schema_version: 1,
+        request_id: requestId,
+        expected_head_id: draftRevisionId,
+        body: {
+          draft_revision_id: draftRevisionId,
+          fields_sha256: fieldsSha256,
+          review_reason: reviewReason,
+        },
+      };
+    });
+  }
+
+  async activateOwnerSettings(activationReason: string): Promise<OwnerSettingsView> {
+    const context = this.ownerContext(true);
+    return this.executeOwnerCommand(context, "activate_owner_settings_draft", (requestId, view) => {
+      const draftRevisionId = view.draft.draft_revision_id;
+      const reviewId = view.draft.review_id;
+      const reviewDigest = view.draft.review_digest;
+      if (!view.status.activation_ready || draftRevisionId === null || reviewId === null || reviewDigest === null) {
+        throw new Error("활성화할 설정이 준비되지 않았습니다");
+      }
+      return {
+        schema_version: 1,
+        request_id: requestId,
+        expected_head_id: view.status.active_policy_activation_id,
+        body: {
+          draft_revision_id: draftRevisionId,
+          review_id: reviewId,
+          review_digest: reviewDigest,
+          activation_reason: activationReason,
+        },
+      };
+    });
+  }
+
+  async restoreOwnerSettings(policyActivationId: number, restoreReason: string): Promise<OwnerSettingsView> {
+    const context = this.ownerContext(true);
+    return this.executeOwnerCommand(context, "restore_owner_settings_version", (requestId, view) => {
+      if (!view.history.items.some((item) => item.policy_activation_id === policyActivationId)) {
+        throw new Error("복원할 정책을 찾을 수 없습니다");
+      }
+      return {
+        schema_version: 1,
+        request_id: requestId,
+        expected_head_id: view.status.draft_revision_id,
+        body: { policy_activation_id: policyActivationId, restore_reason: restoreReason },
+      };
+    });
   }
 
   private async revalidateAfterRecovery(actorId: string): Promise<void> {

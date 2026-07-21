@@ -6,11 +6,19 @@ import { createElement } from "react";
 import { AppController, type AppControllerDependencies, type AuthSession } from "./AppController";
 import { AppControllerProvider } from "./AppContext";
 import { ConfiguredApp } from "./App";
-import { ownerSettingsStatus, pplCapabilities, readEnvelope } from "../test/synthetic-wire";
+import {
+  ownerPolicyVersions,
+  ownerSettingsDraft,
+  ownerSettingsStatus,
+  pplCapabilities,
+  readEnvelope,
+  SHA,
+} from "../test/synthetic-wire";
 import { AmbiguousCommandError } from "../features/recovery/command-runner";
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
+const REQUEST = "33333333-3333-4333-8333-333333333333";
 
 afterEach(cleanup);
 
@@ -45,10 +53,15 @@ function harness(overrides: Partial<AppControllerDependencies> = {}) {
     recover: vi.fn(),
     retryConfirmedAbsent: vi.fn(),
     retireConfirmedAbsent: vi.fn(),
+    execute: vi.fn(async (_actorId: string, _namespace: string, _operation: string, mapCommand: (requestId: string) => unknown) => mapCommand(REQUEST)),
   };
   const ppl = { capabilities: vi.fn().mockResolvedValue(activePpl()) };
   const selling = { capabilities: vi.fn().mockResolvedValue(packageCapabilities()) };
-  const owner = { status: vi.fn().mockResolvedValue(ownerSettingsStatus) };
+  const owner = {
+    status: vi.fn().mockResolvedValue(ownerSettingsStatus),
+    draft: vi.fn().mockResolvedValue(ownerSettingsDraft),
+    policyVersions: vi.fn().mockResolvedValue(ownerPolicyVersions),
+  };
   const controller = new AppController({ auth, sensitiveState, commandRunner, ppl, selling, owner, isOnline: () => true, ...overrides });
   return { controller, auth, sensitiveState, commandRunner, ppl, selling, owner, emit: (event: string, next: AuthSession | null) => callback?.(event, next) };
 }
@@ -75,6 +88,138 @@ describe("session, capability, and transition controller", () => {
     });
     await controller.start();
     expect(controller.getSnapshot()).toMatchObject({ phase: "ready", canMutateDecision: false, canMutateOwnerSettings: true });
+  });
+
+  it("delegates owner reads only for the current ready actor with exact requests", async () => {
+    const { controller, owner } = harness();
+    await expect(controller.loadOwnerSettings()).rejects.toThrow("소유자 설정을 사용할 수 없습니다");
+    await controller.start();
+    owner.status.mockClear();
+
+    const view = await controller.loadOwnerSettings();
+
+    expect(view).toEqual({
+      status: ownerSettingsStatus.data,
+      draft: ownerSettingsDraft.data,
+      history: ownerPolicyVersions.data,
+    });
+    expect(owner.status).toHaveBeenCalledOnce();
+    expect(owner.draft).toHaveBeenCalledExactlyOnceWith({ schema_version: 1, draft_revision_id: 7 });
+    expect(owner.policyVersions).toHaveBeenCalledExactlyOnceWith({ schema_version: 1, limit: 20, after: null });
+  });
+
+  it("runs every owner mutation through the actor-scoped runner and rereads server truth", async () => {
+    const { controller, commandRunner, owner } = harness();
+    await controller.start();
+    owner.status.mockClear();
+    owner.draft.mockClear();
+    owner.policyVersions.mockClear();
+
+    await controller.saveOwnerSetting({ field_code: "linear_rate_regular", state: "value", value: "0.25" });
+    await controller.reviewOwnerSettings("설정 검토");
+    await controller.activateOwnerSettings("정책 활성화");
+    await controller.restoreOwnerSettings(1, "이전 정책 복원");
+
+    expect(commandRunner.execute).toHaveBeenCalledTimes(4);
+    const commands = commandRunner.execute.mock.calls.map(([actorId, namespace, operation, mapCommand]) => ({
+      actorId,
+      namespace,
+      operation,
+      command: mapCommand(REQUEST),
+    }));
+    expect(commands).toEqual([
+      {
+        actorId: OWNER,
+        namespace: "owner_settings",
+        operation: "save_owner_settings_field",
+        command: {
+          schema_version: 1,
+          request_id: REQUEST,
+          expected_head_id: 7,
+          body: { field_code: "linear_rate_regular", state: "value", value: "0.25" },
+        },
+      },
+      {
+        actorId: OWNER,
+        namespace: "owner_settings",
+        operation: "review_owner_settings_draft",
+        command: {
+          schema_version: 1,
+          request_id: REQUEST,
+          expected_head_id: 7,
+          body: { draft_revision_id: 7, fields_sha256: SHA, review_reason: "설정 검토" },
+        },
+      },
+      {
+        actorId: OWNER,
+        namespace: "owner_settings",
+        operation: "activate_owner_settings_draft",
+        command: {
+          schema_version: 1,
+          request_id: REQUEST,
+          expected_head_id: null,
+          body: { draft_revision_id: 7, review_id: 8, review_digest: SHA, activation_reason: "정책 활성화" },
+        },
+      },
+      {
+        actorId: OWNER,
+        namespace: "owner_settings",
+        operation: "restore_owner_settings_version",
+        command: {
+          schema_version: 1,
+          request_id: REQUEST,
+          expected_head_id: 7,
+          body: { policy_activation_id: 1, restore_reason: "이전 정책 복원" },
+        },
+      },
+    ]);
+    expect(owner.status).toHaveBeenCalledTimes(8);
+    expect(owner.draft).toHaveBeenCalledTimes(8);
+    expect(owner.policyVersions).toHaveBeenCalledTimes(8);
+  });
+
+  it("blocks owner mutations without capability and rejects stale in-flight results after sign-out", async () => {
+    const blocked = harness({
+      owner: {
+        status: vi.fn().mockResolvedValue(readEnvelope({ ...ownerSettingsStatus.data, can_mutate: false })),
+        draft: vi.fn().mockResolvedValue(ownerSettingsDraft),
+        policyVersions: vi.fn().mockResolvedValue(ownerPolicyVersions),
+      },
+    });
+    await blocked.controller.start();
+    await expect(blocked.controller.saveOwnerSetting({ field_code: "linear_rate_regular", state: "unknown", value: null }))
+      .rejects.toThrow("소유자 설정을 변경할 수 없습니다");
+    expect(blocked.commandRunner.execute).not.toHaveBeenCalled();
+
+    const gate = deferred<unknown>();
+    const current = harness();
+    current.commandRunner.execute.mockImplementationOnce(async (_actorId, _namespace, _operation, mapCommand) => {
+      mapCommand(REQUEST);
+      return gate.promise;
+    });
+    await current.controller.start();
+    const saving = current.controller.saveOwnerSetting({ field_code: "linear_rate_regular", state: "unknown", value: null });
+    await vi.waitFor(() => expect(current.commandRunner.execute).toHaveBeenCalledOnce());
+    current.emit("SIGNED_OUT", null);
+    gate.resolve({ applied: true });
+    await expect(saving).rejects.toThrow("소유자 설정을 사용할 수 없습니다");
+    expect(current.controller.getSnapshot().phase).toBe("signed_out");
+  });
+
+  it("rechecks fresh owner mutation capability before dispatch", async () => {
+    const current = harness();
+    await current.controller.start();
+    current.owner.status.mockResolvedValueOnce(readEnvelope({
+      ...ownerSettingsStatus.data,
+      can_mutate: false,
+    }));
+
+    await expect(current.controller.saveOwnerSetting({
+      field_code: "linear_rate_regular",
+      state: "unknown",
+      value: null,
+    })).rejects.toThrow("소유자 설정을 변경할 수 없습니다");
+    expect(current.commandRunner.execute).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -259,6 +404,20 @@ describe("session, capability, and transition controller", () => {
     expect(controller.getSnapshot().phase).toBe("offline");
     expect(sensitiveState.clearAll.mock.calls.length).toBeGreaterThanOrEqual(6);
     expect(commandRunner.clearMemory.mock.calls.length).toBeGreaterThanOrEqual(6);
+  });
+
+  it("unmounts private owner values when the app goes offline", async () => {
+    const { controller, sensitiveState, commandRunner } = harness();
+    render(createElement(AppControllerProvider, { controller, children: createElement(ConfiguredApp) }));
+    await act(async () => controller.start());
+    expect(await screen.findAllByText("0.1")).toHaveLength(5);
+
+    act(() => controller.handleOffline());
+
+    expect(screen.getByText("인터넷 연결이 필요합니다")).toBeInTheDocument();
+    expect(screen.queryByText("0.1")).not.toBeInTheDocument();
+    expect(sensitiveState.clearAll).toHaveBeenCalled();
+    expect(commandRunner.clearMemory).toHaveBeenCalled();
   });
 
   it("keeps logout fenced when local session absence is not proven", async () => {
