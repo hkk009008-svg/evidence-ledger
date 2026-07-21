@@ -33,29 +33,29 @@ class AliasConflictError(ValueError):
         super().__init__(f"contradictory alias bindings: {details}")
 
 
-_ALIAS_LOOKUPS = {
-    "channel": """SELECT a.entity_id, c.code
+def _lookup_alias(conn, binding: AliasBinding):
+    # Keep the literal set inside the scanner's function-local closed flow;
+    # moving it to module scope makes the execute argument unclassifiable.
+    alias_lookups = {
+        "channel": """SELECT a.entity_id, c.code
                     FROM biz.entity_aliases a
                     JOIN biz.channels c ON c.id = a.entity_id
                    WHERE a.entity_type = 'channel' AND a.alias = %s""",
-    "product": """SELECT a.entity_id, p.name_ko
+        "product": """SELECT a.entity_id, p.name_ko
                     FROM biz.entity_aliases a
                     JOIN biz.products p ON p.id = a.entity_id
                    WHERE a.entity_type = 'product' AND a.alias = %s""",
-    "tv_show": """SELECT a.entity_id, s.name_ko
+        "tv_show": """SELECT a.entity_id, s.name_ko
                     FROM biz.entity_aliases a
                     JOIN biz.tv_shows s ON s.id = a.entity_id
                    WHERE a.entity_type = 'tv_show' AND a.alias = %s""",
-    "producer": """SELECT a.entity_id, p.name_ko
+        "producer": """SELECT a.entity_id, p.name_ko
                     FROM biz.entity_aliases a
                     JOIN biz.producers p ON p.id = a.entity_id
                    WHERE a.entity_type = 'producer' AND a.alias = %s""",
-}
-
-
-def _lookup_alias(conn, binding: AliasBinding):
+    }
     try:
-        query = _ALIAS_LOOKUPS[binding.entity_type]
+        query = alias_lookups[binding.entity_type]
     except KeyError as exc:
         raise ValueError(f"unknown entity_type: {binding.entity_type}") from exc
     return conn.execute(query, (binding.alias,)).fetchone()
