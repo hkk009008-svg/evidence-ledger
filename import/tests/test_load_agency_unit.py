@@ -11,6 +11,9 @@ entry) at the unit level:
 import datetime
 import pathlib
 import sys
+from decimal import Decimal
+
+import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from load_agency import (  # noqa: E402
@@ -18,6 +21,7 @@ from load_agency import (  # noqa: E402
     MANWON,
     PRODUCT_PLACEHOLDER_TOKENS,
     _channel_alias,
+    _cost_to_krw,
     _equal_split,
     _is_channel_spelling,
     _is_product_placeholder,
@@ -59,6 +63,13 @@ def _output(rows, snapshots=None):
 
 def test_manwon_factor_is_ten_thousand():
     assert MANWON == 10_000
+
+
+def test_fractional_manwon_converts_to_exact_whole_krw():
+    assert _cost_to_krw(Decimal("437.5")) == 4_375_000
+    assert _cost_to_krw(Decimal("0.0001")) == 1
+    with pytest.raises(ValueError, match="whole KRW"):
+        _cost_to_krw(Decimal("0.00015"))
 
 
 # ---------------------------------------------------------------------------
@@ -296,16 +307,15 @@ def test_propose_agency_emits_producer_and_show_streams():
 def test_time_ok_accepts_none_and_strict_hhmm_only():
     """_find_slot's %s::time cast may only ever see None or strict HH:MM.
     The T17 parser's _normalize_time falls back to the RAW broadcast string
-    when the cell has no 3-4 digit token ('NS 불가'), and a 9900-style token
-    yields an out-of-range hour ('75:00' — hh>=24 is decremented only once):
-    both crashed the load with psycopg InvalidDatetimeFormat before the gate."""
+    when the cell has no 3-4 digit token ('NS 불가'). Invalid matched tokens
+    are now rejected by the parser; malformed direct callers remain guarded."""
     assert _time_ok(None)            # no time cell: NULL-start_time linkage is defined
     assert _time_ok("00:00")
     assert _time_ok("09:00")
     assert _time_ok("23:59")
     assert not _time_ok("NS 불가")      # raw-cell fallback (real row 알부민 0324!r83)
     assert not _time_ok("GSD 확인중")   # raw-cell fallback (real row 알부민 1224 오전!r32)
-    assert not _time_ok("75:00")        # 9900-token fallout from _normalize_time
+    assert not _time_ok("75:00")        # defense in depth for malformed callers
     assert not _time_ok("24:00")        # parser never emits it; reject anyway
     assert not _time_ok("9:00")         # parser always zero-pads; reject anyway
     assert not _time_ok("")

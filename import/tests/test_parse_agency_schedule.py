@@ -2,7 +2,9 @@ import csv
 import datetime
 import pathlib
 import sys
+from decimal import Decimal
 
+import openpyxl
 import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
@@ -11,7 +13,7 @@ import make_agency_fixture  # noqa: E402
 import parse_agency_schedule as agency_parser  # noqa: E402
 from parse_agency_schedule import (  # noqa: E402
     parse, sheet_snapshot_date, entity_streams, AgencyParseOutput,
-    AgencyPlacementRow,
+    AgencyPlacementRow, _collapse, _extract_channel, _normalize_time, _to_cost,
 )
 
 
@@ -25,6 +27,14 @@ def fixture_path(tmp_path_factory):
 @pytest.fixture(scope="module")
 def output(fixture_path) -> AgencyParseOutput:
     return parse(fixture_path)
+
+
+def _write_synthetic_sheet(path, *, title, header, rows):
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = title
+    make_agency_fixture._write_sheet(ws, header, header_row=1, rows=rows)
+    wb.save(path)
 
 
 # ---------------------------------------------------------------------------
@@ -100,6 +110,75 @@ def test_far_forward_booking_not_corrected(output):
 # ---------------------------------------------------------------------------
 # overnight string + 2500 time normalization
 # ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize(
+    ("raw", "expected", "bump"),
+    [("GS 930", "09:30", False), ("GS 0930", "09:30", False),
+     ("NS 2500", "01:00", True), ("CJ 4759", "23:59", True)],
+)
+def test_time_tokens_are_hhmm(raw, expected, bump):
+    assert _normalize_time(raw) == (expected, bump, None)
+
+
+@pytest.mark.parametrize("raw", ["GS 2360", "GS 2460x0930", "GS 4800", "GS 9900"])
+def test_invalid_time_tokens_are_loud_and_unlinked(raw):
+    channel, time_value, kind, bump = _extract_channel(raw)
+    assert channel == "GS"
+    assert time_value is None
+    assert kind == "invalid_time_token"
+    assert bump is False
+
+
+def test_invalid_time_token_workbook_anomaly_keeps_exact_source_ref(tmp_path):
+    path = tmp_path / "invalid_time.xlsx"
+    _write_synthetic_sheet(
+        path,
+        title="시간테스트 0102",
+        header=make_agency_fixture.SHEET2_HEADER,
+        rows=[[
+            datetime.datetime(2026, 1, 2), "금", "시간오류쇼", "", "GS 2360",
+            "", "지", 100, "유안",
+        ]],
+    )
+
+    out = parse(path)
+
+    row = next(r for r in out.all_rows if r.ppl_show_raw == "시간오류쇼")
+    assert row.source_ref == "시간테스트 0102!r2"
+    assert row.start_time_raw is None
+    anomaly = next(a for a in out.anomalies if a.source_ref == row.source_ref)
+    assert anomaly.kind == "invalid_time_token"
+
+
+def test_blank_slot_coordinates_are_loud_only_when_evidence_exists(tmp_path):
+    path = tmp_path / "blank_coordinates.xlsx"
+    header = [
+        "날짜", "요일", "아이템", "PPL 명", "종료시간", "홈쇼핑 방송",
+        "이슈사항", "홈쇼핑사", "비용", "대행사",
+    ]
+    _write_synthetic_sheet(
+        path,
+        title="좌표테스트 0102",
+        header=header,
+        rows=[
+            [None] * len(header),
+            [None, None, "합성상품", "합성PPL", None, None,
+             None, None, 0, None],
+        ],
+    )
+
+    out = parse(path)
+
+    assert not any(r.source_ref.endswith("!r2") for r in out.all_rows)
+    assert not any(a.source_ref.endswith("!r2") for a in out.anomalies)
+    assert len(out.anomalies) == 1
+    anomaly = out.anomalies[0]
+    assert anomaly.kind == "missing_slot_coordinates"
+    assert anomaly.source_ref == "좌표테스트 0102!r3"
+    assert "cost=" in anomaly.detail
+    assert "ppl=" in anomaly.detail
+    assert not any(r.source_ref == anomaly.source_ref for r in out.all_rows)
+    assert not any(r.source_ref == anomaly.source_ref for r in out.collapsed)
 
 def test_overnight_string_date_and_2500_time(output):
     row = next(r for r in output.all_rows if r.ppl_show_raw == "심야PPL드라마")
@@ -199,24 +278,19 @@ def test_plain_date_with_late_broadcast_time_is_overnight(output):
 
 
 # ---------------------------------------------------------------------------
-# latest-MENTION-per-slot-key collapse (plan amendment b869a83, 2026-07-03)
+# latest mention per complete placement identity (plan amendment b869a83)
 # ---------------------------------------------------------------------------
 
-def test_key_updated_in_later_snapshot_appears_once_with_newest_version(output):
-    """A slot key mentioned in both 0102 and 0105 (different cost) collapses
-    to a single row: the newest-mentioned (0105) version wins."""
+def test_placement_updated_in_later_snapshot_appears_once_with_newest_version(output):
+    """One identity mentioned in 0102 and 0105 keeps its newest version."""
     matches = [r for r in output.collapsed if r.ppl_show_raw == "장수의품격"]
     assert len(matches) == 1
     assert matches[0].cost == 2500          # 0105 value, not the 2000 from 0102
     assert matches[0].source_ref.startswith("테스트A 0105")
 
 
-def test_key_mentioned_only_in_earlier_snapshot_is_collapsed_with_last_mentioned_version(output):
-    """A slot key that dropped out of the family's later forward-schedule
-    (present ONLY in 0102, absent from 0105) still appears in `collapsed` --
-    with its last-mentioned (0102) version -- because it carries the cost
-    evidence for a past/historical slot (plan amendment b869a83: 'latest
-    MENTION of every slot key ever observed', not 'latest sheet only')."""
+def test_placement_mentioned_only_earlier_keeps_last_mentioned_version(output):
+    """An identity absent from the later schedule keeps its last mention."""
     matches = [r for r in output.collapsed if r.ppl_show_raw == "새아침드라마"]
     assert len(matches) == 1
     assert matches[0].cost == 1200
@@ -226,26 +300,87 @@ def test_key_mentioned_only_in_earlier_snapshot_is_collapsed_with_last_mentioned
     assert "새아침드라마" in snap_shows
 
 
-def test_collapsed_has_exactly_one_row_per_distinct_slot_key_within_family(output):
-    """No duplicate slot keys survive collapse: exactly one row per distinct
-    (family, air_date, channel upper, start_time) key, regardless of how many
-    snapshots mentioned it."""
-    def slot_key(r):
-        chan = (r.channel_raw or "").upper()
-        return (r.family, r.air_date, chan, r.start_time_raw)
+def _test_placement_identity(row):
+    return (
+        row.family,
+        row.air_date,
+        (row.channel_raw or "").upper(),
+        row.start_time_raw,
+        row.item_raw or row.family,
+        row.ppl_show_raw,
+        row.ppl_qualifier,
+        row.agency_raw,
+    )
 
-    keys = [slot_key(r) for r in output.collapsed if r.air_date is not None]
-    assert len(keys) == len(set(keys))
 
-    # cross-check against the ground-truth set of distinct keys seen anywhere
-    # in all_rows for the two families exercised by the superseded/dropped
-    # fixture rows (테스트A) -- both the dropped-only key and the
-    # updated-in-both key must be present, contributing exactly one row each.
-    a_collapsed_keys = {slot_key(r) for r in output.collapsed
-                         if r.family == "테스트A" and r.air_date is not None}
-    a_all_keys = {slot_key(r) for r in output.all_rows
-                  if r.family == "테스트A" and r.air_date is not None}
-    assert a_collapsed_keys == a_all_keys
+def _collapse_row(source_ref, *, show, agency, cost, issue, snapshot):
+    return AgencyPlacementRow(
+        source_ref=source_ref,
+        family="테스트상품군",
+        item_raw="합성상품",
+        air_date=datetime.date(2026, 1, 8),
+        overnight=False,
+        weekday_ok=True,
+        ppl_show_raw=show,
+        ppl_qualifier=None,
+        channel_raw="gs",
+        start_time_raw="09:30",
+        company_raw="지",
+        issue_raw=issue,
+        cost=Decimal(str(cost)),
+        agency_raw=agency,
+        note_raw=issue,
+        snapshot_date=snapshot,
+    )
+
+
+def test_collapsed_has_exactly_one_row_per_complete_placement_identity(output):
+    """Every dated complete identity survives once at its newest mention."""
+    collapsed_keys = {
+        _test_placement_identity(r) for r in output.collapsed
+        if r.air_date is not None
+    }
+    all_keys = {
+        _test_placement_identity(r) for r in output.all_rows
+        if r.air_date is not None
+    }
+    assert len(output.collapsed) == len(collapsed_keys)
+    assert collapsed_keys == all_keys
+
+
+def test_distinct_placements_on_one_slot_both_survive_collapse():
+    rows = [
+        _collapse_row(
+            "테스트상품군 0102!r2", show="합성쇼A", agency="합성대행사A",
+            cost="100", issue="첫 배치", snapshot=datetime.date(2026, 1, 2)),
+        _collapse_row(
+            "테스트상품군 0102!r3", show="합성쇼B", agency="합성대행사B",
+            cost="200", issue="둘째 배치", snapshot=datetime.date(2026, 1, 2)),
+    ]
+
+    collapsed = _collapse(rows, {"테스트상품군 0102": (0, 0)})
+
+    assert {_test_placement_identity(r) for r in collapsed} == {
+        _test_placement_identity(r) for r in rows
+    }
+
+
+def test_same_placement_identity_collapses_to_newer_cost_and_issue():
+    old = _collapse_row(
+        "테스트상품군 0102!r2", show="합성쇼", agency="합성대행사",
+        cost="100", issue="이전 조건", snapshot=datetime.date(2026, 1, 2))
+    new = _collapse_row(
+        "테스트상품군 0105!r2", show="합성쇼", agency="합성대행사",
+        cost="250.5", issue="최신 조건", snapshot=datetime.date(2026, 1, 5))
+
+    collapsed = _collapse(
+        [old, new],
+        {"테스트상품군 0102": (0, 0), "테스트상품군 0105": (0, 1)},
+    )
+
+    assert collapsed == [new]
+    assert collapsed[0].cost == Decimal("250.5")
+    assert collapsed[0].issue_raw == "최신 조건"
 
 
 # ---------------------------------------------------------------------------
@@ -303,6 +438,14 @@ def test_non_numeric_cost_flagged(output):
     assert row.cost is None
     kinds = {a.kind for a in output.anomalies if a.source_ref == row.source_ref}
     assert "non_numeric_cost" in kinds or "column_shift_suspect" in kinds
+
+
+def test_fractional_manwon_costs_are_preserved_exactly():
+    assert _to_cost(437.5) == (Decimal("437.5"), None)
+    assert _to_cost("437.5만원") == (Decimal("437.5"), None)
+    assert _to_cost("확인 필요") == (None, "non_numeric_cost")
+    assert _to_cost("NaN") == (None, "non_finite_cost")
+    assert _to_cost("0.00015") == (None, "sub_krw_cost")
 
 
 # ---------------------------------------------------------------------------
@@ -492,7 +635,7 @@ def test_irresolvable_year_neither_stored_nor_corrected_matches_weekday(output):
 def test_unparseable_string_date_is_loud_not_silently_dropped(output):
     row = next(r for r in output.all_rows if r.ppl_show_raw == "날짜미정쇼")
     assert row.air_date is None
-    # no slot key without an air_date -> correctly absent from collapsed ...
+    # no complete identity without an air_date -> correctly absent ...
     assert all(r.ppl_show_raw != "날짜미정쇼" for r in output.collapsed)
     # ... which is exactly why the drop must be loud, with the row's provenance:
     kinds = {a.kind for a in output.anomalies if a.source_ref == row.source_ref}
@@ -515,7 +658,7 @@ def test_missing_date_with_broadcast_is_loud_not_silently_dropped(output):
     assert row.air_date is None
     assert row.cost == 5000
     assert row.channel_raw is not None and row.channel_raw.upper().startswith("NS")
-    # ... it just can never earn a slot key, so it is (correctly) absent from
+    # ... it cannot earn a complete placement identity, so it is absent from
     # collapsed -- which is exactly why the drop must be LOUD:
     assert all(r.ppl_show_raw != "누락날짜쇼" for r in output.collapsed)
     kinds = {a.kind for a in output.anomalies if a.source_ref == row.source_ref}

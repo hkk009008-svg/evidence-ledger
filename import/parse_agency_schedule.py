@@ -22,6 +22,7 @@ import datetime
 import pathlib
 import re
 import sys
+from decimal import Decimal, InvalidOperation
 
 import openpyxl
 from openpyxl.utils import column_index_from_string, get_column_letter
@@ -76,7 +77,7 @@ class AgencyPlacementRow:
     start_time_raw: str | None
     company_raw: str | None
     issue_raw: str | None
-    cost: int | None
+    cost: Decimal | None
     agency_raw: str | None
     note_raw: str | None
     snapshot_date: datetime.date | None
@@ -95,13 +96,16 @@ class Anomaly:
     DIFFERENT condition from unparseable_date, which requires a non-blank
     cell: here the date cell is empty, but the surviving broadcast means the
     row otherwise carries real cost/slot evidence. air_date stays None so the
-    row still can't earn a slot key -> excluded from `collapsed`/the
+    row still can't earn a complete identity -> excluded from `collapsed`/the
     placements CSV, making this anomaly its only trace; the `detail` records
     the broadcast + cost so the vanished evidence is recoverable),
-    `column_shift_suspect`
+    `missing_slot_coordinates` (both date and broadcast are blank but another
+    evidence field is populated), `invalid_time_token` (the first matched
+    HHMM token has unsupported hours or minutes), `column_shift_suspect`
     (whole-row one-column shift heuristic), `noise_channel_token` (broadcast
     cell matched a known noise token / wasn't a parseable channel),
-    `non_numeric_cost` (non-empty, non-numeric 비용 cell), `sheet_unparseable`
+    `non_numeric_cost`, `non_finite_cost`, or `sub_krw_cost` (비용 cannot be
+    represented as a finite whole-KRW Decimal value), `sheet_unparseable`
     (no header row found in a sheet's first 6 rows -- `source_ref` =
     `<sheet>!r0`), `same_snapshot_date_tie` (two or more sheets in a family
     collapsed to the same `snapshot_date`; `source_ref` = `<later-sheet>!r0`,
@@ -320,23 +324,28 @@ def _in_snapshot_window(d: datetime.date, snapshot: datetime.date | None) -> boo
     return lo <= d <= hi
 
 
-def _normalize_time(raw) -> tuple[str | None, bool]:
-    """Return (HH:MM string, overnight_bump). Times >=2400 -> next-day HH-24:MM."""
+def _normalize_time(raw) -> tuple[str | None, bool, str | None]:
+    """Return (HH:MM, next_day_bump, anomaly_kind).
+
+    Three-digit tokens are left-padded before splitting HHMM. Matched tokens
+    outside 00:00..47:59 are invalid rather than fabricated into a time.
+    """
     if raw is None or raw == "":
-        return None, False
+        return None, False, None
     if isinstance(raw, datetime.time):
-        return raw.strftime("%H:%M"), False
+        return raw.strftime("%H:%M"), False, None
     s = str(raw).strip()
     m = _TIME_RE.search(s)
     if not m:
-        return s or None, False
-    digits = m.group(1)
-    val = int(digits)
-    hh, mm = divmod(val, 100) if len(digits) == 4 else (val, 0)
+        return s or None, False, None
+    digits = m.group(1).zfill(4)
+    hh, mm = int(digits[:-2]), int(digits[-2:])
+    if hh > 47 or mm > 59:
+        return None, False, "invalid_time_token"
     if hh >= 24:
         hh -= 24
-        return f"{hh:02d}:{mm:02d}", True
-    return f"{hh:02d}:{mm:02d}", False
+        return f"{hh:02d}:{mm:02d}", True, None
+    return f"{hh:02d}:{mm:02d}", False, None
 
 
 def _extract_channel(broadcast_raw) -> tuple[str | None, str | None, str | None, bool]:
@@ -357,8 +366,8 @@ def _extract_channel(broadcast_raw) -> tuple[str | None, str | None, str | None,
     if not m:
         return None, None, "noise_channel_token", False
     chan = m.group(1).upper()
-    tm_raw, overnight_bump = _normalize_time(s)
-    return chan, tm_raw, None, overnight_bump
+    tm_raw, overnight_bump, time_anom = _normalize_time(s)
+    return chan, tm_raw, time_anom, overnight_bump
 
 
 def _strip_qualifier(ppl_raw: str | None) -> tuple[str | None, str | None]:
@@ -373,13 +382,33 @@ def _strip_qualifier(ppl_raw: str | None) -> tuple[str | None, str | None]:
     return s, None
 
 
-def _to_cost(raw) -> tuple[int | None, bool]:
-    """Return (cost|None, non_numeric_flag). Non-empty non-numeric -> flagged."""
+def _to_cost(raw) -> tuple[Decimal | None, str | None]:
+    """Return an exact 만원 value and any typed parse anomaly."""
     if raw is None or raw == "":
-        return None, False
-    if isinstance(raw, (int, float)):
-        return int(raw), False
-    return None, True
+        return None, None
+    if isinstance(raw, str):
+        cleaned = raw.strip()
+        if not cleaned:
+            return None, None
+        cleaned = cleaned.replace(",", "")
+        if cleaned.endswith("만원"):
+            cleaned = cleaned.removesuffix("만원").strip()
+    else:
+        cleaned = str(raw)
+    try:
+        value = Decimal(cleaned)
+    except (InvalidOperation, ValueError):
+        return None, "non_numeric_cost"
+    if not value.is_finite():
+        return None, "non_finite_cost"
+    krw = value * Decimal(10_000)
+    if krw != krw.to_integral_value():
+        return None, "sub_krw_cost"
+    return value, None
+
+
+def _is_blank_cell(value) -> bool:
+    return value is None or (isinstance(value, str) and not value.strip())
 
 
 # ---------------------------------------------------------------------------
@@ -402,11 +431,19 @@ def _extract_rows(ws, header_row: int, cols: dict[str, str], sheet_name: str,
                     continue  # duplicated company-ish header: keep first non-null
                 seen_company = True
             rec[role] = c.value
-        if rec.get("date") is None and rec.get("broadcast") is None:
-            continue
 
         row_no = r[0].row
         source_ref = f"{sheet_name}!r{row_no}"
+        if (_is_blank_cell(rec.get("date"))
+                and _is_blank_cell(rec.get("broadcast"))):
+            evidence_fields = ("item", "ppl", "company", "issue", "cost", "agency")
+            evidence = [(name, rec.get(name)) for name in evidence_fields
+                        if not _is_blank_cell(rec.get(name))]
+            if evidence:
+                detail = " ".join(f"{name}={value!r}" for name, value in evidence)
+                anomalies.append(Anomaly(
+                    source_ref, "missing_slot_coordinates", detail))
+            continue
 
         air_date, overnight, weekday_ok, date_anom = _resolve_date(
             rec.get("date"), rec.get("weekday"), snapshot)
@@ -424,7 +461,8 @@ def _extract_rows(ws, header_row: int, cols: dict[str, str], sheet_name: str,
         # both-blank row guard above only skips rows with NEITHER, so this row
         # survives; _resolve_date returned air_date=None with NO anomaly (an
         # empty date cell is quiet by design). Without an air_date it can never
-        # earn a slot key -> it is excluded from `collapsed`/the placements CSV
+        # earn a complete identity -> it is excluded from `collapsed`/the
+        # placements CSV
         # and would otherwise vanish with its cost evidence and no trace. Emit
         # a LOUD, distinct `missing_date` anomaly (only when date_anom didn't
         # already fire, so we never double-report an unparseable/ambiguous
@@ -439,9 +477,9 @@ def _extract_rows(ws, header_row: int, cols: dict[str, str], sheet_name: str,
 
         ppl_show_raw, ppl_qualifier = _strip_qualifier(rec.get("ppl"))
 
-        cost, non_numeric = _to_cost(rec.get("cost"))
-        if non_numeric:
-            anomalies.append(Anomaly(source_ref, "non_numeric_cost", f"cost={rec.get('cost')!r}"))
+        cost, cost_anom = _to_cost(rec.get("cost"))
+        if cost_anom:
+            anomalies.append(Anomaly(source_ref, cost_anom, f"cost={rec.get('cost')!r}"))
 
         company_raw = str(rec["company"]).strip() if rec.get("company") is not None else None
         agency_raw = rec.get("agency")
@@ -499,13 +537,22 @@ def _looks_like_issue_text(s: str) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Collapse: latest-MENTION-per-slot-key within a family (plan amendment
+# Collapse: latest mention per complete placement identity (plan amendment
 # b869a83, 2026-07-03)
 # ---------------------------------------------------------------------------
 
-def _slot_key(row: AgencyPlacementRow):
-    chan = (row.channel_raw or "").upper()
-    return (row.air_date, chan, row.start_time_raw)
+def _placement_identity(row: AgencyPlacementRow):
+    """Stable identity fields for one agency placement mention."""
+    return (
+        row.family,
+        row.air_date,
+        (row.channel_raw or "").upper(),
+        row.start_time_raw,
+        row.item_raw or row.family,
+        row.ppl_show_raw,
+        row.ppl_qualifier,
+        row.agency_raw,
+    )
 
 
 def _sheet_of(row: AgencyPlacementRow) -> str:
@@ -515,20 +562,16 @@ def _sheet_of(row: AgencyPlacementRow) -> str:
 
 def _collapse(all_rows: list[AgencyPlacementRow],
               sheet_rank: dict[str, tuple[int, int]]) -> list[AgencyPlacementRow]:
-    """`collapsed` holds the latest MENTION of every slot key ever observed.
+    """Keep the latest mention of every complete placement identity.
 
-    For each slot key `(air_date, channel_raw normalized-upper, start_time)`
-    within a family, take the row from the newest snapshot that contains
-    that key -- regardless of whether that key also appears in the family's
-    overall latest snapshot. Historical slots that dropped out of later
-    forward-schedules KEEP their last-mentioned version: they carry the cost
-    evidence for past months, which is the reconciliation value of this
-    source (plan amendment b869a83; the original wording was ambiguously
-    read as "latest sheet only", producing ~339 rows instead of the correct
-    ~765 -- one row per historical slot key). Rows superseded by a newer
-    mention of the same key remain in `all_rows`/`snapshots` only.
+    Identity includes product, PPL, qualifier, and agency in addition to the
+    family/date/channel/time coordinates, so distinct placements sharing a
+    broadcast slot all survive. Cost and issue text are versioned evidence,
+    not identity: a newer mention of the same placement supersedes them.
+    Historical placements absent from later forward-schedules retain their
+    last mention, while superseded mentions remain in `all_rows` only.
 
-    "Newest" for a given slot key is decided by a fully deterministic order
+    "Newest" for a given identity is decided by a fully deterministic order
     -- `(snapshot_date, sheet_rank)` -- so the winner never depends on
     dict/iteration incidentals. `sheet_rank` (from `parse()`) is itself
     `(intraday_rank, physical_position)`: two sheets sharing the same
@@ -542,7 +585,7 @@ def _collapse(all_rows: list[AgencyPlacementRow],
     for row in all_rows:
         if row.air_date is None:
             continue
-        key = (row.family, _slot_key(row))
+        key = _placement_identity(row)
         rank = sheet_rank.get(_sheet_of(row), (0, 0))
         order = (row.snapshot_date or datetime.date.min, rank[0], rank[1])
         cur_order = best_order.get(key)

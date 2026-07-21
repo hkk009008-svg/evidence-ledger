@@ -64,6 +64,7 @@ import datetime
 import pathlib
 import re
 import sys
+from decimal import Decimal
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from load_staging import _canonical_map  # noqa: E402
@@ -71,6 +72,14 @@ from propose_merges import MergeRow, _group  # noqa: E402
 
 # Q1 (owner decision 2026-07-04): 비용 unit is 만원 -> x10,000 to KRW at load.
 MANWON = 10_000
+
+
+def _cost_to_krw(cost: Decimal) -> int:
+    """Convert an exact 만원 amount to an exact whole-KRW integer."""
+    krw = cost * Decimal(MANWON)
+    if krw != krw.to_integral_value():
+        raise ValueError(f"cost does not represent whole KRW: {cost}")
+    return int(krw)
 
 # Channel alias table from docs/data-sources/2026-07-03-agency-schedule-analysis.md
 # §4: agency-file spellings + 홈쇼핑사 short codes -> internal biz.channels codes.
@@ -451,15 +460,12 @@ def _time_ok(start_time_raw) -> bool:
     """Gate before the ::time cast in _find_slot: None (no time cell — matches
     NULL-start_time slots via IS NOT DISTINCT FROM) or strict HH:MM only.
 
-    The T17 parser's _normalize_time (parse_agency_schedule.py) returns the
-    RAW broadcast string when the cell carries no 3-4 digit time token
-    (real rows: 'NS 불가', 'GSD 확인중', 'SSG체크해볼것', 'Gs 가부킹중'), and a
-    9900-style token yields an out-of-range hour ('75:00' — hh>=24 is
-    decremented only once). Unchecked, either shape crashed the whole load
-    with psycopg.errors.InvalidDatetimeFormat inside the row loop, so the
-    reject/warning report was never printed or persisted (T14 build review
-    round 1, trust parity (b)). Non-conforming costed rows instead take the
-    loud kept-placement / skipped-linkage path in load_agency()."""
+    The parser returns the raw broadcast string when the cell carries no
+    3-4 digit time token (real rows: 'NS 불가', 'GSD 확인중',
+    'SSG체크해볼것', 'Gs 가부킹중') and rejects invalid matched HHMM tokens.
+    This gate remains defense in depth so no malformed direct caller can
+    reach psycopg's ::time cast. Non-conforming costed rows take the loud
+    kept-placement / skipped-linkage path in load_agency()."""
     return start_time_raw is None or bool(_HHMM_RE.match(start_time_raw))
 
 
@@ -546,7 +552,7 @@ def load_agency(conn, output, checklist, entered_by) -> AgencyLoadReport:
                                 "비용은 있으나 PPL 명이 없음 — placement 생성 불가"))
             continue
 
-        krw = int(r.cost) * MANWON  # Q1: 만원 -> KRW
+        krw = _cost_to_krw(r.cost)  # Q1: 만원 -> exact whole KRW
         show = seen["tv_show"][r.ppl_show_raw]
         producer = seen["producer"].get(r.agency_raw) if r.agency_raw else None
         if r.channel_raw:
