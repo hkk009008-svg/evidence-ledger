@@ -305,7 +305,7 @@ def main(argv=None) -> None:
         return
 
     checklist = read_checklist(pathlib.Path(args.checklist))  # raises if unsigned
-    workbook_sha = hashlib.sha256(wb_path.read_bytes()).hexdigest()
+    workbook_sha = out.workbook_sha256
 
     # Pre-write coverage guard (defect confirmed on real data 2026-07-07):
     # a workbook (entity_type, raw) variant absent from the owner-signed

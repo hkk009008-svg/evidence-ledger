@@ -61,6 +61,50 @@ def test_start_time_parsed_from_time_cells(workbook):
     assert sk_row.start_time is None                      # string-typed cell → None fallback
 
 
+def test_source_refs_bind_same_coordinate_to_workbook_identity(tmp_path):
+    import openpyxl
+    from make_fixture import HEADER
+    from parse_workbook import parse
+
+    def write_workbook(path, title):
+        wb = openpyxl.Workbook()
+        wb.properties.title = title
+        ws = wb.active
+        ws.title = "방송스케줄"
+        ws.append(HEADER)
+        row = [None] * len(HEADER)
+        header_index = {
+            str(name).replace("\n", "").strip(): index
+            for index, name in enumerate(HEADER)
+        }
+        row[header_index["방송일자"]] = "01/02(금)"
+        row[header_index["운영상품"]] = "합성 상품"
+        row[header_index["방송구분"]] = "합성 구분"
+        ws.append(row)
+        ws2 = wb.create_sheet("PPL 지급 요약")
+        ws2.append(["비용 월", "PPL 계"])
+        wb.save(path)
+
+    first_path = tmp_path / "first.xlsx"
+    second_path = tmp_path / "second.xlsx"
+    write_workbook(first_path, "첫 번째 합성 워크북")
+    write_workbook(second_path, "두 번째 합성 워크북")
+
+    first = parse(first_path, year=2026)
+    second = parse(second_path, year=2026)
+
+    assert len(first.workbook_sha256) == 64
+    assert len(second.workbook_sha256) == 64
+    assert first.workbook_sha256 != second.workbook_sha256
+    assert first.rows[0].source_ref == (
+        f"sha256:{first.workbook_sha256}:방송스케줄!r2"
+    )
+    assert second.rows[0].source_ref == (
+        f"sha256:{second.workbook_sha256}:방송스케줄!r2"
+    )
+    assert first.rows[0].source_ref != second.rows[0].source_ref
+
+
 # ---------------------------------------------------------------------------
 # Finding 2: the internal parser must have a loud-anomaly channel (parity with
 # the agency parser). Rows dropped for missing-required-field / unparseable
@@ -91,10 +135,12 @@ def test_dropped_rows_surface_as_kinded_anomalies(workbook):
     kinds = {a.kind for a in out.anomalies}
     assert "missing_required_field" in kinds
     assert "unparseable_date" in kinds
-    # each anomaly carries a source_ref (sheet!rN) + raw values for provenance
+    # each anomaly carries a workbook-bound source_ref + raw values for provenance
     for a in out.anomalies:
         assert a.sheet == "방송스케줄"
-        assert "!r" in a.source_ref
+        prefix = f"sha256:{out.workbook_sha256}:방송스케줄!r"
+        assert a.source_ref.startswith(prefix)
+        assert a.source_ref.removeprefix(prefix).isdigit()
     unp = next(a for a in out.anomalies if a.kind == "unparseable_date")
     assert "날짜미상" in unp.detail          # the offending raw date value is recorded
 

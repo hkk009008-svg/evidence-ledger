@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import dataclasses
 import datetime
+import hashlib
 import pathlib
 import re
 
@@ -62,6 +63,7 @@ class WorkbookAnomaly:
 class ParseOutput:
     rows: list[BroadcastRow]
     ppl_payments: list[tuple[datetime.date, int]]
+    workbook_sha256: str
     anomalies: list[WorkbookAnomaly] = dataclasses.field(default_factory=list)
     rows_scanned: int = 0
     rows_emitted: int = 0
@@ -74,6 +76,7 @@ def _clean(h) -> str:
 
 
 def parse(path: pathlib.Path, year: int) -> ParseOutput:
+    workbook_sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
     ws = wb["방송스케줄"]
     all_rows = list(ws.iter_rows(values_only=True))
@@ -95,10 +98,13 @@ def parse(path: pathlib.Path, year: int) -> ParseOutput:
     rows_scanned = 0
     sheet_name = "방송스케줄"
 
+    def source_ref(sheet: str, row_no: int) -> str:
+        return f"sha256:{workbook_sha256}:{sheet}!r{row_no}"
+
     def _drop(row_no, kind, raw_date, product, detail):
         dropped_by_reason[kind] = dropped_by_reason.get(kind, 0) + 1
         anomalies.append(WorkbookAnomaly(
-            source_ref=f"{sheet_name}!r{row_no}", sheet=sheet_name, row=row_no,
+            source_ref=source_ref(sheet_name, row_no), sheet=sheet_name, row=row_no,
             kind=kind, detail=detail, raw_date=raw_date, raw_product=product))
 
     def _coerce_derived(v, col, row_no):
@@ -113,7 +119,7 @@ def parse(path: pathlib.Path, year: int) -> ParseOutput:
             return float(v.strip().replace(",", "")) if v.strip() else None
         except ValueError:
             anomalies.append(WorkbookAnomaly(
-                source_ref=f"{sheet_name}!r{row_no}", sheet=sheet_name, row=row_no,
+                source_ref=source_ref(sheet_name, row_no), sheet=sheet_name, row=row_no,
                 kind="nonnumeric_derived_cell",
                 detail=f"{col}={v!r} -> None (수식 오류 전파, 대사 제외, 행 유지)",
                 raw_date=None, raw_product=None))
@@ -162,13 +168,13 @@ def parse(path: pathlib.Path, year: int) -> ParseOutput:
                 # amount — no independent amount here. Keep the row (its 안분
                 # still loads); record the original text as a loud anomaly.
                 anomalies.append(WorkbookAnomaly(
-                    source_ref=f"{sheet_name}!r{i}", sheet=sheet_name, row=i,
+                    source_ref=source_ref(sheet_name, i), sheet=sheet_name, row=i,
                     kind="nonnumeric_ppl_amount",
                     detail=f"PPL금액={ppl_amount!r} -> None (합산 표기, 행 유지)",
                     raw_date=raw_date, raw_product=product))
                 ppl_amount = None
         rows.append(BroadcastRow(
-            source_ref=f"방송스케줄!r{i}",
+            source_ref=source_ref("방송스케줄", i),
             broadcast_date=d,
             weekday_ok=WEEKDAYS[d.weekday()] == m.group(3),
             start_time=st if isinstance(st, datetime.time) else None,
@@ -203,7 +209,8 @@ def parse(path: pathlib.Path, year: int) -> ParseOutput:
         if m and isinstance(r[1], (int, float)):
             payments.append((datetime.date(year, int(m.group(1)), 1), int(r[1])))
     return ParseOutput(
-        rows=rows, ppl_payments=payments, anomalies=anomalies,
+        rows=rows, ppl_payments=payments, workbook_sha256=workbook_sha256,
+        anomalies=anomalies,
         rows_scanned=rows_scanned, rows_emitted=len(rows),
         rows_dropped=rows_scanned - len(rows),
         dropped_by_reason=dropped_by_reason,
