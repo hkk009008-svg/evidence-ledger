@@ -41,11 +41,11 @@ describe("SellingDecisionWorkspace", () => {
     const decisionRender = vi.fn();
     function DecisionProbe() { decisionRender(); return <p>판매 판단 내용</p>; }
     const user = userEvent.setup();
-    render(<ReadyWorkspaceSwitcher owner={<p>소유자 설정 내용</p>} decision={<DecisionProbe />} />);
-    expect(screen.getByText("소유자 설정 내용")).toBeInTheDocument();
+    render(<ReadyWorkspaceSwitcher owner={<p>필요 정보 내용</p>} decision={() => <DecisionProbe />} />);
+    expect(screen.getByText("필요 정보 내용")).toBeInTheDocument();
     expect(screen.queryByText("판매 판단 내용")).not.toBeInTheDocument();
     expect(decisionRender).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: "판매 판단 작업공간" }));
+    await user.click(screen.getByRole("button", { name: "판매 판단" }));
     expect(screen.getByText("판매 판단 내용")).toBeInTheDocument();
     expect(decisionRender).toHaveBeenCalledOnce();
   });
@@ -53,12 +53,14 @@ describe("SellingDecisionWorkspace", () => {
   it("keeps a visited decision workspace mounted across owner workspace toggles", async () => {
     function StatefulDecision() { const [value, setValue] = useState(""); return <label>임시 판단 메모<input value={value} onChange={(event) => setValue(event.currentTarget.value)} /></label>; }
     const user = userEvent.setup();
-    render(<ReadyWorkspaceSwitcher owner={<p>소유자 설정 내용</p>} decision={<StatefulDecision />} />);
-    await user.click(screen.getByRole("button", { name: "판매 판단 작업공간" }));
+    render(<ReadyWorkspaceSwitcher owner={<p>필요 정보 내용</p>} decision={() => <StatefulDecision />} />);
+    await user.click(screen.getByRole("button", { name: "판매 판단" }));
     await user.type(screen.getByLabelText("임시 판단 메모"), "보존");
-    await user.click(screen.getByRole("button", { name: "소유자 설정 작업공간" }));
+    await user.click(screen.getByRole("button", { name: "필요 정보" }));
     expect(screen.getByLabelText("임시 판단 메모")).not.toBeVisible();
-    await user.click(screen.getByRole("button", { name: "판매 판단 작업공간" }));
+    await user.click(screen.getByRole("button", { name: "근거·이력" }));
+    expect(screen.getByLabelText("임시 판단 메모")).toHaveValue("보존");
+    await user.click(screen.getByRole("button", { name: "판매 판단" }));
     expect(screen.getByLabelText("임시 판단 메모")).toHaveValue("보존");
   });
 

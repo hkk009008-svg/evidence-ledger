@@ -1,5 +1,7 @@
 import { createRoot } from "react-dom/client";
 
+import "./styles/app.css";
+
 import { createOwnerSettingsApi, type OwnerSettingsRpcInvoker } from "./api/owner-settings-api";
 import { createPplApi, createSellingWorkflowPplApi, type RpcInvoker as PplRpcInvoker } from "./api/ppl-api";
 import { createSellingPackageApi, type RpcInvoker as SellingRpcInvoker } from "./api/selling-package-api";

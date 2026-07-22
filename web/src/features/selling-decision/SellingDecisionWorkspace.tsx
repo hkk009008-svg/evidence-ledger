@@ -5,7 +5,6 @@ import { LoadMoreButton } from "../../components/LoadMoreButton";
 import type { SellingWorkspacePageSurface } from "../../app/AppController";
 import type { SellingPackageCommandOperation } from "../../domain/selling-package-wire";
 import type { SellingWorkflowPplCommandOperation } from "../../domain/ppl-wire";
-import "../../styles/app.css";
 import { EvidencePanel } from "./EvidencePanel";
 import { HsOffersPage } from "./HsOffersPage";
 import { PplOptionsPage } from "./PplOptionsPage";

@@ -762,7 +762,7 @@ describe("session, capability, and transition controller", () => {
     render(createElement(AppControllerProvider, { controller, children: createElement(ConfiguredApp) }));
     await act(async () => controller.start());
 
-    expect(screen.getByRole("button", { name: "소유자 설정 변경" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "판매 판단 변경 불가" })).toBeDisabled();
+    expect(screen.getByText("필요 정보 변경 가능")).toBeVisible();
+    expect(screen.getByText("판매 판단 읽기 전용")).toBeVisible();
   });
 });

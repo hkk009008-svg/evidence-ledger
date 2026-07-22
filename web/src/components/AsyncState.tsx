@@ -13,7 +13,7 @@ const COPY: Record<AsyncStateKind, string> = {
 
 export function AsyncState({ kind, children }: { readonly kind: AsyncStateKind; readonly children?: ReactNode }) {
   return (
-    <section className={"async-state async-state--" + kind} aria-label="판단 상태">
+    <section className={"panel async-state async-state--" + kind} aria-label="판단 상태">
       <p role="status" aria-live="polite">{COPY[kind]}</p>
       {children}
     </section>
