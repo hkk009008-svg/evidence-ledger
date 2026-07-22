@@ -25,6 +25,7 @@ if (process.env.VITEST === "true") {
 } else {
 test("command bodies stay memory-only and all unexpected external traffic is blocked", async ({ browser, page }) => {
   const backend = new SyntheticOwnerBackend();
+  const laterUnsavedValue = "0.313131";
   await backend.install(page);
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "필요 정보", exact: true })).toBeVisible();
@@ -32,6 +33,7 @@ test("command bodies stay memory-only and all unexpected external traffic is blo
 
   const held = backend.holdNextCommand();
   await page.getByRole("textbox", { name: "정률 수수료율" }).fill(SYNTHETIC_OWNER_VALUE);
+  await page.getByRole("textbox", { name: "완특 수수료율" }).fill(laterUnsavedValue);
   await page.getByRole("button", { name: "초안 저장" }).click();
   await held.started;
 
@@ -51,13 +53,16 @@ test("command bodies stay memory-only and all unexpected external traffic is blo
       ? (await window.indexedDB.databases()).map((database) => database.name ?? "")
       : [],
     local: Object.fromEntries(Object.entries(window.localStorage)),
+    laterValue: document.querySelector<HTMLInputElement>('[name="linear_rate_full_special"]')?.value ?? null,
     session: Object.fromEntries(Object.entries(window.sessionStorage)),
+    url: window.location.href,
     };
   });
 
   expect(Object.keys(duringCommand.local)).toEqual([
     "evidence-ledger:decision-pending:v1:" + SYNTHETIC_ACTOR_ID,
   ]);
+  expect(duringCommand.laterValue).toBe(laterUnsavedValue);
   const pending = JSON.parse(Object.values(duringCommand.local)[0] ?? "{}") as Record<string, unknown>;
   expect(Object.keys(pending)).toEqual(["namespace", "operation", "request_id", "created_at"]);
   expect(pending).toMatchObject({
@@ -65,6 +70,7 @@ test("command bodies stay memory-only and all unexpected external traffic is blo
     operation: "save_owner_settings_field",
   });
   expect(JSON.stringify(duringCommand.local)).not.toContain(SYNTHETIC_OWNER_VALUE);
+  expect(JSON.stringify(duringCommand.local)).not.toContain(laterUnsavedValue);
   expect(JSON.stringify(duringCommand.local)).not.toContain("linear_rate_regular");
 
   expect(Object.keys(duringCommand.session)).toEqual(["sb-synthetic-auth-token"]);
@@ -74,6 +80,7 @@ test("command bodies stay memory-only and all unexpected external traffic is blo
     user: { id: SYNTHETIC_ACTOR_ID },
   });
   expect(JSON.stringify(duringCommand.session)).not.toContain(SYNTHETIC_OWNER_VALUE);
+  expect(JSON.stringify(duringCommand.session)).not.toContain(laterUnsavedValue);
   expect(JSON.stringify(duringCommand.session)).not.toContain("linear_rate_regular");
   expect(duringCommand.databases).toEqual([]);
   expect(duringCommand.cacheNames).toEqual([expect.stringMatching(/^ppl-static-[0-9a-f]{16}$/)]);
@@ -82,10 +89,13 @@ test("command bodies stay memory-only and all unexpected external traffic is blo
   )) as { assets: string[] };
   expect(duringCommand.cacheEntries.map((entry) => entry.path).sort()).toEqual(assetManifest.assets);
   expect(JSON.stringify(duringCommand.cacheEntries)).not.toContain(SYNTHETIC_OWNER_VALUE);
+  expect(JSON.stringify(duringCommand.cacheEntries)).not.toContain(laterUnsavedValue);
   expect(JSON.stringify(duringCommand.cacheEntries)).not.toContain(String(pending.request_id));
+  expect(duringCommand.url).not.toContain(SYNTHETIC_OWNER_VALUE);
+  expect(duringCommand.url).not.toContain(laterUnsavedValue);
 
   held.release();
-  await expect(page.getByText("저장됨", { exact: true })).toBeVisible();
+  await expect(page.getByText("저장됨", { exact: true })).toHaveCount(2);
   expect(await page.evaluate(() => Object.keys(window.localStorage))).toEqual([]);
 
   const blocked = await page.evaluate(async () => {

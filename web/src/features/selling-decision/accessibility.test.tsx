@@ -5,11 +5,22 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { StatusBadge } from "../../components/StatusBadge";
+import { ReadyWorkspaceSwitcher } from "../../app/App";
+import { AppShell } from "../../app/AppShell";
 import { SellingDecisionWorkspace } from "./SellingDecisionWorkspace";
 
 afterEach(cleanup);
 
 describe("selling decision accessibility", () => {
+  it("keeps exactly one main landmark when the workspace is mounted in the application shell", () => {
+    render(
+      <AppShell workspace="decision" canMutateOwnerSettings={false} canMutateDecision={false} message={null} onWorkspaceChange={vi.fn()} onLogout={vi.fn()}>
+        <SellingDecisionWorkspace state={{ kind: "ready", model: { products: [], sellingCase: null, hsOffers: [], scenarioRequirements: [], recommendation: null, evidence: [], history: [] } }} canMutate={false} actions={{ execute: vi.fn() }} />
+      </AppShell>,
+    );
+    expect(screen.getAllByRole("main")).toHaveLength(1);
+  });
+
   it("uses labelled regions, live status and keyboard-reachable navigation", async () => {
     const user = userEvent.setup();
     render(<SellingDecisionWorkspace state={{ kind: "ready", model: { products: [], sellingCase: null, hsOffers: [], scenarioRequirements: [], recommendation: null, evidence: [], history: [] } }} canMutate actions={{ execute: vi.fn() }} />);
@@ -20,6 +31,23 @@ describe("selling decision accessibility", () => {
     expect(screen.getByRole("heading", { name: "홈쇼핑 제안" })).toBeInTheDocument();
     expect(screen.getByRole("table", { name: "홈쇼핑 제안 목록" })).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: "채널" })).toBeInTheDocument();
+  });
+
+  it("keeps all three primary destinations keyboard reachable with stable current-page state", async () => {
+    const user = userEvent.setup();
+    render(<ReadyWorkspaceSwitcher owner={<p>소유자 설정 화면</p>} decision={(surface) => <p>{surface === "workflow" ? "판매 판단 화면" : "근거 이력 화면"}</p>} />);
+    const owner = screen.getByRole("button", { name: "필요 정보" });
+    const workflow = screen.getByRole("button", { name: "판매 판단" });
+    const evidence = screen.getByRole("button", { name: "근거·이력" });
+    expect(owner).toHaveAttribute("aria-current", "page");
+    workflow.focus();
+    await user.keyboard("{Enter}");
+    expect(workflow).toHaveAttribute("aria-current", "page");
+    expect(screen.getByText("판매 판단 화면")).toBeVisible();
+    evidence.focus();
+    await user.keyboard("{Enter}");
+    expect(evidence).toHaveAttribute("aria-current", "page");
+    expect(screen.getByText("근거 이력 화면")).toBeVisible();
   });
 
   it("restores focus after a native confirmation dialog closes", () => {

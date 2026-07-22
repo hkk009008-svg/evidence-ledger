@@ -2,8 +2,25 @@ import { useState } from "react";
 
 import { formatNullableKrw, formatUtc } from "../../components/format";
 import { FieldError } from "../../components/FieldError";
+import { StatusBadge } from "../../components/StatusBadge";
 import { mapHsOfferDraft } from "./drafts";
+import { offerStateCopy } from "./selling-copy";
 import type { SellingWorkspaceActions, SellingWorkspaceModel } from "./SellingDecisionWorkspace";
+
+function present(value: string | null): value is string {
+  return value !== null && value.trim() !== "";
+}
+
+function validBookingWindow(start: string, end: string): boolean {
+  if (!present(start) || !present(end)) return false;
+  const startTime = Date.parse(start);
+  const endTime = Date.parse(end);
+  return Number.isFinite(startTime) && Number.isFinite(endTime) && endTime > startTime;
+}
+
+function hasRequiredPrice(model: string, rate: string | null, fixedFee: string | null): boolean {
+  return present(model) && (model === "정액" ? present(fixedFee) : present(rate));
+}
 
 export function HsOffersPage({ model, canMutate, actions }: { readonly model: SellingWorkspaceModel; readonly canMutate: boolean; readonly actions: SellingWorkspaceActions }) {
   const [channelId, setChannelId] = useState("");
@@ -42,9 +59,9 @@ export function HsOffersPage({ model, canMutate, actions }: { readonly model: Se
   }
 
   return (
-    <section aria-labelledby="hs-page-title">
-      <h2 id="hs-page-title">홈쇼핑 제안</h2>
-      <p>실제 제안받은 채널, 날짜, 시간, 가격과 조건만 기록합니다.</p>
+    <section aria-labelledby="hs-page-title" className="decision-page">
+      <header className="page-header"><div><p className="eyebrow">2단계</p><h2 id="hs-page-title">홈쇼핑 제안</h2><p>실제 제안받은 채널, 날짜, 시간, 가격과 조건만 기록합니다.</p></div></header>
+      <section className="panel" aria-label="홈쇼핑 제안 입력">
       <div className="form-grid">
         <label>채널<select required aria-invalid={selectedChannel === null} aria-describedby="hs-fields-error" value={channelId} disabled={!canMutate} onChange={(event) => setChannelId(event.currentTarget.value)}><option value="">채널 선택</option>{(model.channelOptions ?? []).map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
         <label>방송 시작 UTC<input required aria-invalid={start === ""} aria-describedby="hs-fields-error" value={start} disabled={!canMutate} placeholder="2030-01-01T10:00:00Z" onChange={(event) => setStart(event.currentTarget.value)} /></label>
@@ -65,10 +82,11 @@ export function HsOffersPage({ model, canMutate, actions }: { readonly model: Se
         <label>홈쇼핑 확인 사유<textarea required aria-invalid={confirmationReason === ""} aria-describedby="hs-fields-error" value={confirmationReason} disabled={!canMutate} onChange={(event) => setConfirmationReason(event.currentTarget.value)} /></label>
       </div>
       <FieldError id="hs-fields-error" message={incomplete ? "채널, 시간, 가격과 필수 조건, 확인 사유를 입력해 주세요" : null} />
-      <button type="button" disabled={!canMutate || caseId === null || incomplete} onClick={record}>홈쇼핑 제안 기록</button>
-      <table aria-label="홈쇼핑 제안 목록"><thead><tr><th scope="col">채널</th><th scope="col">시작</th><th scope="col">수수료</th><th scope="col">고정비</th><th scope="col">상태</th></tr></thead><tbody>
-        {model.hsOffers.map((offer) => <tr key={offer.hs_offer_revision_id}><td>{"#" + offer.channel_id}</td><td>{formatUtc(offer.proposed_start)}</td><td>{offer.commission_rate ?? "정보 없음"}</td><td>{formatNullableKrw(offer.fixed_fee)}</td><td>{offer.state}</td></tr>)}
-      </tbody></table>
+      <div className="action-row"><button type="button" disabled={!canMutate || caseId === null || incomplete} onClick={record}>홈쇼핑 제안 기록</button></div>
+      </section>
+      <section className="panel table-wrap" aria-label="확인된 홈쇼핑 제안"><h3>확인된 제안</h3><table aria-label="홈쇼핑 제안 목록"><thead><tr><th scope="col">채널</th><th scope="col">방송 시간</th><th scope="col">가격</th><th scope="col">상태</th><th scope="col">전체 조건</th></tr></thead><tbody>
+        {model.hsOffers.map((offer) => { const channelLabel = model.channelOptions?.find((item) => item.id === offer.channel_id)?.label; const windowComplete = validBookingWindow(offer.proposed_start, offer.proposed_end); const complete = offer.state === "confirmed" && present(channelLabel ?? null) && windowComplete && hasRequiredPrice(offer.commission_model, offer.commission_rate, offer.fixed_fee) && present(offer.quote_expiry) && offer.settlement_days !== null && present(offer.returns_terms) && present(offer.cancellation_terms) && present(offer.make_good_terms) && present(offer.inventory_terms) && present(offer.source_ref); return <tr key={offer.hs_offer_revision_id}><td data-label="채널">{channelLabel ?? "정보 필요"}</td><td data-label="방송 시간">{windowComplete ? `${formatUtc(offer.proposed_start)}~${formatUtc(offer.proposed_end)}` : "정보 필요"}</td><td data-label="가격">{hasRequiredPrice(offer.commission_model, offer.commission_rate, offer.fixed_fee) ? `${offer.commission_model} ${offer.commission_model === "정액" ? formatNullableKrw(offer.fixed_fee) : offer.commission_rate}${present(offer.fixed_fee) && offer.commission_model !== "정액" ? ` · 고정비 ${formatNullableKrw(offer.fixed_fee)}` : ""}` : "정보 필요"}</td><td data-label="상태"><StatusBadge tone={complete ? "positive" : "caution"}>{complete ? offerStateCopy("confirmed") : "정보 필요"}</StatusBadge></td><td data-label="전체 조건"><details><summary>전체 조건</summary>견적 만료 {offer.quote_expiry ?? "정보 없음"} · 정산 {offer.settlement_days === null ? "정보 없음" : `${offer.settlement_days}일`} · 반품 {offer.returns_terms ?? "정보 없음"} · 취소 {offer.cancellation_terms ?? "정보 없음"} · 보상 {offer.make_good_terms ?? "정보 없음"} · 재고 {offer.inventory_terms ?? "정보 없음"} · 출처 {offer.source_ref ?? "정보 없음"} · 서버 상태 {offerStateCopy(offer.state)}</details></td></tr>; })}
+      </tbody></table></section>
     </section>
   );
 }

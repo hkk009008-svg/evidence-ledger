@@ -54,9 +54,8 @@ export function ProductPage({ model, canMutate, actions }: { readonly model: Sel
   }
 
   return (
-    <section aria-labelledby="product-page-title">
-      <h2 id="product-page-title">상품</h2>
-      <p>먼저 판매할 기준 상품과 판매 구성을 확인합니다.</p>
+    <section aria-labelledby="product-page-title" className="decision-page panel">
+      <header className="page-header"><div><p className="eyebrow">1단계</p><h2 id="product-page-title">상품</h2><p>먼저 판매할 기준 상품과 판매 구성을 확인합니다.</p></div></header>
       <label>기존 판매 판단
         <select value={String(model.sellingCase?.selling_case_revision_id ?? "")} disabled={actions.busy === true} onChange={(event) => {
           const selected = model.sellingCases?.find((item) => String(item.selling_case_revision_id) === event.currentTarget.value);
@@ -89,7 +88,7 @@ export function ProductPage({ model, canMutate, actions }: { readonly model: Sel
       <label>출처 참조<input value={sourceRef} disabled={!canMutate} onChange={(event) => setSourceRef(event.currentTarget.value)} /></label>
       <label>소유자 확인 사유<textarea required aria-invalid={confirmationReason.trim() === ""} aria-describedby="product-fields-error" value={confirmationReason} disabled={!canMutate} onChange={(event) => setConfirmationReason(event.currentTarget.value)} /></label>
       <FieldError id="product-fields-error" message={incomplete ? "상품, 제목, 판매가, 원가, 수량, 확인 사유를 입력해 주세요" : null} />
-      <button type="button" disabled={!canMutate || incomplete} onClick={save}>상품 판매 구성 저장</button>
+      <div className="action-row"><button type="button" disabled={!canMutate || incomplete} onClick={save}>상품 판매 구성 저장</button></div>
     </section>
   );
 }

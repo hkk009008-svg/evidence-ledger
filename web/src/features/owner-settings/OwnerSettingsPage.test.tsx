@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -179,6 +179,35 @@ describe("Korean owner settings center", () => {
     expect(api.activateOwnerSettings).not.toHaveBeenCalled();
   });
 
+  it("focuses the failed unknown toggle after a partial save", async () => {
+    const first = incompleteView();
+    first.status.fields = first.status.fields.map((field, index): OwnerSettingField => index === 1
+      ? { code: field.code, state: "unanswered", value: null, required_for_activation: true }
+      : field);
+    first.draft.fields = first.status.fields;
+    const afterFirst = incompleteView();
+    afterFirst.status.fields = afterFirst.status.fields.map((field, index): OwnerSettingField => index === 0
+      ? { code: field.code, state: "value", value: canonicalDecimal("0.25"), required_for_activation: true }
+      : index === 1
+        ? { code: field.code, state: "unanswered", value: null, required_for_activation: true }
+        : field);
+    afterFirst.draft.fields = afterFirst.status.fields;
+    const api = controller(first);
+    vi.mocked(api.saveOwnerSetting).mockResolvedValueOnce(afterFirst).mockRejectedValueOnce(new Error("synthetic failure"));
+    const user = userEvent.setup();
+    render(<OwnerSettingsPage controller={api} canMutate />);
+
+    await user.type(await screen.findByRole("textbox", { name: "정률 수수료율" }), "0.25");
+    const unknownToggle = screen.getByRole("checkbox", {
+      name: "반특 수수료율 아직 모름",
+    });
+    await user.click(unknownToggle);
+    await user.click(screen.getByRole("button", { name: "초안 저장" }));
+
+    expect(api.saveOwnerSetting).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(unknownToggle).toHaveFocus());
+  });
+
   it("uses server readiness for review and requires explicit activation confirmation", async () => {
     const complete = incompleteView();
     const completeFields = decodedView().status.fields;
@@ -195,6 +224,12 @@ describe("Korean owner settings center", () => {
     await user.click(review);
     expect(api.reviewOwnerSettings).toHaveBeenCalledExactlyOnceWith("설정 검토");
     expect(await screen.findByRole("heading", { name: "활성화 전 검토" })).toBeInTheDocument();
+    const reviewPanel = screen.getByRole("region", { name: "활성화 전 검토" });
+    expect(within(reviewPanel).getByRole("heading", { name: "수수료율" })).toBeInTheDocument();
+    expect(within(reviewPanel).getByRole("heading", { name: "예산과 위험 한도" })).toBeInTheDocument();
+    expect(within(reviewPanel).getByRole("region", { name: "수수료율" })).toBeInTheDocument();
+    expect(within(reviewPanel).getByRole("region", { name: "예산과 위험 한도" })).toBeInTheDocument();
+    expect(reviewPanel.querySelectorAll("dl")).toHaveLength(2);
     expect(screen.getAllByText("정률 수수료율").length).toBeGreaterThan(0);
     expect(screen.getAllByText("0.1")).toHaveLength(5);
     expect(screen.getAllByText("선택 세트 예산").length).toBeGreaterThan(0);

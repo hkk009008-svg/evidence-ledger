@@ -13,13 +13,14 @@ afterEach(cleanup);
 const model: SellingWorkspaceModel = {
   products: [{ product_id: 11, name_ko: "합성 상품" }],
   sellingCase: { selling_case_id: 21, selling_case_revision_id: 22, product_id: 11, product_name_ko: "합성 상품", title: "합성 판매 판단", sale_price: "100000", unit_or_set_cost: "50000", available_units: 10, promotion_description: "합성 프로모션", other_constraints: "합성 제약", decision_deadline: "2030-01-01T00:00:00Z", source_ref: "합성 출처", confirmation_reason: "합성 확인", latest_link_set_id: 71, latest_scenario_set_id: 72, latest_evaluation_batch_id: 81 },
-  hsOffers: [{ hs_offer_id: 31, hs_offer_revision_id: 32, channel_id: 33, proposed_start: "2030-01-02T10:00:00Z", proposed_end: "2030-01-02T11:00:00Z", commission_model: "정률", commission_rate: "20", fixed_fee: "1000", state: "confirmed" }],
+  hsOffers: [{ hs_offer_id: 31, hs_offer_revision_id: 32, channel_id: 33, proposed_start: "2030-01-02T10:00:00Z", proposed_end: "2030-01-02T11:00:00Z", quote_expiry: "2030-01-01", commission_model: "정률", commission_rate: "20", fixed_fee: "1000", settlement_days: 30, returns_terms: "합성 반품 조건", cancellation_terms: "합성 취소 조건", make_good_terms: "합성 보상 조건", inventory_terms: "합성 재고 조건", source_ref: "synthetic://hs-offer", state: "confirmed" }],
   scenarioRequirements: [{ candidate_ref: "synthetic-ppl", hs_offer_revision_id: 32, ppl_offer_revision_id: 42, ppl_mode: "ppl", rules: [{ formula_rule_id: 91, metric_code: "sales", unit_code: "krw", input_allowed: true, blocked_reason_code: null }] }, { candidate_ref: "synthetic-no-ppl", hs_offer_revision_id: 32, ppl_offer_revision_id: null, ppl_mode: "no_ppl", rules: [{ formula_rule_id: 91, metric_code: "sales", unit_code: "krw", input_allowed: true, blocked_reason_code: null }] }],
   scenarioRequirementsComplete: true,
   recommendation: { evaluation_batch_id: 81, selling_case_id: 21, selling_case_revision_id: 22, formula_version_id: 91, risk_policy_id: 92, policy_activation_id: 93, decision_cutoff_at: "2030-01-01T00:00:00Z", snapshot_at: "2030-01-01T00:00:01Z", snapshot_sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", snapshot_hash_contract: "pg-jsonb-text-v1", stale: false, winner: { package_evaluation_id: 101, rank: 1, hs_offer_revision_id: 32, ppl_offer_revision_id: null, ppl_mode: "no_ppl", manual_policy_action: "BUY" }, items: [{ package_evaluation_id: 101, rank: 1, hs_offer_revision_id: 32, ppl_offer_revision_id: null, ppl_mode: "no_ppl", hs_channel_id: 33, hs_start: "2030-01-02T10:00:00Z", hs_end: "2030-01-02T11:00:00Z", ppl_channel_id: null, ppl_program_id: null, ppl_start: null, ppl_end: null, ppl_timing_hours: null, hs_commission_amount: "200", hs_fixed_fee: "1000", ppl_all_in_cost: "0", manual_policy_action: "BUY", total_committed_cost: "1000", downside_contribution: "2200", base_contribution: "2500", upside_contribution: "2800", downside_profit: "1200", base_profit: "1500", upside_profit: "1800", required_contribution_to_break_even: "1000", scenario_based_quote_ceiling: "2000", reason_codes: ["no_ppl_baseline"], missing_fields: [], evidence_grade: "owner_confirmed", tie_break: { action_precedence: 1, base_profit: "1500", downside_profit: "1200", total_committed_cost: "1000", hs_start: "2030-01-02T10:00:00Z", hs_offer_revision_id: 32, ppl_offer_revision_id_or_zero: 0 } }, { package_evaluation_id: 102, rank: 2, hs_offer_revision_id: 32, ppl_offer_revision_id: 42, ppl_mode: "ppl", hs_channel_id: 33, hs_start: "2030-01-02T10:00:00Z", hs_end: "2030-01-02T11:00:00Z", ppl_channel_id: 51, ppl_program_id: 61, ppl_start: "2030-01-01T10:00:00Z", ppl_end: "2030-01-01T10:01:00Z", ppl_timing_hours: "24", hs_commission_amount: "200", hs_fixed_fee: "1000", ppl_all_in_cost: "5000", manual_policy_action: "TEST", total_committed_cost: "6000", downside_contribution: "6900", base_contribution: "7400", upside_contribution: "8000", downside_profit: "900", base_profit: "1400", upside_profit: "2000", required_contribution_to_break_even: "1100", scenario_based_quote_ceiling: "1900", reason_codes: [], missing_fields: [], evidence_grade: "verified_source", tie_break: { action_precedence: 3, base_profit: "1400", downside_profit: "900", total_committed_cost: "6000", hs_start: "2030-01-02T10:00:00Z", hs_offer_revision_id: 32, ppl_offer_revision_id_or_zero: 42 } }] },
   evidence: [{ evaluation_batch_id: 81, package_evaluation_id: 101, section: "ranking", snapshot_at: "2030-01-01T00:00:01Z", evidence_item_id: 111, fact_key: "synthetic.fact", display_value: "합성 근거", entity_kind: "selling_case", entity_id: 21, revision_id: 22, source_ref: "합성 출처", evidence_id: 211, disposition: "included", reason_code: null, cutoff_at: "2030-01-01T00:00:00Z", evidence_grade: "owner_confirmed" }],
   history: [{ history_key: "evaluation:121:81:82:80", history_item_id: 121, kind: "evaluation", entity_id: 81, revision_id: 82, supersedes_revision_id: 80, state: "sealed", reason: "합성 봉인", actor_id: "11111111-1111-4111-8111-111111111111", recorded_at: "2030-01-01T00:00:00Z" }],
   channelOptions: [{ id: 33, label: "합성 홈쇼핑 채널" }],
+  programOptions: [{ id: 61, label: "합성 PPL 프로그램" }],
   pplDraftContext: { choiceSets: [{ choiceSetId: 41, choiceSetRevisionId: 43, vendorName: "합성 공급사" }, { choiceSetId: 44, choiceSetRevisionId: 45, vendorName: "두 번째 합성 공급사" }], channelOptions: [{ id: 51, label: "합성 PPL 채널" }] },
   formulaVersionId: 91,
 };
@@ -70,15 +71,225 @@ describe("SellingDecisionWorkspace", () => {
     expect(screen.getAllByRole("navigation")[0]).toHaveTextContent("1. 상품");
     await user.click(screen.getByRole("button", { name: "4. 추천" }));
     expect(screen.getByRole("heading", { name: "서버 봉인 추천" })).toBeInTheDocument();
-    expect(screen.getByLabelText("서버 우승 후보")).toHaveTextContent("홈쇼핑 #32 · PPL 없음 · BUY");
+    const technicalWinner = screen.getByLabelText("서버 우승 후보");
+    expect(technicalWinner).toHaveTextContent("홈쇼핑 #32 · PPL 없음 · 진행 권고");
+    expect(technicalWinner).not.toBeVisible();
     const rows = screen.getAllByRole("row");
     expect(rows[1]).toHaveTextContent("1");
     expect(rows[1]).toHaveTextContent("PPL 없음");
     expect(rows[2]).toHaveTextContent("2");
     expect(screen.getByRole("region", { name: "계산 결과" })).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "증거" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "불확실성" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "소유자 결정" })).toBeInTheDocument();
+  });
+
+  it("switches between workflow and evidence without reloading or losing the selected case draft", async () => {
+    const actions = { execute: vi.fn() };
+    const user = userEvent.setup();
+    const view = render(<SellingDecisionWorkspace surface="workflow" state={{ kind: "ready", model }} canMutate actions={actions} />);
+    expect(screen.queryByRole("region", { name: "증거" })).not.toBeInTheDocument();
+    await user.clear(screen.getByLabelText("판단 제목"));
+    await user.type(screen.getByLabelText("판단 제목"), "화면 전환 중인 판단");
+
+    view.rerender(<SellingDecisionWorkspace surface="evidence" state={{ kind: "ready", model }} canMutate actions={actions} />);
+    expect(screen.getByRole("region", { name: "증거" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "변경 이력" })).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "판매 판단 단계" })).not.toBeInTheDocument();
+
+    view.rerender(<SellingDecisionWorkspace surface="workflow" state={{ kind: "ready", model }} canMutate actions={actions} />);
+    expect(screen.getByLabelText("판단 제목")).toHaveValue("화면 전환 중인 판단");
+  });
+
+  it("contains owner-entered history reasons inside technical disclosure", async () => {
+    const privateReason = "비공개-수치-777777";
+    const user = userEvent.setup();
+    render(<SellingDecisionWorkspace surface="evidence" state={{ kind: "ready", model: { ...model, history: [{ ...model.history[0]!, reason: privateReason }] } }} canMutate={false} actions={{ execute: vi.fn() }} />);
+    const historyItem = within(screen.getByRole("region", { name: "변경 이력" })).getByRole("listitem");
+    expect(within(historyItem).getByText("사유 기록됨")).toBeVisible();
+    const privateReasonText = within(historyItem).getByText(privateReason);
+    expect(privateReasonText).not.toBeVisible();
+    await user.click(within(historyItem).getByText("기술 정보"));
+    expect(privateReasonText).toBeVisible();
+  });
+
+  it("leads a complete sealed winner with a resolved Korean home-shopping answer", async () => {
+    const user = userEvent.setup();
+    render(<SellingDecisionWorkspace surface="workflow" state={{ kind: "ready", model }} canMutate={false} actions={{ execute: vi.fn() }} />);
+    await user.click(screen.getByRole("button", { name: "4. 추천" }));
+    const answer = screen.getByRole("region", { name: "추천 요약" });
+    expect(answer).toHaveTextContent("추천: 합성 홈쇼핑 채널");
+    expect(answer).toHaveTextContent("2030년 1월 2일 오후 7:00~2030년 1월 2일 오후 8:00");
+    expect(answer).toHaveTextContent("PPL 없음");
+    expect(answer).toHaveTextContent("진행 권고");
+    expect(answer).toHaveTextContent("정률 20 · 고정비 ₩1,000");
+    expect(answer).toHaveTextContent("하방 이익 ₩1,200 · 기준 이익 ₩1,500 · 총 약정 비용 ₩1,000");
+    expect(answer).toHaveTextContent("정산 30일");
+  });
+
+  it("leads a complete PPL winner with both complete booking windows", async () => {
+    const user = userEvent.setup();
+    const pplItem = model.recommendation!.items[1]!;
+    const pplRecommendation = {
+      ...model.recommendation!,
+      winner: {
+        package_evaluation_id: pplItem.package_evaluation_id,
+        rank: pplItem.rank,
+        hs_offer_revision_id: pplItem.hs_offer_revision_id,
+        ppl_offer_revision_id: pplItem.ppl_offer_revision_id,
+        ppl_mode: pplItem.ppl_mode,
+        manual_policy_action: "TEST" as const,
+      },
+    };
+    render(<SellingDecisionWorkspace surface="workflow" state={{ kind: "ready", model: { ...model, recommendation: pplRecommendation } }} canMutate={false} actions={{ execute: vi.fn() }} />);
+    await user.click(screen.getByRole("button", { name: "4. 추천" }));
+    const answer = screen.getByRole("region", { name: "추천 요약" });
+    expect(answer).toHaveTextContent("2030년 1월 2일 오후 7:00~2030년 1월 2일 오후 8:00 홈쇼핑");
+    expect(answer).toHaveTextContent("PPL 합성 PPL 프로그램 · 합성 PPL 채널 · 2030년 1월 1일 오후 7:00~2030년 1월 1일 오후 7:01");
+  });
+
+  it("leads an unsealed recommendation page with a neutral information-needed answer", async () => {
+    const user = userEvent.setup();
+    render(<SellingDecisionWorkspace surface="workflow" state={{ kind: "ready", model: { ...model, recommendation: null } }} canMutate={false} actions={{ execute: vi.fn() }} />);
+    await user.click(screen.getByRole("button", { name: "4. 추천" }));
+    const answer = screen.getByRole("region", { name: "추천 요약" });
+    const scenario = screen.getByRole("region", { name: "시나리오 입력" });
+    expect(answer).toHaveTextContent("추천을 완성할 정보가 없습니다");
+    expect(answer.compareDocumentPosition(scenario) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+  });
+
+  it("fails closed when a sealed winner cannot resolve a complete confirmed offer", async () => {
+    const user = userEvent.setup();
+    const incompleteOffer = { ...model.hsOffers[0]!, quote_expiry: null };
+    render(<SellingDecisionWorkspace surface="workflow" state={{ kind: "ready", model: { ...model, hsOffers: [incompleteOffer] } }} canMutate actions={{ execute: vi.fn() }} />);
+    await user.click(screen.getByRole("button", { name: "4. 추천" }));
+    expect(screen.getByRole("region", { name: "추천 요약" })).toHaveTextContent("추천을 완성할 정보가 없습니다");
+    expect(screen.queryByRole("button", { name: "선택 의향 확인" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "공동 평가 봉인" })).toBeInTheDocument();
+  });
+
+  it.each([
+    ["blank start", { proposed_start: "   " }, {}],
+    ["blank end", { proposed_end: "" }, {}],
+    ["blank commission model", { commission_model: " " }, {}],
+    ["missing rate for a rate offer", { commission_rate: null }, {}],
+    ["missing fixed fee for a fixed offer", { commission_model: "정액", commission_rate: null, fixed_fee: null }, {}],
+    ["missing downside profit", {}, { downside_profit: null }],
+    ["missing base profit", {}, { base_profit: null }],
+    ["missing total cost", {}, { total_committed_cost: null }],
+    ["missing HS commission economics", {}, { hs_commission_amount: null }],
+    ["missing no-PPL economics", {}, { ppl_all_in_cost: null }],
+  ])("keeps the recommendation neutral for incomplete booking economics: %s", async (_label, offerPatch, itemPatch) => {
+    const user = userEvent.setup();
+    const recommendation = {
+      ...model.recommendation!,
+      items: model.recommendation!.items.map((item, index) => index === 0 ? { ...item, ...itemPatch } : item),
+    };
+    render(<SellingDecisionWorkspace surface="workflow" state={{ kind: "ready", model: { ...model, hsOffers: [{ ...model.hsOffers[0]!, ...offerPatch }], recommendation } }} canMutate actions={{ execute: vi.fn() }} />);
+    await user.click(screen.getByRole("button", { name: "4. 추천" }));
+    expect(screen.getByRole("region", { name: "추천 요약" })).toHaveTextContent("추천을 완성할 정보가 없습니다");
+    expect(screen.queryByRole("button", { name: "선택 의향 확인" })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["no-PPL winner carrying a PPL revision", 0, { ppl_offer_revision_id: 42 }, { ppl_offer_revision_id: 42 }],
+    ["no-PPL winner carrying PPL identity fields", 0, { ppl_program_id: 61, ppl_channel_id: 51, ppl_start: "2030-01-01T10:00:00Z", ppl_end: "2030-01-01T10:01:00Z" }, {}],
+    ["PPL winner missing its offer revision", 1, { ppl_offer_revision_id: null }, { ppl_offer_revision_id: null }],
+  ])("keeps inconsistent winner identity neutral: %s", async (_label, itemIndex, itemPatch, winnerPatch) => {
+    const user = userEvent.setup();
+    const selected = { ...model.recommendation!.items[itemIndex]!, ...itemPatch };
+    const recommendation = {
+      ...model.recommendation!,
+      winner: {
+        package_evaluation_id: selected.package_evaluation_id,
+        rank: selected.rank,
+        hs_offer_revision_id: selected.hs_offer_revision_id,
+        ppl_offer_revision_id: selected.ppl_offer_revision_id,
+        ppl_mode: selected.ppl_mode,
+        manual_policy_action: selected.manual_policy_action === "TEST" ? "TEST" as const : "BUY" as const,
+        ...winnerPatch,
+      },
+      items: model.recommendation!.items.map((item, index) => index === itemIndex ? selected : item),
+    };
+    render(<SellingDecisionWorkspace surface="workflow" state={{ kind: "ready", model: { ...model, recommendation } }} canMutate actions={{ execute: vi.fn() }} />);
+    await user.click(screen.getByRole("button", { name: "4. 추천" }));
+    expect(screen.getByRole("region", { name: "추천 요약" })).toHaveTextContent("추천을 완성할 정보가 없습니다");
+    expect(screen.queryByRole("button", { name: "선택 의향 확인" })).not.toBeInTheDocument();
+  });
+
+  it("does not mark a confirmed home-shopping card complete when a required term is blank", async () => {
+    const user = userEvent.setup();
+    const blankTermsOffer = { ...model.hsOffers[0]!, returns_terms: "   " };
+    render(<SellingDecisionWorkspace surface="workflow" state={{ kind: "ready", model: { ...model, hsOffers: [blankTermsOffer] } }} canMutate={false} actions={{ execute: vi.fn() }} />);
+    await user.click(screen.getByRole("button", { name: "2. 홈쇼핑 제안" }));
+    const table = screen.getByRole("table", { name: "홈쇼핑 제안 목록" });
+    const statusCell = within(table).getByText("정보 필요").closest("td");
+    expect(statusCell).not.toBeNull();
+    expect(within(statusCell!).queryByText("조건 확인됨")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["blank start", { proposed_start: " " }],
+    ["blank end", { proposed_end: "" }],
+    ["blank commission model", { commission_model: " " }],
+    ["missing rate", { commission_rate: null }],
+    ["missing fixed fee", { commission_model: "정액", commission_rate: null, fixed_fee: null }],
+  ])("does not mark incomplete home-shopping economics complete: %s", async (_label, offerPatch) => {
+    const user = userEvent.setup();
+    render(<SellingDecisionWorkspace surface="workflow" state={{ kind: "ready", model: { ...model, hsOffers: [{ ...model.hsOffers[0]!, ...offerPatch }] } }} canMutate={false} actions={{ execute: vi.fn() }} />);
+    await user.click(screen.getByRole("button", { name: "2. 홈쇼핑 제안" }));
+    const statusCell = screen.getByRole("table", { name: "홈쇼핑 제안 목록" }).querySelector<HTMLElement>('td[data-label="상태"]');
+    expect(statusCell).not.toBeNull();
+    expect(within(statusCell!).getByText("정보 필요")).toBeVisible();
+    expect(within(statusCell!).queryByText("조건 확인됨")).not.toBeInTheDocument();
+  });
+
+  it("renders a blank home-shopping window as information needed on the PPL page", async () => {
+    const user = userEvent.setup();
+    render(<SellingDecisionWorkspace surface="workflow" state={{ kind: "ready", model: { ...model, hsOffers: [{ ...model.hsOffers[0]!, proposed_start: " " }] } }} canMutate={false} actions={{ execute: vi.fn() }} />);
+    await user.click(screen.getByRole("button", { name: "3. PPL 선택지" }));
+    expect(screen.getByRole("heading", { name: "합성 홈쇼핑 채널 · 시간 정보 필요" })).toBeVisible();
+    expect(screen.getByLabelText("연결할 홈쇼핑 제안")).toHaveTextContent("합성 홈쇼핑 채널 · 시간 정보 필요");
+  });
+
+  it("keeps raw selling identifiers inside technical disclosures", async () => {
+    const user = userEvent.setup();
+    render(<SellingDecisionWorkspace surface="workflow" state={{ kind: "ready", model }} canMutate={false} actions={{ execute: vi.fn() }} />);
+    await user.click(screen.getByRole("button", { name: "3. PPL 선택지" }));
+    const pplPage = screen.getByRole("region", { name: "PPL 선택지" });
+    expect(within(pplPage).getByRole("heading", { name: /합성 홈쇼핑 채널/ })).toBeVisible();
+    expect(within(pplPage).getByLabelText("연결할 홈쇼핑 제안")).not.toHaveTextContent("#32");
+    expect(within(pplPage).getByText("서버 확인 PPL 후보 있음")).toBeVisible();
+    const pplTechnical = within(pplPage).getByText("후보 기술 정보").closest("details");
+    expect(pplTechnical).not.toBeNull();
+    expect(pplTechnical).toHaveTextContent("홈쇼핑 제안 #32");
+    expect(pplTechnical).toHaveTextContent("PPL 제안 #42");
+
+    await user.click(screen.getByRole("button", { name: "4. 추천" }));
+    const ranking = screen.getByRole("table", { name: "서버 순위" });
+    expect(ranking).not.toHaveTextContent("#32");
+    expect(ranking).toHaveTextContent("합성 홈쇼핑 채널");
+
+    const view = screen.getByRole("region", { name: "서버 봉인 추천" });
+    const recommendationTechnical = within(view).getByText("기술 정보").closest("details");
+    expect(recommendationTechnical).not.toBeNull();
+    expect(recommendationTechnical).not.toHaveAttribute("open");
+    const recommendationRawIds = within(recommendationTechnical!).getAllByText(/홈쇼핑 제안 #32/);
+    expect(recommendationRawIds).not.toHaveLength(0);
+    recommendationRawIds.forEach((rawId) => expect(rawId).not.toBeVisible());
+  });
+
+  it("keeps raw scenario identities inside technical disclosures", async () => {
+    const user = userEvent.setup();
+    render(<SellingDecisionWorkspace surface="workflow" state={{ kind: "ready", model: { ...model, recommendation: null } }} canMutate={false} actions={{ execute: vi.fn() }} />);
+    await user.click(screen.getByRole("button", { name: "4. 추천" }));
+    const scenario = screen.getByRole("region", { name: "시나리오 입력" });
+    expect(within(scenario).getByRole("group", { name: /시나리오 1 · 합성 홈쇼핑 채널.*PPL 포함.*매출/ })).toBeVisible();
+    expect(within(scenario).getByRole("textbox", { name: /시나리오 1.*하방 값/ })).toBeVisible();
+    expect(within(scenario).queryByRole("textbox", { name: /synthetic-ppl|91|sales/ })).not.toBeInTheDocument();
+    const technical = within(scenario).getAllByText("시나리오 기술 정보")[0]!.closest("details");
+    expect(technical).not.toBeNull();
+    expect(technical).not.toHaveAttribute("open");
+    expect(within(technical!).getByText(/후보 synthetic-ppl · 수식 규칙 #91 · 지표 sales/)).not.toBeVisible();
   });
 
   it("rebinds every product form field to the exactly selected selling-case revision", async () => {
@@ -104,16 +315,23 @@ describe("SellingDecisionWorkspace", () => {
 
   it("renders complete sealed recommendation and evidence identities", async () => {
     const user = userEvent.setup();
-    render(<SellingDecisionWorkspace state={{ kind: "ready", model }} canMutate={false} actions={{ execute: vi.fn() }} />);
+    const view = render(<SellingDecisionWorkspace surface="workflow" state={{ kind: "ready", model }} canMutate={false} actions={{ execute: vi.fn() }} />);
     await user.click(screen.getByRole("button", { name: "4. 추천" }));
     expect(screen.getByLabelText("봉인 메타데이터")).toHaveTextContent("평가 배치 #81");
     expect(screen.getByLabelText("봉인 메타데이터")).toHaveTextContent("정책 활성화 #93");
     expect(screen.getByLabelText("평가 #102 전체 결과")).toHaveTextContent("PPL 프로그램 #61");
     expect(screen.getByLabelText("평가 #102 전체 결과")).toHaveTextContent("기준 기여 ₩7,400");
     expect(screen.getByLabelText("평가 #102 전체 결과")).toHaveTextContent("동률 기준 행동 순서 3");
-    expect(screen.getByLabelText("증거 #111 전체 정보")).toHaveTextContent("평가 배치 #81");
-    expect(screen.getByLabelText("증거 #111 전체 정보")).toHaveTextContent("selling_case #21 · 리비전 #22");
-    expect(screen.getByLabelText("증거 #111 전체 정보")).toHaveTextContent("합성 출처");
+    view.rerender(<SellingDecisionWorkspace surface="evidence" state={{ kind: "ready", model }} canMutate={false} actions={{ execute: vi.fn() }} />);
+    const evidenceItem = screen.getByRole("listitem", { name: "소유자 확인 증거" });
+    expect(evidenceItem.getAttribute("aria-label")).not.toContain("111");
+    const evidenceTechnical = within(evidenceItem).getByText("기술 정보").closest("details");
+    expect(evidenceTechnical).not.toBeNull();
+    expect(evidenceTechnical).not.toHaveAttribute("open");
+    expect(within(evidenceTechnical!).getByText(/증거 항목 #111/)).not.toBeVisible();
+    expect(evidenceItem).toHaveTextContent("평가 배치 #81");
+    expect(evidenceItem).toHaveTextContent("selling_case #21 · 리비전 #22");
+    expect(evidenceItem).toHaveTextContent("합성 출처");
   });
 
   it("routes sealing through the package command and shows no optimistic winner", async () => {
@@ -198,7 +416,13 @@ describe("SellingDecisionWorkspace", () => {
     expect(pplMapper("11111111-1111-4111-8111-111111111111").body.choice_set_id).toBe(44);
     expect(pplMapper("11111111-1111-4111-8111-111111111111").body).toEqual(expect.objectContaining({ quote_expiry: "2030-01-01", source_ref: "합성 PPL 견적", deliverables: [expect.objectContaining({ placement_mode: "prerecorded", integration_level: "mention" })], constraint_facts: [expect.objectContaining({ value: "pass", confirmation_reason: "합성 운영 확인" })] }));
     expect(execute).not.toHaveBeenCalledWith("record_selling_package_candidate_links", expect.any(Function));
-    expect(await screen.findByText(/PPL 접수 #402/)).toHaveTextContent("합성 프로그램");
+    const firstReceiptText = await screen.findByText(/PPL 접수 #402/);
+    expect(firstReceiptText).not.toBeVisible();
+    const firstReceiptDetails = firstReceiptText.closest("details");
+    expect(firstReceiptDetails).not.toBeNull();
+    const firstReceiptItem = firstReceiptDetails!.closest("li");
+    expect(firstReceiptItem).not.toBeNull();
+    expect(within(firstReceiptItem!).getByText("두 번째 합성 공급사 · 합성 프로그램")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "PPL 제안 기록" }));
     expect(await screen.findByText(/PPL 접수 #403/)).toHaveTextContent("합성 PPL 견적");
     await user.type(screen.getByLabelText("후보 세트 확인 사유"), "합성 전체 후보 확인");
@@ -351,12 +575,12 @@ describe("SellingDecisionWorkspace", () => {
     await screen.findByText("합성 상품");
     expect(selectSellingCase).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "2. 홈쇼핑 제안" }));
-    expect(screen.getByRole("table", { name: "홈쇼핑 제안 목록" })).not.toHaveTextContent("#33");
+    expect(screen.getByRole("table", { name: "홈쇼핑 제안 목록" })).not.toHaveTextContent("2030-01-02 10:00:00 UTC");
     await user.click(screen.getByRole("button", { name: "1. 상품" }));
     await user.selectOptions(screen.getByLabelText("기존 판매 판단"), "22");
     expect(selectSellingCase).toHaveBeenCalledWith(21, 22);
     await user.click(screen.getByRole("button", { name: "2. 홈쇼핑 제안" }));
-    expect(await screen.findByRole("table", { name: "홈쇼핑 제안 목록" })).toHaveTextContent("#33");
+    expect(await screen.findByRole("table", { name: "홈쇼핑 제안 목록" })).toHaveTextContent("2030-01-02 10:00:00 UTC");
   });
 
   it("updates the controller case inventory before selecting a case from a stable continuation page", async () => {
@@ -476,12 +700,11 @@ describe("SellingDecisionWorkspace", () => {
     const user = userEvent.setup();
     render(<SellingDecisionWorkspace state={{ kind: "ready", model: { ...model, recommendation: null } }} canMutate actions={{ execute }} />);
     await user.click(screen.getByRole("button", { name: "4. 추천" }));
-    for (const requirement of model.scenarioRequirements) {
-      const rule = requirement.rules[0]!;
-      const key = `${requirement.candidate_ref}-${rule.formula_rule_id}`;
-      await user.type(screen.getByLabelText(`${key} 하방 값`), "10");
-      await user.type(screen.getByLabelText(`${key} 기준 값`), "20");
-      await user.type(screen.getByLabelText(`${key} 상방 값`), "30");
+    for (const [index] of model.scenarioRequirements.entries()) {
+      const group = screen.getByRole("group", { name: new RegExp(`시나리오 ${index + 1} ·`) });
+      await user.type(within(group).getByRole("textbox", { name: /하방 값/ }), "10");
+      await user.type(within(group).getByRole("textbox", { name: /기준 값/ }), "20");
+      await user.type(within(group).getByRole("textbox", { name: /상방 값/ }), "30");
     }
     await user.type(screen.getByLabelText("시나리오 출처 참조"), "합성 시나리오 출처");
     await user.type(screen.getByLabelText("시나리오 가정 근거"), "합성 가정 근거");
@@ -497,12 +720,11 @@ describe("SellingDecisionWorkspace", () => {
     const user = userEvent.setup();
     render(<SellingDecisionWorkspace state={{ kind: "ready", model: { ...model, scenarioRequirementsComplete: false, recommendation: null } }} canMutate actions={{ execute }} />);
     await user.click(screen.getByRole("button", { name: "4. 추천" }));
-    for (const requirement of model.scenarioRequirements) {
-      const rule = requirement.rules[0]!;
-      const key = `${requirement.candidate_ref}-${rule.formula_rule_id}`;
-      await user.type(screen.getByLabelText(`${key} 하방 값`), "10");
-      await user.type(screen.getByLabelText(`${key} 기준 값`), "20");
-      await user.type(screen.getByLabelText(`${key} 상방 값`), "30");
+    for (const [index] of model.scenarioRequirements.entries()) {
+      const group = screen.getByRole("group", { name: new RegExp(`시나리오 ${index + 1} ·`) });
+      await user.type(within(group).getByRole("textbox", { name: /하방 값/ }), "10");
+      await user.type(within(group).getByRole("textbox", { name: /기준 값/ }), "20");
+      await user.type(within(group).getByRole("textbox", { name: /상방 값/ }), "30");
     }
     await user.type(screen.getByLabelText("시나리오 출처 참조"), "합성 시나리오 출처");
     await user.type(screen.getByLabelText("시나리오 가정 근거"), "합성 가정 근거");
@@ -837,10 +1059,8 @@ describe("SellingDecisionWorkspace", () => {
     const page = (items: readonly unknown[], extra: Record<string, unknown> = {}) => ({ schema_version: 1, data: { snapshot_at: "2030-01-01T00:00:00Z", items, next_cursor: null, ...extra }, warnings: [] });
     const historyItem = (kind: string, entityId: number) => ({ history_item_id: 1, kind, entity_id: entityId, revision_id: entityId + 1, supersedes_revision_id: entityId - 1, state: "sealed", reason: "합성 이력", actor_id: "11111111-1111-4111-8111-111111111111", recorded_at: "2030-01-01T00:00:00Z" });
     const sources = { selectedSellingCaseId: 21, selectedSellingCaseRevisionId: 22, products: page(model.products), channels: page([]), vendors: page([]), programs: page([]), choiceSets: page([]), cases: page([model.sellingCase]), hsOffers: page(model.hsOffers), scenarioRequirements: page([], { formula_version_id: 91 }), recommendation: { schema_version: 1, data: { ...model.recommendation!, next_cursor: null }, warnings: [] }, evidence: [], history: [page([historyItem("selling_case", 21)]), page([historyItem("hs_offer", 31)])] };
-    render(<DecisionWorkspaceCenter controller={{ loadSellingWorkspaceSources: vi.fn().mockResolvedValue(sources), loadSellingWorkspacePage: vi.fn(), executeSellingCommand: vi.fn() }} canMutate={false} />);
-    const user = userEvent.setup();
+    render(<DecisionWorkspaceCenter surface="evidence" controller={{ loadSellingWorkspaceSources: vi.fn().mockResolvedValue(sources), loadSellingWorkspacePage: vi.fn(), executeSellingCommand: vi.fn() }} canMutate={false} />);
     await screen.findByDisplayValue("합성 판매 판단");
-    await user.click(screen.getByRole("button", { name: "4. 추천" }));
     const history = screen.getByRole("region", { name: "변경 이력" });
     expect(within(history).getAllByRole("listitem")).toHaveLength(2);
     expect(history).toHaveTextContent("selling_case #21 · 리비전 #22 · 이전 #20");

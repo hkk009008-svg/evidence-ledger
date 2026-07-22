@@ -6,6 +6,7 @@ import { editorFromView, markOwnerSettingSaveError, reconcileSavedField, type Ow
 import { OwnerSettingsPage, type OwnerSettingsPageState } from "../features/owner-settings/OwnerSettingsPage";
 import { RecoveryPanel } from "../features/recovery/RecoveryPanel";
 import { SellingDecisionWorkspace, type NamedOption, type ProductItem, type SellingWorkspaceModel, type SellingWorkspaceState } from "../features/selling-decision/SellingDecisionWorkspace";
+import type { EvidenceGrade, HistoryKind, OfferState } from "../features/selling-decision/selling-copy";
 import { appendPage, beginPageLoad, createPagedState } from "../features/selling-decision/pagination";
 import { AppShell, StandaloneShell, type PrimaryWorkspace } from "./AppShell";
 import { useAppController } from "./AppContext";
@@ -53,6 +54,11 @@ function requiredNumeric(value: unknown): number { if (typeof value !== "number"
 function nullableNumeric(value: unknown): number | null { if (value !== null && typeof value !== "number") throw new Error("판매 판단 응답을 표시할 수 없습니다"); return value; }
 function requiredString(value: unknown): string { if (typeof value !== "string") throw new Error("판매 판단 응답을 표시할 수 없습니다"); return value; }
 function nullableString(value: unknown): string | null { if (value !== null && typeof value !== "string") throw new Error("판매 판단 응답을 표시할 수 없습니다"); return value; }
+function requiredOneOf<const Values extends readonly string[]>(value: unknown, values: Values): Values[number] {
+  const candidate = requiredString(value);
+  if (!values.includes(candidate)) throw new Error("판매 판단 응답을 표시할 수 없습니다");
+  return candidate as Values[number];
+}
 
 const evidenceSurfaces = ["evidence_input_bindings", "evidence_hs_terms", "evidence_ppl_terms", "evidence_constraints", "evidence_scenarios", "evidence_historical_shadow", "evidence_calculation", "evidence_ranking"] as const;
 const historySurfaces = ["history_selling_case", "history_hs_offer", "history_candidate_links", "history_scenario", "history_evaluation", "history_owner_decision"] as const;
@@ -127,6 +133,9 @@ function workspaceModel(value: Awaited<ReturnType<SellingWorkspaceController["lo
   const channelOptions: NamedOption[] = recordsOf(value.channels).map((item) => {
     return { id: requiredNumeric(item.id), label: requiredString(item.label_ko) };
   });
+  const programOptions: NamedOption[] = recordsOf(value.programs).map((item) => {
+    return { id: requiredNumeric(item.id), label: requiredString(item.label_ko) };
+  });
   const sellingCases = recordsOf(value.cases).map((caseItem) => ({
     selling_case_id: requiredNumeric(caseItem.selling_case_id), selling_case_revision_id: requiredNumeric(caseItem.selling_case_revision_id),
     product_id: requiredNumeric(caseItem.product_id), product_name_ko: requiredString(caseItem.product_name_ko), title: requiredString(caseItem.title),
@@ -138,8 +147,10 @@ function workspaceModel(value: Awaited<ReturnType<SellingWorkspaceController["lo
   const sellingCase = sellingCases.find((item) => item.selling_case_id === value.selectedSellingCaseId && item.selling_case_revision_id === value.selectedSellingCaseRevisionId) ?? null;
   const hsOffers = value.hsOffers === null ? [] : recordsOf(value.hsOffers).map((item) => ({
     hs_offer_id: requiredNumeric(item.hs_offer_id), hs_offer_revision_id: requiredNumeric(item.hs_offer_revision_id), channel_id: requiredNumeric(item.channel_id),
-    proposed_start: requiredString(item.proposed_start), proposed_end: requiredString(item.proposed_end), commission_model: requiredString(item.commission_model),
-    commission_rate: nullableString(item.commission_rate), fixed_fee: nullableString(item.fixed_fee), state: requiredString(item.state),
+    proposed_start: requiredString(item.proposed_start), proposed_end: requiredString(item.proposed_end), quote_expiry: nullableString(item.quote_expiry), commission_model: requiredString(item.commission_model),
+    commission_rate: nullableString(item.commission_rate), fixed_fee: nullableString(item.fixed_fee), settlement_days: nullableNumeric(item.settlement_days),
+    returns_terms: nullableString(item.returns_terms), cancellation_terms: nullableString(item.cancellation_terms), make_good_terms: nullableString(item.make_good_terms), inventory_terms: nullableString(item.inventory_terms),
+    source_ref: nullableString(item.source_ref), state: requiredOneOf(item.state, ["draft", "confirmed", "withdrawn", "expired"] as const) satisfies OfferState,
   }));
   const scenarioData = value.scenarioRequirements === null ? null : dataOf(value.scenarioRequirements);
   const scenarioRequirements = scenarioData === null ? [] : recordsOf(value.scenarioRequirements).map((item) => {
@@ -165,7 +176,7 @@ function workspaceModel(value: Awaited<ReturnType<SellingWorkspaceController["lo
       return { package_evaluation_id: requiredNumeric(item.package_evaluation_id), rank: requiredNumeric(item.rank), hs_offer_revision_id: requiredNumeric(item.hs_offer_revision_id), ppl_offer_revision_id: nullableNumeric(item.ppl_offer_revision_id), ppl_mode: mode,
         hs_channel_id: requiredNumeric(item.hs_channel_id), hs_start: requiredString(item.hs_start), hs_end: requiredString(item.hs_end), ppl_channel_id: nullableNumeric(item.ppl_channel_id), ppl_program_id: nullableNumeric(item.ppl_program_id), ppl_start: nullableString(item.ppl_start), ppl_end: nullableString(item.ppl_end), ppl_timing_hours: nullableString(item.ppl_timing_hours),
         hs_commission_amount: nullableString(item.hs_commission_amount), hs_fixed_fee: nullableString(item.hs_fixed_fee), ppl_all_in_cost: nullableString(item.ppl_all_in_cost), total_committed_cost: nullableString(item.total_committed_cost), downside_contribution: nullableString(item.downside_contribution), base_contribution: nullableString(item.base_contribution), upside_contribution: nullableString(item.upside_contribution), downside_profit: nullableString(item.downside_profit), base_profit: nullableString(item.base_profit), upside_profit: nullableString(item.upside_profit), required_contribution_to_break_even: nullableString(item.required_contribution_to_break_even), scenario_based_quote_ceiling: nullableString(item.scenario_based_quote_ceiling),
-        manual_policy_action: action(item.manual_policy_action), reason_codes: reasonCodes, missing_fields: missingFields, evidence_grade: requiredString(item.evidence_grade), tie_break: { action_precedence: requiredNumeric(item.tie_break.action_precedence), base_profit: nullableString(item.tie_break.base_profit), downside_profit: nullableString(item.tie_break.downside_profit), total_committed_cost: nullableString(item.tie_break.total_committed_cost), hs_start: requiredString(item.tie_break.hs_start), hs_offer_revision_id: requiredNumeric(item.tie_break.hs_offer_revision_id), ppl_offer_revision_id_or_zero: requiredNumeric(item.tie_break.ppl_offer_revision_id_or_zero) } };
+        manual_policy_action: action(item.manual_policy_action), reason_codes: reasonCodes, missing_fields: missingFields, evidence_grade: requiredOneOf(item.evidence_grade, ["verified_source", "owner_confirmed", "descriptive_only", "incomplete"] as const) satisfies EvidenceGrade, tie_break: { action_precedence: requiredNumeric(item.tie_break.action_precedence), base_profit: nullableString(item.tie_break.base_profit), downside_profit: nullableString(item.tie_break.downside_profit), total_committed_cost: nullableString(item.tie_break.total_committed_cost), hs_start: requiredString(item.tie_break.hs_start), hs_offer_revision_id: requiredNumeric(item.tie_break.hs_offer_revision_id), ppl_offer_revision_id_or_zero: requiredNumeric(item.tie_break.ppl_offer_revision_id_or_zero) } };
     });
     const rawWinner = recommendationData.winner;
     let winner = null;
@@ -180,11 +191,11 @@ function workspaceModel(value: Awaited<ReturnType<SellingWorkspaceController["lo
   })();
   const evidence = value.evidence.flatMap((envelope) => { const evidenceData = dataOf(envelope); return recordsOf(envelope).map((item) => {
     const disposition: "included" | "excluded" = requiredString(item.disposition) === "included" ? "included" : requiredString(item.disposition) === "excluded" ? "excluded" : (() => { throw new Error("판매 판단 응답을 표시할 수 없습니다"); })();
-    return { evaluation_batch_id: requiredNumeric(evidenceData.evaluation_batch_id), package_evaluation_id: nullableNumeric(evidenceData.package_evaluation_id), section: requiredString(evidenceData.section), snapshot_at: requiredString(evidenceData.snapshot_at), evidence_item_id: requiredNumeric(item.evidence_item_id), fact_key: requiredString(item.fact_key), display_value: nullableString(item.display_value), entity_kind: requiredString(item.entity_kind), entity_id: requiredNumeric(item.entity_id), revision_id: nullableNumeric(item.revision_id), source_ref: nullableString(item.source_ref), evidence_id: nullableNumeric(item.evidence_id), disposition, reason_code: nullableString(item.reason_code), cutoff_at: requiredString(item.cutoff_at), evidence_grade: requiredString(item.evidence_grade) };
+    return { evaluation_batch_id: requiredNumeric(evidenceData.evaluation_batch_id), package_evaluation_id: nullableNumeric(evidenceData.package_evaluation_id), section: requiredString(evidenceData.section), snapshot_at: requiredString(evidenceData.snapshot_at), evidence_item_id: requiredNumeric(item.evidence_item_id), fact_key: requiredString(item.fact_key), display_value: nullableString(item.display_value), entity_kind: requiredString(item.entity_kind), entity_id: requiredNumeric(item.entity_id), revision_id: nullableNumeric(item.revision_id), source_ref: nullableString(item.source_ref), evidence_id: nullableNumeric(item.evidence_id), disposition, reason_code: nullableString(item.reason_code), cutoff_at: requiredString(item.cutoff_at), evidence_grade: requiredOneOf(item.evidence_grade, ["verified_source", "owner_confirmed", "descriptive_only", "incomplete"] as const) satisfies EvidenceGrade };
   }); });
   const history = value.history.flatMap((envelope) => recordsOf(envelope).map((item) => {
     const historyItemId = requiredNumeric(item.history_item_id);
-    const kind = requiredString(item.kind);
+    const kind = requiredOneOf(item.kind, ["selling_case", "hs_offer", "candidate_links", "scenario", "evaluation", "owner_decision"] as const) satisfies HistoryKind;
     const entityId = requiredNumeric(item.entity_id);
     const revisionId = nullableNumeric(item.revision_id);
     const supersedesRevisionId = nullableNumeric(item.supersedes_revision_id);
@@ -200,10 +211,10 @@ function workspaceModel(value: Awaited<ReturnType<SellingWorkspaceController["lo
   value.history.forEach((entry, index) => { const surface = historySurfaces[index]; if (surface !== undefined) pageControls.push(pageControl(surface, entry)); });
   const warningEnvelopes = [value.products, value.channels, value.vendors, value.programs, value.choiceSets, value.cases, value.hsOffers, value.scenarioRequirements, value.recommendation, ...value.evidence, ...value.history].filter((entry) => entry !== null);
   const warnings = warningEnvelopes.flatMap(warningsOf).filter((warning, index, all) => all.findIndex((candidate) => candidate.code === warning.code && candidate.field === warning.field && candidate.messageKo === warning.messageKo) === index);
-  return { products, sellingCases, sellingCase, hsOffers, scenarioRequirements, scenarioRequirementsComplete: scenarioData !== null && scenarioData.next_cursor === null, recommendation, evidence, history, channelOptions, pplDraftContext, formulaVersionId: scenarioData === null ? null : nullableNumeric(scenarioData.formula_version_id), pageControls: pageControls.filter((control) => control !== null), warnings };
+  return { products, sellingCases, sellingCase, hsOffers, scenarioRequirements, scenarioRequirementsComplete: scenarioData !== null && scenarioData.next_cursor === null, recommendation, evidence, history, channelOptions, programOptions, pplDraftContext, formulaVersionId: scenarioData === null ? null : nullableNumeric(scenarioData.formula_version_id), pageControls: pageControls.filter((control) => control !== null), warnings };
 }
 
-export function DecisionWorkspaceCenter({ controller, canMutate }: { readonly controller: SellingWorkspaceController; readonly canMutate: boolean }) {
+export function DecisionWorkspaceCenter({ controller, canMutate, surface = "workflow" }: { readonly controller: SellingWorkspaceController; readonly canMutate: boolean; readonly surface?: "workflow" | "evidence" }) {
   const [state, setState] = useState<SellingWorkspaceState>({ kind: "loading" });
   const [operationBusy, setOperationBusy] = useState(false);
   const [selectionBlocked, setSelectionBlocked] = useState(false);
@@ -282,7 +293,7 @@ export function DecisionWorkspaceCenter({ controller, canMutate }: { readonly co
       sourceEpochRef.current += 1;
     };
   }, [controller]);
-  return <SellingDecisionWorkspace state={state} canMutate={canMutate && !operationBusy} actions={{ busy: selectionBlocked, selectCase: async (sellingCaseId, sellingCaseRevisionId) => {
+  return <SellingDecisionWorkspace surface={surface} state={state} canMutate={canMutate && !operationBusy} actions={{ busy: selectionBlocked, selectCase: async (sellingCaseId, sellingCaseRevisionId) => {
     if (controller.selectSellingCase === undefined) throw new Error("판매 판단을 선택할 수 없습니다");
     const operationEpoch = beginOperation("selection");
     try {
@@ -357,6 +368,7 @@ export function OwnerSettingsCenter({
   const [busy, setBusy] = useState(false);
   const [editor, setEditor] = useState<OwnerSettingsEditor | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const [failedFieldCode, setFailedFieldCode] = useState<OwnerSettingInput["field_code"] | null>(null);
   const mounted = useRef(true);
 
   useEffect(() => {
@@ -377,6 +389,18 @@ export function OwnerSettingsCenter({
       mounted.current = false;
     };
   }, [controller]);
+
+  useEffect(() => {
+    if (busy || failedFieldCode === null) return;
+    const valueInput = document.getElementById(`owner-setting-${failedFieldCode}`);
+    const unknownToggle = valueInput?.closest(".owner-setting-row")
+      ?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    const focusTarget = valueInput instanceof HTMLInputElement && !valueInput.disabled
+      ? valueInput
+      : unknownToggle;
+    focusTarget?.focus();
+    setFailedFieldCode(null);
+  }, [busy, failedFieldCode]);
 
   async function replace(run: () => Promise<OwnerSettingsView>): Promise<void> {
     if (busy) return;
@@ -407,7 +431,7 @@ export function OwnerSettingsCenter({
       } catch {
         if (mounted.current) {
           setEditor((current) => current === null ? current : markOwnerSettingSaveError(current, input.field_code));
-          queueMicrotask(() => document.getElementById(`owner-setting-${input.field_code}`)?.focus());
+          setFailedFieldCode(input.field_code);
         }
         break;
       }
@@ -466,7 +490,7 @@ export function ConfiguredApp() {
     content = (
         <ReadyWorkspaceSwitcher
           owner={<OwnerSettingsCenter controller={controller} canMutate={snapshot.canMutateOwnerSettings} />}
-          decision={() => <DecisionWorkspaceCenter controller={controller} canMutate={snapshot.canMutateDecision} />}
+          decision={(surface) => <DecisionWorkspaceCenter controller={controller} canMutate={snapshot.canMutateDecision} surface={surface} />}
           canMutateOwnerSettings={snapshot.canMutateOwnerSettings}
           canMutateDecision={snapshot.canMutateDecision}
           message={snapshot.message}
