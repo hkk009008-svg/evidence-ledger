@@ -18,7 +18,17 @@ if (process.env.VITEST === "true") {
 
   await expect(page.getByRole("heading", { name: "필요 정보", exact: true })).toBeVisible();
   await expect(page.getByText("설정 필요", { exact: true })).toBeVisible();
-  await expect(page.getByText("활성 정책 103", { exact: true })).toBeVisible();
+  const status = page.getByRole("region", { name: "설정 상태" });
+  await expect(status.getByText("활성 정책 적용 중", { exact: true })).toBeVisible();
+  await expect(status.getByText("저장된 초안 · 미완료", { exact: true })).toBeVisible();
+  const statusDetails = status.locator("details.technical-details");
+  await expect(statusDetails).not.toHaveAttribute("open", "");
+  await expect(status.getByText("활성 정책 ID 103", { exact: true })).not.toBeVisible();
+  await expect(status.getByText("초안 ID 7", { exact: true })).not.toBeVisible();
+  await statusDetails.getByText("기술 정보", { exact: true }).click();
+  await expect(status.getByText("활성 정책 ID 103", { exact: true })).toBeVisible();
+  await expect(status.getByText("초안 ID 7", { exact: true })).toBeVisible();
+  await statusDetails.getByText("기술 정보", { exact: true }).click();
   await expect(page.getByRole("heading", { name: "수수료율" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "예산과 위험 한도" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "입력 방식" })).toBeVisible();
@@ -64,13 +74,31 @@ if (process.env.VITEST === "true") {
   await expect(dialog).not.toContainText(SYNTHETIC_OWNER_VALUE);
   await dialog.getByRole("button", { name: "활성화 확인" }).click();
 
-  await expect(page.getByText("활성 정책 203", { exact: true })).toBeVisible();
+  await expect(status.getByText("활성 정책 적용 중", { exact: true })).toBeVisible();
+  await expect(status.getByText("활성 정책 ID 203", { exact: true })).not.toBeVisible();
   const history = page.getByRole("region", { name: "변경 이력" });
-  await expect(history.getByText("활성화 203", { exact: true })).toBeVisible();
-  await expect(history.getByText("활성화 103", { exact: true })).toBeVisible();
-  await history.getByRole("button", { name: "활성화 103을 초안으로 복사" }).click();
+  const currentHistory = history.getByRole("listitem").filter({ hasText: "2026-07-21T08:30:00Z" });
+  const priorHistory = history.getByRole("listitem").filter({ hasText: "2026-07-20T01:00:00Z" });
+  await expect(currentHistory.getByRole("heading", { name: "정책 활성화 기록" })).toBeVisible();
+  await expect(priorHistory.getByRole("heading", { name: "정책 활성화 기록" })).toBeVisible();
+  await expect(history.getByText("활성화 203", { exact: true })).toHaveCount(0);
+  await expect(history.getByText("활성화 103", { exact: true })).toHaveCount(0);
+  await expect(history.getByRole("button", { name: /활성화 \d+/ })).toHaveCount(0);
+  const priorHistoryDetails = priorHistory.locator("details.technical-details");
+  await expect(priorHistoryDetails).not.toHaveAttribute("open", "");
+  await expect(priorHistory.getByText("정책 활성화 ID 103", { exact: true })).not.toBeVisible();
+  await priorHistoryDetails.getByText("기술 정보", { exact: true }).click();
+  await expect(priorHistory.getByText("정책 활성화 ID 103", { exact: true })).toBeVisible();
+  await priorHistory.getByRole("button", { name: "이 설정을 초안으로 복사" }).click();
+  await expect.poll(
+    () => backend.calls.filter((call) => call.name === "restore_owner_settings_version"),
+  ).toHaveLength(1);
+  const restoreCall = backend.calls.find((call) => call.name === "restore_owner_settings_version");
+  expect(restoreCall?.body).toMatchObject({
+    p_command: { body: { policy_activation_id: 103 } },
+  });
 
-  await expect(page.getByText("활성 정책 203", { exact: true })).toBeVisible();
+  await expect(status.getByText("활성 정책 적용 중", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "설정 검토 완료" })).toBeEnabled();
   await expect(page.getByRole("button", { name: "정책 활성화" })).toBeDisabled();
     expect(backend.unexpectedTraffic).toEqual([]);

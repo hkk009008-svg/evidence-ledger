@@ -91,6 +91,7 @@ function controller(initial: OwnerSettingsView = incompleteView()) {
 describe("Korean owner settings center", () => {
   it("renders all ten owner fields together without business defaults", async () => {
     const api = controller();
+    const user = userEvent.setup();
     render(<OwnerSettingsPage controller={api} canMutate />);
 
     expect(screen.getByText("설정을 불러오는 중입니다")).toBeInTheDocument();
@@ -99,8 +100,17 @@ describe("Korean owner settings center", () => {
     expect(screen.getByRole("heading", { name: "수수료율" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "예산과 위험 한도" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "입력 방식" })).toBeInTheDocument();
-    expect(screen.getByText("활성 정책 13")).toBeInTheDocument();
-    expect(screen.getByText("초안 7 · 미완료")).toBeInTheDocument();
+    const status = screen.getByRole("region", { name: "설정 상태" });
+    expect(within(status).getByText("활성 정책 적용 중")).toBeVisible();
+    expect(within(status).getByText("저장된 초안 · 미완료")).toBeVisible();
+    const statusDetails = status.querySelector("details.technical-details");
+    expect(statusDetails).not.toBeNull();
+    expect(statusDetails).not.toHaveAttribute("open");
+    expect(within(statusDetails as HTMLElement).getByText("활성 정책 ID 13")).not.toBeVisible();
+    expect(within(statusDetails as HTMLElement).getByText("초안 ID 7")).not.toBeVisible();
+    await user.click(within(statusDetails as HTMLElement).getByText("기술 정보"));
+    expect(within(statusDetails as HTMLElement).getByText("활성 정책 ID 13")).toBeVisible();
+    expect(within(statusDetails as HTMLElement).getByText("초안 ID 7")).toBeVisible();
 
     expect(screen.getAllByRole("textbox")).toHaveLength(10);
     expect(screen.getByRole("textbox", { name: "정률 수수료율" })).toHaveValue("");
@@ -254,14 +264,25 @@ describe("Korean owner settings center", () => {
 
     await screen.findByRole("heading", { name: "변경 이력" });
     const history = screen.getByRole("region", { name: "변경 이력" });
-    expect(within(history).getByText("활성화 1")).toBeInTheDocument();
-    expect(within(history).getByText("2026-01-02T03:04:05Z")).toBeInTheDocument();
-    expect(within(history).getByText("한 명의 소유자 확인 · 직접 입력")).toBeInTheDocument();
-    expect(within(history).getByText("11111111-1111-4111-8111-111111111111")).toBeInTheDocument();
-    expect(within(history).getByText(/정률 수수료율/)).toBeInTheDocument();
-    expect(within(history).queryByText("0.1")).not.toBeInTheDocument();
+    const historyItem = within(history).getByRole("listitem");
+    expect(within(historyItem).getByRole("heading", { name: "정책 활성화 기록" })).toBeVisible();
+    expect(within(historyItem).getByText("2026-01-02T03:04:05Z")).toBeVisible();
+    expect(within(historyItem).getByText("한 명의 소유자 확인 · 직접 입력")).toBeVisible();
+    expect(within(historyItem).getByText(/정률 수수료율/)).toBeVisible();
+    expect(within(historyItem).queryByText("활성화 1", { exact: true })).not.toBeInTheDocument();
+    expect(within(historyItem).queryByRole("button", { name: /활성화 1/ })).not.toBeInTheDocument();
+    expect(within(historyItem).queryByText("0.1")).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "활성화 1을 초안으로 복사" }));
+    const historyDetails = historyItem.querySelector("details.technical-details");
+    expect(historyDetails).not.toBeNull();
+    expect(historyDetails).not.toHaveAttribute("open");
+    expect(within(historyDetails as HTMLElement).getByText("정책 활성화 ID 1")).not.toBeVisible();
+    expect(within(historyDetails as HTMLElement).getByText("11111111-1111-4111-8111-111111111111")).not.toBeVisible();
+    await user.click(within(historyDetails as HTMLElement).getByText("기술 정보"));
+    expect(within(historyDetails as HTMLElement).getByText("정책 활성화 ID 1")).toBeVisible();
+    expect(within(historyDetails as HTMLElement).getByText("11111111-1111-4111-8111-111111111111")).toBeVisible();
+
+    await user.click(within(historyItem).getByRole("button", { name: "이 설정을 초안으로 복사" }));
     expect(api.restoreOwnerSettings).toHaveBeenCalledExactlyOnceWith(1, "이전 정책 복원");
     expect(await screen.findByRole("heading", { name: "활성화 전 검토" })).toBeInTheDocument();
     expect(api.activateOwnerSettings).not.toHaveBeenCalled();

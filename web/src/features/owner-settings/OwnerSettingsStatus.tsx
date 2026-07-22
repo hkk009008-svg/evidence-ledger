@@ -20,13 +20,24 @@ export function OwnerSettingsStatus({ view }: { readonly view: OwnerSettingsView
       <p>
         {status.active_policy_activation_id === null
           ? "활성 정책 없음"
-          : `활성 정책 ${status.active_policy_activation_id}`}
+          : "활성 정책 적용 중"}
       </p>
       <p>
         {status.draft_revision_id === null
           ? "초안 없음"
-          : `초안 ${status.draft_revision_id} · ${DRAFT_STATE_COPY[status.draft_state]}`}
+          : `저장된 초안 · ${DRAFT_STATE_COPY[status.draft_state]}`}
       </p>
+      {status.active_policy_activation_id === null && status.draft_revision_id === null ? null : (
+        <details className="technical-details">
+          <summary>기술 정보</summary>
+          {status.active_policy_activation_id === null ? null : (
+            <p>활성 정책 ID {status.active_policy_activation_id}</p>
+          )}
+          {status.draft_revision_id === null ? null : (
+            <p>초안 ID {status.draft_revision_id}</p>
+          )}
+        </details>
+      )}
       {GROUPS.map((group) => (
         <section key={group.id} aria-labelledby={`group-${group.id}`}>
           <h3 id={`group-${group.id}`}>{group.label}</h3>
