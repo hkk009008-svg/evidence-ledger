@@ -6,7 +6,7 @@
 > enforce the repository's binding checks. Fix staleness in the same commit
 > that exposes it.
 
-*Last verified: 2026-07-23 @ 7e08cfb2ff60649e878a5a2f93cba4b4609e5f2e + unified beta UI cumulative verification*
+*Last verified: 2026-07-23 @ 40c84bb3308a178a08af2a04d74ba711a955262b + owner identifier containment cumulative verification*
 
 ---
 
@@ -22,6 +22,10 @@ one-user Korean web shell now exist locally with three primary destinations
 fields on one page, an answer-first product-first recommendation workspace, and
 an installable static-only PWA with synthetic browser coverage. Managed
 deployment and physical installation do not.
+Owner-settings status and history keep active-policy, draft, and activation IDs
+out of primary and accessible action copy. Those identifiers remain available
+only inside closed `기술 정보` disclosures, while history restore still passes
+the exact selected activation ID internally.
 Legacy local-development setup and historical fixtures retain two-owner
 compatibility. Owners record broadcast slots and results, PPL contracts,
 payments, and allocations; the database derives every P&L metric in exactly
@@ -177,7 +181,7 @@ primary destinations, product-first package comparison and owner-intent flow,
 an answer-first recommendation (including a neutral information-needed state),
 explicit review/activation confirmation, history/restore, static-only offline
 handling, and a loopback-only synthetic Playwright contract. Fresh cumulative
-verification at `7e08cfb2ff60649e878a5a2f93cba4b4609e5f2e` reports 28 Vitest
+verification at `40c84bb3308a178a08af2a04d74ba711a955262b` reports 28 Vitest
 files / 304 tests, TypeScript PASS, `build:ci` with 106 transformed modules and
 a 9-file distribution check, 17 Playwright tests on temporary loopback 4174,
 the synthetic-public production build with the same 106-module / 9-file
@@ -629,4 +633,4 @@ relied upon.
 
 ---
 
-*Last verified: 2026-07-23 @ 7e08cfb2ff60649e878a5a2f93cba4b4609e5f2e + unified beta UI cumulative verification*
+*Last verified: 2026-07-23 @ 40c84bb3308a178a08af2a04d74ba711a955262b + owner identifier containment cumulative verification*

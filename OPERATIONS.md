@@ -40,6 +40,11 @@ review/activation confirmation, history/restore, an installable static-only
 shell, Vitest coverage, and a loopback-only Playwright harness. Use Node.js
 22.12 or newer (the exact development line is pinned in `web/.nvmrc`):
 
+Primary owner-settings status, history headings, and restore actions use
+business copy without database IDs. Troubleshooting IDs are available only by
+opening each closed `기술 정보` disclosure; restore commands still use the
+selected activation ID internally.
+
 ```bash
 cd web
 test -d node_modules
@@ -684,4 +689,4 @@ architecture-freshness mechanism itself remains unchanged.
   keys and the supported client boundary.
 
 ---
-*Last verified: 2026-07-23 @ 7e08cfb2ff60649e878a5a2f93cba4b4609e5f2e + unified beta UI cumulative verification*
+*Last verified: 2026-07-23 @ 40c84bb3308a178a08af2a04d74ba711a955262b + owner identifier containment cumulative verification*
