@@ -4,7 +4,22 @@ import path from "node:path";
 
 import { defineConfig, type Page, type Route } from "@playwright/test";
 
-export const LOOPBACK_ORIGIN = "http://127.0.0.1:4173";
+export function parsePlaywrightLoopbackPort(raw: string | undefined): number {
+  if (raw === undefined) return 4173;
+  if (!/^[1-9][0-9]{3,4}$/.test(raw)) {
+    throw new Error("invalid Playwright loopback port");
+  }
+  const port = Number(raw);
+  if (!Number.isSafeInteger(port) || port < 1024 || port > 65_535) {
+    throw new Error("invalid Playwright loopback port");
+  }
+  return port;
+}
+
+const loopbackPort = parsePlaywrightLoopbackPort(
+  process.env.EVIDENCE_LEDGER_PLAYWRIGHT_PORT,
+);
+export const LOOPBACK_ORIGIN = `http://127.0.0.1:${loopbackPort}`;
 export const SYNTHETIC_BACKEND_ORIGIN = "https://synthetic.supabase.co";
 export const SYNTHETIC_ACTOR_ID = "11111111-1111-4111-8111-111111111111";
 export const SECOND_SYNTHETIC_ACTOR_ID = "22222222-2222-4222-8222-222222222222";
@@ -833,7 +848,7 @@ export default defineConfig({
     viewport: { height: 900, width: 1_440 },
   },
   webServer: {
-    command: "node_modules/.bin/vite preview --mode test --host 127.0.0.1 --port 4173 --strictPort",
+    command: `node_modules/.bin/vite preview --mode test --host 127.0.0.1 --port ${loopbackPort} --strictPort`,
     reuseExistingServer: false,
     stderr: "pipe",
     stdout: "pipe",

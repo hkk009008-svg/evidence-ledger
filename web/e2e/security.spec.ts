@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
 
 import {
+  LOOPBACK_ORIGIN,
+  parsePlaywrightLoopbackPort,
   SYNTHETIC_ACTOR_ID,
   SYNTHETIC_OWNER_VALUE,
   SyntheticOwnerBackend,
@@ -10,6 +12,15 @@ if (process.env.VITEST === "true") {
   const { expect: unitExpect, test: unitTest } = await import("vitest");
   unitTest("keeps this browser contract isolated under the unit-test runner", () => {
     unitExpect(process.env.VITEST).toBe("true");
+  });
+  unitTest("accepts only a bounded numeric Playwright loopback port", () => {
+    unitExpect(parsePlaywrightLoopbackPort(undefined)).toBe(4173);
+    unitExpect(parsePlaywrightLoopbackPort("4174")).toBe(4174);
+    for (const value of ["", "0", "1023", "65536", "4174;touch-x", "+4174", "04174"]) {
+      unitExpect(() => parsePlaywrightLoopbackPort(value)).toThrow(
+        "invalid Playwright loopback port",
+      );
+    }
   });
 } else {
 test("command bodies stay memory-only and all unexpected external traffic is blocked", async ({ browser, page }) => {
@@ -21,7 +32,7 @@ test("command bodies stay memory-only and all unexpected external traffic is blo
 
   const held = backend.holdNextCommand();
   await page.getByRole("textbox", { name: "정률 수수료율" }).fill(SYNTHETIC_OWNER_VALUE);
-  await page.getByRole("button", { name: "저장하고 다음" }).click();
+  await page.getByRole("button", { name: "초안 저장" }).click();
   await held.started;
 
   const duringCommand = await page.evaluate(async () => {
@@ -74,7 +85,7 @@ test("command bodies stay memory-only and all unexpected external traffic is blo
   expect(JSON.stringify(duringCommand.cacheEntries)).not.toContain(String(pending.request_id));
 
   held.release();
-  await expect(page.getByRole("textbox", { name: "반특 수수료율" })).toBeFocused();
+  await expect(page.getByText("저장됨", { exact: true })).toBeVisible();
   expect(await page.evaluate(() => Object.keys(window.localStorage))).toEqual([]);
 
   const blocked = await page.evaluate(async () => {
@@ -132,8 +143,8 @@ test("unreviewed same-origin requests are aborted and recorded by the synthetic 
 
   expect(blocked).toEqual([true, true]);
   expect(backend.unexpectedTraffic).toEqual([
-    "POST http://127.0.0.1:4173/unreviewed-telemetry",
-    "GET http://127.0.0.1:4173/assets/unreviewed-aaaaaaaa.js",
+    `POST ${LOOPBACK_ORIGIN}/unreviewed-telemetry`,
+    `GET ${LOOPBACK_ORIGIN}/assets/unreviewed-aaaaaaaa.js`,
   ]);
 });
 

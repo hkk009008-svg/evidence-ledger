@@ -1,6 +1,6 @@
 import type { OwnerSettingInput, OwnerSettingsView } from "../../app/AppController";
-import type { OwnerSettingFieldCode } from "../../domain/owner-settings-wire";
-import { OwnerSettingStep } from "./OwnerSettingStep";
+import { OwnerSettingsForm } from "./OwnerSettingsForm";
+import type { OwnerSettingsEditor } from "./owner-settings-form";
 import { OwnerSettingsHistory } from "./OwnerSettingsHistory";
 import { OwnerSettingsReview } from "./OwnerSettingsReview";
 import { OwnerSettingsStatus } from "./OwnerSettingsStatus";
@@ -14,12 +14,10 @@ export function OwnerSettingsPage({
   state,
   canMutate,
   busy,
-  inputValue,
-  selectedFieldCode,
+  editor,
   confirming,
-  onInputValueChange,
+  onEditorChange,
   onSave,
-  onLater,
   onReview,
   onOpenConfirmation,
   onCancelConfirmation,
@@ -29,40 +27,24 @@ export function OwnerSettingsPage({
   readonly state: OwnerSettingsPageState;
   readonly canMutate: boolean;
   readonly busy: boolean;
-  readonly inputValue: string;
-  readonly selectedFieldCode: OwnerSettingFieldCode | null;
+  readonly editor: OwnerSettingsEditor;
   readonly confirming: boolean;
-  readonly onInputValueChange: (value: string) => void;
-  readonly onSave: (input: OwnerSettingInput) => Promise<void>;
-  readonly onLater: () => void;
+  readonly onEditorChange: (editor: OwnerSettingsEditor) => void;
+  readonly onSave: (inputs: readonly OwnerSettingInput[]) => Promise<void>;
   readonly onReview: () => Promise<void>;
   readonly onOpenConfirmation: () => void;
   readonly onCancelConfirmation: () => void;
   readonly onActivate: () => Promise<void>;
   readonly onRestore: (policyActivationId: number) => Promise<void>;
 }) {
-  if (state.kind === "loading") return <section aria-live="polite">설정을 불러오는 중입니다</section>;
+  if (state.kind === "loading") return <section className="panel" aria-live="polite">설정을 불러오는 중입니다</section>;
   if (state.kind === "error") return <section role="alert">소유자 설정을 불러올 수 없습니다</section>;
 
-  const nextField = selectedFieldCode === null
-    ? null
-    : state.view.status.fields.find((field) => field.code === selectedFieldCode && field.state !== "value") ?? null;
   return (
-    <section aria-labelledby="owner-settings-title">
-      <h1 id="owner-settings-title">필요 정보</h1>
+    <section className="owner-settings-page" aria-labelledby="owner-settings-title">
+      <div className="page-header"><p className="eyebrow">Required information</p><h1 tabIndex={-1} id="owner-settings-title">필요 정보</h1><p>판매 판단에 필요한 소유자 기준을 검토하고 초안으로 저장합니다.</p></div>
       <OwnerSettingsStatus view={state.view} />
-      {nextField === null ? <p>서버가 다음 필요 정보를 표시하지 않았습니다.</p> : (
-        <OwnerSettingStep
-          key={nextField.code}
-          field={nextField}
-          canMutate={canMutate}
-          busy={busy}
-          value={inputValue}
-          onValueChange={onInputValueChange}
-          onLater={onLater}
-          onSave={onSave}
-        />
-      )}
+      <OwnerSettingsForm editor={editor} orderedFields={state.view.status.fields} canMutate={canMutate} busy={busy} onEditorChange={onEditorChange} onSave={onSave} />
       <OwnerSettingsReview
         view={state.view}
         canMutate={canMutate}

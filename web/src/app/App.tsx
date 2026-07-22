@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import type { OwnerSettingInput, OwnerSettingsView, SellingWorkspacePageSurface, SellingWorkspaceSources } from "./AppController";
-import type { OwnerSettingFieldCode } from "../domain/owner-settings-wire";
 import { LoginView } from "../features/auth/LoginView";
+import { editorFromView, markOwnerSettingSaveError, reconcileSavedField, type OwnerSettingsEditor } from "../features/owner-settings/owner-settings-form";
 import { OwnerSettingsPage, type OwnerSettingsPageState } from "../features/owner-settings/OwnerSettingsPage";
 import { RecoveryPanel } from "../features/recovery/RecoveryPanel";
 import { SellingDecisionWorkspace, type NamedOption, type ProductItem, type SellingWorkspaceModel, type SellingWorkspaceState } from "../features/selling-decision/SellingDecisionWorkspace";
@@ -346,17 +346,6 @@ export function DecisionWorkspaceCenter({ controller, canMutate }: { readonly co
   } }} />;
 }
 
-function serverOrderedNextField(view: OwnerSettingsView, after: OwnerSettingFieldCode | null = null): OwnerSettingFieldCode | null {
-  const fields = view.status.fields;
-  if (fields.length === 0) return null;
-  const start = after === null ? -1 : fields.findIndex((field) => field.code === after);
-  for (let offset = 1; offset <= fields.length; offset += 1) {
-    const field = fields[(start + offset) % fields.length];
-    if (field !== undefined && field.state !== "value") return field.code;
-  }
-  return null;
-}
-
 export function OwnerSettingsCenter({
   controller,
   canMutate,
@@ -366,9 +355,8 @@ export function OwnerSettingsCenter({
 }) {
   const [state, setState] = useState<OwnerSettingsPageState>({ kind: "loading" });
   const [busy, setBusy] = useState(false);
-  const [inputValue, setInputValue] = useState("");
+  const [editor, setEditor] = useState<OwnerSettingsEditor | null>(null);
   const [confirming, setConfirming] = useState(false);
-  const [selectedFieldCode, setSelectedFieldCode] = useState<OwnerSettingFieldCode | null>(null);
   const mounted = useRef(true);
 
   useEffect(() => {
@@ -378,9 +366,9 @@ export function OwnerSettingsCenter({
     void controller.loadOwnerSettings().then(
       (view) => {
         if (!current || !mounted.current) return;
-        setInputValue("");
-        setSelectedFieldCode(serverOrderedNextField(view));
+        setEditor(editorFromView(view));
         setState({ kind: "ready", view });
+        queueMicrotask(() => document.getElementById("owner-settings-title")?.focus());
       },
       () => { if (current && mounted.current) setState({ kind: "error" }); },
     );
@@ -390,14 +378,13 @@ export function OwnerSettingsCenter({
     };
   }, [controller]);
 
-  async function replace(run: () => Promise<OwnerSettingsView>, after: OwnerSettingFieldCode | null = null): Promise<void> {
+  async function replace(run: () => Promise<OwnerSettingsView>): Promise<void> {
     if (busy) return;
     setBusy(true);
     try {
       const view = await run();
       if (mounted.current) {
-        setInputValue("");
-        setSelectedFieldCode(serverOrderedNextField(view, after));
+        setEditor(editorFromView(view));
         setState({ kind: "ready", view });
       }
     } catch {
@@ -407,20 +394,36 @@ export function OwnerSettingsCenter({
     }
   }
 
+  async function save(inputs: readonly OwnerSettingInput[]): Promise<void> {
+    if (busy || state.kind !== "ready") return;
+    setBusy(true);
+    let latestView = state.view;
+    for (const input of inputs) {
+      try {
+        latestView = await controller.saveOwnerSetting(input);
+        if (!mounted.current) return;
+        setState({ kind: "ready", view: latestView });
+        setEditor((current) => current === null ? editorFromView(latestView) : reconcileSavedField(current, latestView, input.field_code));
+      } catch {
+        if (mounted.current) {
+          setEditor((current) => current === null ? current : markOwnerSettingSaveError(current, input.field_code));
+          queueMicrotask(() => document.getElementById(`owner-setting-${input.field_code}`)?.focus());
+        }
+        break;
+      }
+    }
+    if (mounted.current) setBusy(false);
+  }
+
   return (
     <OwnerSettingsPage
       state={state}
       canMutate={canMutate}
       busy={busy}
-      inputValue={inputValue}
-      selectedFieldCode={selectedFieldCode}
+      editor={editor ?? (state.kind === "ready" ? editorFromView(state.view) : {} as OwnerSettingsEditor)}
       confirming={confirming}
-      onInputValueChange={setInputValue}
-      onSave={(input: OwnerSettingInput) => replace(() => controller.saveOwnerSetting(input), input.field_code)}
-      onLater={() => {
-        setInputValue("");
-        if (state.kind === "ready") setSelectedFieldCode(serverOrderedNextField(state.view, selectedFieldCode));
-      }}
+      onEditorChange={setEditor}
+      onSave={save}
       onReview={() => replace(() => controller.reviewOwnerSettings("설정 검토"))}
       onOpenConfirmation={() => setConfirming(true)}
       onCancelConfirmation={() => setConfirming(false)}

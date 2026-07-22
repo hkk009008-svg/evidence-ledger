@@ -1,4 +1,5 @@
 import type { OwnerSettingsView } from "../../app/AppController";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { OWNER_SETTING_COPY } from "./copy";
 
 export interface OwnerSettingsReviewProps {
@@ -12,16 +13,12 @@ export interface OwnerSettingsReviewProps {
   readonly onActivate: () => Promise<void>;
 }
 
-function identity(value: number | null): string {
-  return value === null ? "없음" : String(value);
-}
-
 export function OwnerSettingsReview({ view, canMutate, busy, confirming, onReview, onOpenConfirmation, onCancelConfirmation, onActivate }: OwnerSettingsReviewProps) {
   const reviewed = view.draft.draft_state === "reviewed";
   const reviewReady = view.draft.draft_state === "complete" && view.draft.fields_sha256 !== null;
 
   return (
-    <section aria-labelledby="owner-settings-review-title">
+    <section className="panel owner-settings-review" aria-labelledby="owner-settings-review-title">
       <h2 id="owner-settings-review-title">활성화 전 검토</h2>
       {reviewed ? (
         <dl>
@@ -39,35 +36,18 @@ export function OwnerSettingsReview({ view, canMutate, busy, confirming, onRevie
           })}
         </dl>
       ) : <p>서버가 검토 가능한 초안을 확인하면 검토를 시작할 수 있습니다.</p>}
-      <button type="button" disabled={!canMutate || busy || !reviewReady} onClick={() => void onReview()}>
-        설정 검토
+      <button className="button-secondary" type="button" disabled={!canMutate || busy || !reviewReady} onClick={() => void onReview()}>
+        설정 검토 완료
       </button>
       <button
+        className="button-primary"
         type="button"
         disabled={!canMutate || busy || !view.status.activation_ready || !reviewed}
         onClick={onOpenConfirmation}
       >
         정책 활성화
       </button>
-      {confirming ? (
-        <section role="dialog" aria-modal="true" aria-labelledby="activation-confirm-title">
-          <h3 id="activation-confirm-title">정책 활성화 확인</h3>
-          <p>검토 다이제스트 {view.draft.review_digest ?? "없음"}</p>
-          <p>활성 공식 {identity(view.status.active_formula_version_id)}</p>
-          <p>활성 위험 정책 {identity(view.status.active_risk_policy_id)}</p>
-          <p>활성화 {identity(view.status.active_policy_activation_id)}</p>
-          <p>입력 형식 {view.status.active_format_status}</p>
-          <p>저장된 초안은 이 확인만으로 자동 활성화되지 않습니다.</p>
-          <button type="button" disabled={busy} onClick={onCancelConfirmation}>취소</button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void onActivate()}
-          >
-            활성화 확인
-          </button>
-        </section>
-      ) : null}
+      <ConfirmDialog open={confirming} title="정책 활성화 확인" description="검토를 마친 초안을 앞으로의 추천에 사용합니다. 예약이나 결제는 실행하지 않습니다." confirmLabel="활성화 확인" onCancel={onCancelConfirmation} onConfirm={() => void onActivate()} />
     </section>
   );
 }

@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -89,74 +89,94 @@ function controller(initial: OwnerSettingsView = incompleteView()) {
 }
 
 describe("Korean owner settings center", () => {
-  it("renders the server-ordered status board and focuses the next required field without defaults", async () => {
+  it("renders all ten owner fields together without business defaults", async () => {
     const api = controller();
     render(<OwnerSettingsPage controller={api} canMutate />);
 
     expect(screen.getByText("설정을 불러오는 중입니다")).toBeInTheDocument();
     expect(await screen.findByRole("heading", { name: "필요 정보" })).toBeInTheDocument();
     expect(screen.getByText("설정 필요")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "재무 공식" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "위험·행동 정책" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "수수료율" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "예산과 위험 한도" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "입력 방식" })).toBeInTheDocument();
     expect(screen.getByText("활성 정책 13")).toBeInTheDocument();
     expect(screen.getByText("초안 7 · 미완료")).toBeInTheDocument();
 
-    const next = screen.getByRole("textbox", { name: "정률 수수료율" });
-    expect(next).toHaveValue("");
-    await waitFor(() => expect(next).toHaveFocus());
-    const user = userEvent.setup();
-    await user.type(next, "0.2");
-    await user.tab();
-    expect(screen.getByRole("button", { name: "저장하고 다음" })).toHaveFocus();
+    expect(screen.getAllByRole("textbox")).toHaveLength(10);
+    expect(screen.getByRole("textbox", { name: "정률 수수료율" })).toHaveValue("");
+    expect(screen.getByRole("textbox", { name: "반특 수수료율" })).toHaveValue("");
+    expect(screen.getByRole("textbox", { name: "완특 수수료율" })).toHaveValue("0.1");
+    expect(screen.getByRole("checkbox", { name: "반특 수수료율 아직 모름" })).toBeChecked();
+    expect(screen.getByRole("button", { name: "초안 저장" })).toBeDisabled();
     expect(screen.getByText("계약서 또는 정산 조건에서 확인해 입력하세요.")).toBeInTheDocument();
     expect(screen.getAllByText("KRW").length).toBeGreaterThan(0);
     expect(document.body.textContent).not.toMatch(/두 번째 소유자|승인 일치|사용자 전환|가입|PIN/i);
   });
 
-  it("saves only the selected field, keeps unknown explicit, and makes later a no-op", async () => {
+  it("saves every dirty row sequentially in server order", async () => {
     const first = incompleteView();
     const second = incompleteView();
-    second.status.fields = second.status.fields.map((field, index): OwnerSettingField =>
-      index === 0
-        ? { code: field.code, state: "value", value: canonicalDecimal("0.25"), required_for_activation: true }
-        : index === 2 || index === 3
-          ? { code: field.code, state: "unanswered", value: null, required_for_activation: true }
-        : field,
-    );
+    second.status.fields = second.status.fields.map((field, index): OwnerSettingField => index === 0
+      ? { code: field.code, state: "value", value: canonicalDecimal("0.25"), required_for_activation: true }
+      : field);
     second.draft.fields = second.status.fields;
+    const third = incompleteView();
+    third.status.fields = third.status.fields.map((field, index): OwnerSettingField => index === 0
+      ? { code: field.code, state: "value", value: canonicalDecimal("0.25"), required_for_activation: true }
+      : index === 1 ? { code: field.code, state: "value", value: canonicalDecimal("0.2"), required_for_activation: true }
+      : field);
+    third.draft.fields = third.status.fields;
     const api = controller(first);
     vi.mocked(api.saveOwnerSetting)
       .mockResolvedValueOnce(second)
-      .mockResolvedValueOnce(second);
+      .mockResolvedValueOnce(third);
     const user = userEvent.setup();
     render(<OwnerSettingsPage controller={api} canMutate />);
 
-    const input = await screen.findByRole("textbox", { name: "정률 수수료율" });
-    await user.type(input, "0.25");
-    await user.click(screen.getByRole("button", { name: "저장하고 다음" }));
+    await user.type(await screen.findByRole("textbox", { name: "정률 수수료율" }), "0.25");
+    await user.click(screen.getByRole("checkbox", { name: "반특 수수료율 아직 모름" }));
+    await user.type(screen.getByRole("textbox", { name: "반특 수수료율" }), "0.2");
+    await user.click(screen.getByRole("button", { name: "초안 저장" }));
     expect(api.saveOwnerSetting).toHaveBeenNthCalledWith(1, {
       field_code: "linear_rate_regular",
       state: "value",
       value: "0.25",
     });
-    const halfSpecial = await screen.findByRole("textbox", { name: "반특 수수료율" });
-    expect(halfSpecial).toHaveValue("");
-    expect(halfSpecial).toHaveFocus();
-
-    await user.click(screen.getByRole("button", { name: "아직 모름" }));
     expect(api.saveOwnerSetting).toHaveBeenNthCalledWith(2, {
       field_code: "linear_rate_half_special",
-      state: "unknown",
-      value: null,
+      state: "value",
+      value: "0.2",
     });
-    const fullSpecial = await screen.findByRole("textbox", { name: "완특 수수료율" });
-    expect(fullSpecial).toHaveValue("");
-    expect(fullSpecial).toHaveFocus();
-
-    await user.click(screen.getByRole("button", { name: "나중에" }));
     expect(api.saveOwnerSetting).toHaveBeenCalledTimes(2);
-    expect(await screen.findByRole("textbox", { name: "직매입 수수료율" })).toHaveValue("");
+    expect(screen.getByText("저장됨", { selector: "#owner-setting-status-linear_rate_regular" })).toBeVisible();
+    expect(screen.getByText("저장됨", { selector: "#owner-setting-status-linear_rate_half_special" })).toBeVisible();
+  });
+
+  it("stops on the first failed row and preserves the successful and later local rows", async () => {
+    const first = incompleteView();
+    const afterFirst = incompleteView();
+    afterFirst.status.fields = afterFirst.status.fields.map((field, index): OwnerSettingField => index === 0
+      ? { code: field.code, state: "value", value: canonicalDecimal("0.25"), required_for_activation: true }
+      : field);
+    afterFirst.draft.fields = afterFirst.status.fields;
+    const api = controller(first);
+    vi.mocked(api.saveOwnerSetting).mockResolvedValueOnce(afterFirst).mockRejectedValueOnce(new Error("synthetic failure"));
+    const user = userEvent.setup();
+    render(<OwnerSettingsPage controller={api} canMutate />);
+
+    await user.type(await screen.findByRole("textbox", { name: "정률 수수료율" }), "0.25");
+    await user.click(screen.getByRole("checkbox", { name: "반특 수수료율 아직 모름" }));
+    await user.type(screen.getByRole("textbox", { name: "반특 수수료율" }), "0.2");
+    await user.clear(screen.getByRole("textbox", { name: "완특 수수료율" }));
+    await user.type(screen.getByRole("textbox", { name: "완특 수수료율" }), "0.3");
+    await user.click(screen.getByRole("button", { name: "초안 저장" }));
+
+    expect(api.saveOwnerSetting).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("textbox", { name: "정률 수수료율" })).toHaveValue("0.25");
+    expect(screen.getByRole("textbox", { name: "완특 수수료율" })).toHaveValue("0.3");
+    expect(screen.getByText("저장하지 못함", { selector: "#owner-setting-status-linear_rate_half_special" })).toBeVisible();
+    expect(api.reviewOwnerSettings).not.toHaveBeenCalled();
+    expect(api.activateOwnerSettings).not.toHaveBeenCalled();
   });
 
   it("uses server readiness for review and requires explicit activation confirmation", async () => {
@@ -170,7 +190,7 @@ describe("Korean owner settings center", () => {
     const user = userEvent.setup();
     render(<OwnerSettingsPage controller={api} canMutate />);
 
-    const review = await screen.findByRole("button", { name: "설정 검토" });
+    const review = await screen.findByRole("button", { name: "설정 검토 완료" });
     expect(review).toBeEnabled();
     await user.click(review);
     expect(api.reviewOwnerSettings).toHaveBeenCalledExactlyOnceWith("설정 검토");
@@ -183,11 +203,8 @@ describe("Korean owner settings center", () => {
     await user.click(screen.getByRole("button", { name: "정책 활성화" }));
     expect(api.activateOwnerSettings).not.toHaveBeenCalled();
     const dialog = screen.getByRole("dialog", { name: "정책 활성화 확인" });
-    expect(dialog).toHaveTextContent(`검토 다이제스트 ${SHA}`);
-    expect(dialog).toHaveTextContent("활성 공식 11");
-    expect(dialog).toHaveTextContent("활성 위험 정책 12");
-    expect(dialog).toHaveTextContent("활성화 13");
-    expect(dialog).toHaveTextContent("입력 형식 manual_only");
+    expect(dialog).toHaveTextContent("앞으로의 추천에 사용합니다");
+    expect(dialog).not.toHaveTextContent(SHA);
     expect(within(dialog).queryByText("0.1")).not.toBeInTheDocument();
     expect(within(dialog).queryByText("1000")).not.toBeInTheDocument();
 
@@ -204,8 +221,8 @@ describe("Korean owner settings center", () => {
     const history = screen.getByRole("region", { name: "변경 이력" });
     expect(within(history).getByText("활성화 1")).toBeInTheDocument();
     expect(within(history).getByText("2026-01-02T03:04:05Z")).toBeInTheDocument();
+    expect(within(history).getByText("한 명의 소유자 확인 · 직접 입력")).toBeInTheDocument();
     expect(within(history).getByText("11111111-1111-4111-8111-111111111111")).toBeInTheDocument();
-    expect(within(history).getByText("single_owner_v1 · manual_only")).toBeInTheDocument();
     expect(within(history).getByText(/정률 수수료율/)).toBeInTheDocument();
     expect(within(history).queryByText("0.1")).not.toBeInTheDocument();
 
@@ -223,8 +240,8 @@ describe("Korean owner settings center", () => {
     expect(document.body.textContent).not.toContain("private-value-should-not-echo");
 
     rerender(<OwnerSettingsPage controller={controller()} canMutate={false} />);
-    expect(await screen.findByRole("button", { name: "저장하고 다음" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "아직 모름" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "설정 검토" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "초안 저장" })).toBeDisabled();
+    expect(screen.getAllByRole("checkbox").every((item) => item.hasAttribute("disabled"))).toBe(true);
+    expect(screen.getByRole("button", { name: "설정 검토 완료" })).toBeDisabled();
   });
 });

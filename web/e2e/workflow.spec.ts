@@ -31,8 +31,8 @@ test("sign-in waits for all capabilities and keeps owner setup separate from dec
   await expect(page.getByRole("heading", { name: "소유자 로그인" })).toBeVisible();
   await signIn(page, SYNTHETIC_ACTOR_ID);
 
-  await expect(page.getByRole("button", { name: "소유자 설정 변경" })).toBeEnabled();
-  await expect(page.getByRole("button", { name: "판매 판단 변경 불가" })).toBeDisabled();
+  await expect(page.getByText("필요 정보 변경 가능")).toBeVisible();
+  await expect(page.getByText("판매 판단 읽기 전용")).toBeVisible();
   await expect(page.getByText(/가입|사용자 전환|두 번째 소유자/)).toHaveCount(0);
   expect(backend.calls.map((call) => call.name)).toEqual(expect.arrayContaining([
     "get_ppl_decision_capabilities",
@@ -102,7 +102,7 @@ test("an RPC transport loss clears the ready owner view without a browser offlin
 
   backend.transportFailureRpc = "get_owner_settings_status";
   await page.getByRole("textbox", { name: "정률 수수료율" }).fill(SYNTHETIC_OWNER_VALUE);
-  await page.getByRole("button", { name: "저장하고 다음" }).click();
+  await page.getByRole("button", { name: "초안 저장" }).click();
 
   await expect(page.getByText("인터넷 연결이 필요합니다", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "필요 정보", exact: true })).toHaveCount(0);
@@ -119,7 +119,7 @@ test("a command-phase transport loss clears the owner view before the promise re
 
   backend.transportFailureRpc = "save_owner_settings_field";
   await page.getByRole("textbox", { name: "정률 수수료율" }).fill(SYNTHETIC_OWNER_VALUE);
-  await page.getByRole("button", { name: "저장하고 다음" }).click();
+  await page.getByRole("button", { name: "초안 저장" }).click();
 
   await expect(page.getByText("인터넷 연결이 필요합니다", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "필요 정보", exact: true })).toHaveCount(0);
@@ -154,7 +154,7 @@ test("the product-first workspace paginates, compares one HS offer with PPL and 
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "필요 정보", exact: true })).toBeVisible();
 
-  await page.getByRole("button", { name: "판매 판단 작업공간" }).click();
+  await page.getByRole("button", { name: "판매 판단" }).click();
   await expect(page.getByRole("heading", { name: "상품", exact: true })).toBeVisible();
   const continuation = page.getByRole("region", { name: "페이지 이어보기" }).filter({ hasText: "상품" });
   await continuation.getByRole("button", { name: "더 보기" }).click();
@@ -171,10 +171,10 @@ test("the product-first workspace paginates, compares one HS offer with PPL and 
   await expect(page.getByLabel("서버 우승 후보")).toContainText("홈쇼핑 #32 · PPL 없음 · BUY");
   await expect(page.getByRole("table", { name: "서버 순위" })).toContainText("TEST");
 
-  await page.getByRole("button", { name: "소유자 설정 작업공간" }).click();
+  await page.getByRole("button", { name: "필요 정보" }).click();
   backend.malformedNextOwnerCommand = true;
   await page.getByRole("textbox", { name: "정률 수수료율" }).fill(SYNTHETIC_OWNER_VALUE);
-  await page.getByRole("button", { name: "저장하고 다음" }).click();
+  await page.getByRole("button", { name: "초안 저장" }).click();
   await expect(page.getByText("인터넷 연결이 필요합니다", { exact: true })).toBeVisible();
   await page.reload();
   await expect(page.getByRole("heading", { name: "보류 명령", exact: true })).toBeVisible();
@@ -190,7 +190,7 @@ test("stale commands and unavailable rereads fail closed without echoing the sub
 
   backend.failNextOwnerCommandAsStale = true;
   await page.getByRole("textbox", { name: "정률 수수료율" }).fill(SYNTHETIC_OWNER_VALUE);
-  await page.getByRole("button", { name: "저장하고 다음" }).click();
+  await page.getByRole("button", { name: "초안 저장" }).click();
   await expect(page.getByRole("alert")).toHaveText("소유자 설정을 불러올 수 없습니다");
   await expect(page.locator("body")).not.toContainText(SYNTHETIC_OWNER_VALUE);
   expect(await page.evaluate(() => Object.keys(window.localStorage))).toEqual([]);
