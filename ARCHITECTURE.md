@@ -6,7 +6,7 @@
 > enforce the repository's binding checks. Fix staleness in the same commit
 > that exposes it.
 
-*Last verified: 2026-07-22 @ 5fa2dbec5067e1cfcd2f0443dfd9b9728abff4e0 + Task 6 candidate*
+*Last verified: 2026-07-23 @ 7e08cfb2ff60649e878a5a2f93cba4b4609e5f2e + unified beta UI cumulative verification*
 
 ---
 
@@ -17,9 +17,11 @@ archived, unsupported iOS reference tree and a local Windows web client for a
 product-first selling-package workflow. The selected future deployment has one
 operational owner account, one persistent authenticated owner session, one
 laptop, and one installed Windows PWA. The private owner-settings API and the
-one-user Korean owner-settings center, product-first decision workspace, and
-installable static-only PWA now exist locally with synthetic browser coverage;
-managed deployment and physical installation do not.
+one-user Korean web shell now exist locally with three primary destinations
+(`필요 정보`, `판매 판단`, and `근거·이력`), all ten server-ordered owner
+fields on one page, an answer-first product-first recommendation workspace, and
+an installable static-only PWA with synthetic browser coverage. Managed
+deployment and physical installation do not.
 Legacy local-development setup and historical fixtures retain two-owner
 compatibility. Owners record broadcast slots and results, PPL contracts,
 payments, and allocations; the database derives every P&L metric in exactly
@@ -127,8 +129,8 @@ decoder and introduces no runtime mapper or DTO. Counts are command-backed:
 `$ rg -n '^def test_' db/tests/test_ppl_offer_m1_e2e.py | wc -l` → 2, and
 `$ rg -n '\b(it|test)\(' web/acceptance/*.test.ts | wc -l` → 5. The complete
 local candidate reports DB `508 passed`, import `157 passed, 1 skipped`, unit
-`120 passed`, web unit `251 passed`, dynamic acceptance `5 passed`, Playwright
-`16 passed`, and smoke `OK`. These are local synthetic gates, not managed
+`120 passed`, web unit `304 passed`, dynamic acceptance `5 passed`, Playwright
+`17 passed`, and smoke `OK`. These are local synthetic gates, not managed
 deployment, activation, or physical Windows evidence.
 
 ---
@@ -169,12 +171,18 @@ Excel sources (gitignored; NEVER committed)
 - `scripts/ci_smoke.py` — `main` (`scripts/ci_smoke.py:190`) — the single smoke/gate entry (project smoke + all governance gates).
 
 The `web/` PWA is locally runnable and buildable. It contains strict wire
-adapters, one-session auth/capability fencing, actor-scoped recovery, the Korean
-needed-information workflow, product-first package comparison and owner-intent
-flow, explicit review/activation confirmation, history/restore, static-only
-offline handling, and a loopback-only synthetic Playwright contract. Local
-implementation GO does not imply managed deployment or physical Edge
-activation.
+adapters, one-session auth/capability fencing, actor-scoped recovery, one
+coherent Korean shell, all ten owner fields on one `필요 정보` page, the three
+primary destinations, product-first package comparison and owner-intent flow,
+an answer-first recommendation (including a neutral information-needed state),
+explicit review/activation confirmation, history/restore, static-only offline
+handling, and a loopback-only synthetic Playwright contract. Fresh cumulative
+verification at `7e08cfb2ff60649e878a5a2f93cba4b4609e5f2e` reports 28 Vitest
+files / 304 tests, TypeScript PASS, `build:ci` with 106 transformed modules and
+a 9-file distribution check, 17 Playwright tests on temporary loopback 4174,
+the synthetic-public production build with the same 106-module / 9-file
+summary, and project smoke `OK`. Local verification does not imply managed
+deployment or physical Edge activation.
 
 **Key directories:**
 | Path | Role |
@@ -183,7 +191,7 @@ activation.
 | `supabase/` | Schema source of truth: 25 migrations in `supabase/migrations/` + `supabase/config.toml` (local-stack posture pins; verified via `$ rg --files supabase/migrations | sort` → 25 paths) |
 | `db/` | `db/tests/` — 508 passing pytest tests against a live local stack via per-test scratch databases (`.venv/bin/python -m pytest db/tests -q` → `508 passed`) |
 | `ios/` | `ios/EvidenceLedger/` — archived, unsupported historical project/source/test inventory; not a current compatibility or acceptance surface |
-| `web/` | Local one-user React/Vite PWA: strict RPC adapters, auth/session fencing, actor-scoped recovery, Korean settings and product-first decision UI, 251 Vitest tests, 5 dynamic/static contract acceptance tests, and 16 synthetic Playwright tests; no managed deployment or physical installation |
+| `web/` | Local one-user React/Vite PWA: strict RPC adapters, auth/session fencing, actor-scoped recovery, unified Korean shell, all-ten-fields owner page, three primary destinations, answer-first product decision UI, 304 Vitest tests, 5 dynamic/static contract acceptance tests, and 17 synthetic Playwright tests; no managed deployment or physical installation |
 | `scripts/` | Governance gates + shell harnesses, plus guarded Task-3 policy operations and persisted-snapshot measurement clients |
 | `tests/` | `tests/unit/` — 120 passing tests (gate scripts, golden extraction, cross-source reconciliation, and policy/package measurement clients; `.venv/bin/python -m pytest tests/unit -q` → `120 passed`) |
 | `docs/` | Owner manual (`docs/MANUAL.md`), approved design spec, handoff, data-source analyses |
@@ -621,4 +629,4 @@ relied upon.
 
 ---
 
-*Last verified: 2026-07-22 @ 5fa2dbec5067e1cfcd2f0443dfd9b9728abff4e0 + Task 6 candidate*
+*Last verified: 2026-07-23 @ 7e08cfb2ff60649e878a5a2f93cba4b4609e5f2e + unified beta UI cumulative verification*

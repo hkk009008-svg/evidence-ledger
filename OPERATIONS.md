@@ -33,7 +33,9 @@ The approved PPL client pivot is an internet-required Windows PWA backed by
 managed Supabase. The `web/` directory contains the locally verified one-user
 owner center and product-first decision workspace: exact dependencies and
 lockfile, strict RPC adapters, one persistent auth session, actor-scoped
-recovery, Korean settings and 상품 → 홈쇼핑 → PPL/no-PPL → 추천 pages, explicit
+recovery, one Korean shell with `필요 정보`, `판매 판단`, and `근거·이력` as
+its three primary destinations, all ten owner fields on one page, and an
+answer-first 상품 → 홈쇼핑 → PPL/no-PPL recommendation. It also contains explicit
 review/activation confirmation, history/restore, an installable static-only
 shell, Vitest coverage, and a loopback-only Playwright harness. Use Node.js
 22.12 or newer (the exact development line is pinned in `web/.nvmrc`):
@@ -46,6 +48,13 @@ npm run typecheck
 npm run build:ci
 npm run test:e2e
 ```
+
+The unified-UI cumulative run reports 28 Vitest files / 304 tests, TypeScript
+PASS, `build:ci` with 106 transformed modules and a 9-file distribution check,
+17 Playwright tests on temporary loopback 4174, a synthetic-public production
+build with the same 106-module / 9-file summary, and project smoke `OK`. The
+production check uses synthetic public configuration in an isolated worktree;
+it does not read or copy the teaching checkout's ignored local configuration.
 
 The owner center, product-first decision workspace, installability assets, and
 static-only offline shell are complete local slices, not product availability.
@@ -69,7 +78,7 @@ private workbook.
 The producing commands report: public-RPC E2E `2 passed`; complete DB `508
 passed`; import `157 passed, 1 skipped` with the sole skip `Gate D manual_only:
 Task 4 SKIPPED-NOT-APPLICABLE`; unit and `--runxfail` `120 passed` each; web
-unit `251 passed`; dynamic DB-to-web acceptance `5 passed`; Playwright `16
+unit `304 passed`; dynamic DB-to-web acceptance `5 passed`; Playwright `17
 passed`; explicit RLS/grant/API/write/evaluation selection `204 passed`; and
 project smoke `OK`. The ignored comparison artifact is supplied only to the
 dedicated acceptance config:
@@ -162,7 +171,8 @@ created by local implementation or synthetic verification.
 After a separately authorized deployment and one-owner provisioning, the one
 authenticated owner session reads the server-owned `필요 정보` status. Each
 field starts unanswered. `아직 모름` persists an explicit unknown state with
-no value; `저장하고 다음` appends a protected server-side draft revision.
+no value; `초안 저장` appends protected server-side draft revisions for the
+changed fields in server order.
 Saving never changes the current active policy.
 
 A complete draft is reviewed before the separate `정책 활성화` confirmation.
@@ -378,7 +388,7 @@ explicit interpreter instead.
 | import (live stack; accepted absence branch) | `PPL_GATE_D=manual_only .venv/bin/python -m pytest import/tests -q` (or `PPL_GATE_D=manual_only scripts/import_test.sh`) | 157 passed, 1 exact Task-4 not-applicable skip | **Task 6 local execution evidence** — full execution uses scratch databases on the already-running local stack |
 | governance unit | `.venv/bin/python -m pytest tests/unit -q` | 120 passed | **Task 6 local execution evidence** — `120 passed`; this is not a remote GitHub Actions result |
 | CI import-hermetic lane (no stack; nine files) | `.venv/bin/python -m pytest import/tests/test_parse_workbook.py import/tests/test_parse_agency_schedule.py import/tests/test_propose_merges.py import/tests/test_load_agency_unit.py import/tests/test_profile_agency_workbook.py import/tests/test_alias_integrity_unit.py import/tests/test_run_import_unit.py import/tests/test_reconcile_unit.py import/tests/test_checklist_coverage_unit.py --tb=short -q` | 121 passed | **Packet 4 local execution evidence** — `121 tests collected`, including all 13 checklist-coverage tests; this is not a remote GitHub Actions result |
-| web (complete local gate) | `cd web && npm run test:all` | 251 Vitest passed, then 16 Playwright passed | **Task 6 local execution evidence** — preserved dependencies and installed Chromium; no acquisition or managed endpoint |
+| web (complete local gate) | `cd web && npm run test:all` | 304 Vitest passed, then 17 Playwright passed | **Unified beta UI cumulative evidence** — preserved dependencies, installed Chromium, and temporary loopback 4174; no acquisition or managed endpoint |
 | governance smoke (all-in-one) | `.venv/bin/python scripts/ci_smoke.py` | exit 0, final line `OK` | Required after local integration |
 
 Collected inventory is not execution evidence. The merge postcheck reruns the
@@ -674,4 +684,4 @@ architecture-freshness mechanism itself remains unchanged.
   keys and the supported client boundary.
 
 ---
-*Last verified: 2026-07-22 @ 5fa2dbec5067e1cfcd2f0443dfd9b9728abff4e0 + Task 6 candidate*
+*Last verified: 2026-07-23 @ 7e08cfb2ff60649e878a5a2f93cba4b4609e5f2e + unified beta UI cumulative verification*
