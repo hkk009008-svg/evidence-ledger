@@ -800,6 +800,7 @@ def test_seal_appends_server_hashed_trust_evidence(db):
         formula_allocation_mode=SUPPORTED_PACKAGE_ALLOCATION_MODE,
     )
     sealed = _seal(db, seeded)["data"]
+    reset(db)
     assert db.execute(
         """select payload->>'evaluation_batch_id',
                   content_sha256=encode(public.digest(payload::text,'sha256'),'hex'),
