@@ -4,7 +4,7 @@ import { createOwnerSettingsApi, type OwnerSettingsRpcInvoker } from "./api/owne
 import { createPplApi, createSellingWorkflowPplApi, type RpcInvoker as PplRpcInvoker } from "./api/ppl-api";
 import { createSellingPackageApi, type RpcInvoker as SellingRpcInvoker } from "./api/selling-package-api";
 import { PplInternalError } from "./api/errors";
-import { createAppSupabaseClient } from "./api/supabase";
+import { createAppProductClient, createAppSupabaseClient } from "./api/supabase";
 import { ConfiguredApp } from "./app/App";
 import { AppController } from "./app/AppController";
 import { AppControllerProvider } from "./app/AppContext";
@@ -21,7 +21,7 @@ if (rootElement !== null) {
     const rawMode = import.meta.env.MODE;
     const mode = rawMode === "production" || rawMode === "development" ? rawMode : "test";
     const client = createAppSupabaseClient(readEnv(import.meta.env, mode));
-    const invoker = client as unknown as PplRpcInvoker & SellingRpcInvoker & OwnerSettingsRpcInvoker;
+    const invoker = createAppProductClient(client) as unknown as PplRpcInvoker & SellingRpcInvoker & OwnerSettingsRpcInvoker;
     const ppl = createSellingWorkflowPplApi(createPplApi(invoker));
     const selling = createSellingPackageApi(invoker);
     const owner = createOwnerSettingsApi(invoker);

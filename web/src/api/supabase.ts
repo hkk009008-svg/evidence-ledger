@@ -17,3 +17,7 @@ export function createAppSupabaseClient(env: AppEnv, storage: SessionStorageLike
     auth: createSupabaseAuthOptions(storage),
   });
 }
+
+export function createAppProductClient(client: ReturnType<typeof createAppSupabaseClient>) {
+  return client.schema("biz");
+}
