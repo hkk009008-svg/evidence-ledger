@@ -1,0 +1,1 @@
+{"code":"P0001","details":"{\"code\":\"PPL_PAYLOAD_LIMIT\",\"detail\":{\"actual\":51,\"limit\":50},\"message_ko\":\"허용된 항목 수를 초과했습니다.\",\"path\":\"/body/option_key\"}","hint":"ppl-offer-api-v1","message":"PPL_PAYLOAD_LIMIT"}

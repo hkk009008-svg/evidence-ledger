@@ -1,0 +1,1 @@
+{"code":"P0001","details":"{\"code\":\"PPL_UNKNOWN_FIELD\",\"detail\":null,\"message_ko\":\"허용되지 않은 필드입니다.\",\"path\":\"/body/extra\"}","hint":"ppl-offer-api-v1","message":"PPL_UNKNOWN_FIELD"}

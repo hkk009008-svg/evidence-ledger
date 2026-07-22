@@ -6,13 +6,12 @@
 > Work only in the authorized isolated worktree and prefix git commands with
 > `env -u GIT_INDEX_FILE`.
 
-**Status:** Reconciled through Task 3A. Task 2 is complete at `19f5c4f` and
-Task 3A is complete at `a93d071`; the generic PPL engine remains policy-inert.
-The dependency lock and local modules for Task 5A are present under separate
-owner authority, and the additive product-first HS-plus-PPL package contract
-has independent docs-contract GO. Task 3P backend work and narrowed Task 5A are
-now separately routable. Tasks 3B, 4, Task 5B onward, Task 6, and production
-activation keep the explicit gates below.
+**Status:** Reconciled through the reviewed Tasks 1–5 and product-first backend
+slices. Gate D is accepted as `manual_only`, so Task 4 is
+`SKIPPED-NOT-APPLICABLE`; the Task 6 synthetic local-acceptance candidate is
+green and awaits immutable Operator2 review. Real owner values, runtime policy
+activation, managed deployment, physical installation, and publication remain
+separately gated below.
 
 **Goal:** Deliver a Korean-first product-selling decision: select a product,
 compare real offered home-shopping slots, compare a linked PPL placement or
@@ -26,10 +25,11 @@ revisions, receipts, calculations, policy, evidence, and decisions. Ordinary
 clients use only the closed RPC contract. No client calculates a business
 result or writes a PPL table/view directly.
 
-**Milestone client:** one static React/TypeScript/Vite PWA installed on the
-Windows laptop and connected to managed Supabase over the internet. The PWA
-caches only static assets and a nonbusiness offline shell. The existing iOS
-client remains present and supported but receives no new PPL workflow.
+**Milestone client:** one static React/TypeScript/Vite PWA intended for a later
+Windows-laptop installation and managed-Supabase connection. The local
+candidate caches only static assets and a nonbusiness offline shell; it is not
+deployed or physically installed. The retained iOS tree is archived,
+unsupported historical reference and receives no new PPL workflow.
 
 **Frozen contract:** `docs/domain/ppl-offer-api-v1.md`, SHA-256
 `1c0f4f58632e14243f373c36abb3a78b08807cdd9dccd54eeb3cc8a16d5503a6`.
@@ -116,17 +116,22 @@ protocol.
 ### Gates B and C — formula plus risk/action policy
 
 Task 3A may build generic fail-closed infrastructure without owner values.
-Task 3B remains blocked until both active owners approve one versioned packet
+Task 3B remains blocked until the selected quorum approves one versioned packet
 covering formula metric/units, commission, VAT/cost/returns, package allocation,
 rounding, break-even, timezone, budgets, downside limits, reserve, manual BUY,
-pilot TEST booking, and the complete ordered five-action truth table.
+pilot TEST booking, and the complete ordered five-action truth table. Legacy
+`two_owner_v1` requires two current owners; the selected one-user product uses
+`single_owner_v1` and exactly one current owner through the reviewed owner-
+settings draft flow. Neither branch is activated by this plan.
 
 Private values, approval receipts, actor IDs, and activation evidence stay in
 the database or gitignored owner evidence. They are never copied into a commit.
 
 ### Gate D — initial input format
 
-Two distinct current active owners must record matching effective rulings:
+The effective ruling follows the same closed quorum version. The selected
+one-user product has an accepted `manual_only` disposition; legacy
+`two_owner_v1` retains its two-distinct-owner compatibility rule:
 
 - `manual_only`: Task 4 ends as `SKIPPED-NOT-APPLICABLE`; no Task-4 production
   file or commit exists.
@@ -150,14 +155,14 @@ or market-data schema is authorized.
 | 1 — membership/auth | Reviewed GO at `9a50d8e` | `2026-07-17-ppl-offer-task1-auth.md` | one existing commit; do not rewrite |
 | 2 — revisioned domain | Complete at `19f5c4f` | `2026-07-17-ppl-offer-task2-domain.md` | one reviewed local commit |
 | 3A — generic engine | Complete at `a93d071`; policy-inert | `2026-07-17-ppl-offer-task3-engine.md` | one reviewed infrastructure commit |
-| 3B — formula/policy | Blocked on Gates B/C | same Task-3 plan | separately authorized formula-doc commit; private operations stay untracked |
+| 3B — formula/policy | Runtime activation blocked on Gates B/C; `single_owner_v1` support is implemented without private values | same Task-3 plan + owner-settings plan | separately authorized private owner action; no activation commit |
 | 3P — product-first package | Docs-contract GO; separately routed implementation may remain policy-inert | `2026-07-18-product-first-selling-package-backend.md` | three reviewed local commits |
-| 4 — signed import | Blocked on Gate D | `2026-07-17-ppl-offer-task4-import.md` | skip or one reviewed local commit |
-| 5A — web foundation/wire | Dependency and contract gates complete; narrowed adapter slice separately routable | `2026-07-17-ppl-offer-task5-windows-pwa.md` | one reviewed local commit |
-| 5B — session/recovery | Wait for Task 3 GO + Gate D | same Task-5 plan | one reviewed local commit |
-| 5C — workflow/UI | Wait for 5B | same Task-5 plan | one reviewed local commit |
-| 5D — PWA/security/CI | Wait for 5C | same Task-5 plan | one reviewed local commit |
-| 6 — local acceptance | Wait for Tasks 1–5 and Gate D branch | `2026-07-17-ppl-offer-task6-acceptance.md` | one reviewed local commit |
+| 4 — signed import | `SKIPPED-NOT-APPLICABLE` under accepted `manual_only`; production surface absent | `2026-07-17-ppl-offer-task4-import.md` | no Task-4 production commit |
+| 5A — web foundation/wire | Reviewed local implementation complete | `2026-07-17-ppl-offer-task5-windows-pwa.md` | reviewed local commits through `6782538` |
+| 5B — session/recovery | Reviewed local implementation complete | same Task-5 plan | reviewed local commit `edd148f` |
+| 5C — workflow/UI | Reviewed local implementation complete | same Task-5 plan | reviewed local commit `ef4f42a` |
+| 5D — PWA/security/CI | Reviewed local implementation complete | same Task-5 plan | reviewed local commit `1716176` |
+| 6 — local acceptance | Director synthetic candidate green; immutable Operator2 review pending | `2026-07-17-ppl-offer-task6-acceptance.md` | one local acceptance commit only |
 
 The detailed child plan, not this summary, owns exact DDL, test bodies, files,
 wire decoders, and implementation commands.
@@ -291,7 +296,7 @@ Execute only
   navigation, static-only cache, offline fail-closed behavior, CSP/privacy
   scans, production preview, Playwright, and CI.
 
-Each slice uses TDD, independent review, and one local commit before the next.
+Each slice used TDD and independent review before the next.
 No path under `ios/` may change. No host, deployment, managed Auth change, user
 provisioning, or physical Windows claim is part of Task 5.
 
@@ -310,6 +315,8 @@ simulator, or iOS mutation.
 
 Task 6 may award **local implementation GO** only. Manual status remains
 `[개발 중]` or `[로컬 검증 완료·활성화 전]`, never `[사용 가능]`.
+The current candidate has completed the synthetic local gates and remains
+subject to immutable non-author Operator2 review.
 
 ---
 
@@ -321,7 +328,8 @@ to:
 1. choose the HTTPS static host and exact production origin;
 2. deploy the reviewed build and configure response security headers;
 3. disable managed self-signup and anonymous auth and set redirect allowlists;
-4. provision/verify exactly two approved managed users;
+4. provision/verify exactly one approved managed owner account and one
+   persistent session;
 5. run managed-project owner/viewer/nonmember tests using synthetic or approved
    data;
 6. install/relaunch/update/logout the deployed PWA in physical Edge on the

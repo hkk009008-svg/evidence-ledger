@@ -9,13 +9,14 @@
 **Contract:** `ppl-offer-api-v1`, SHA-256
 `1c0f4f58632e14243f373c36abb3a78b08807cdd9dccd54eeb3cc8a16d5503a6`.
 
-**Status:** **DISPATCH BLOCKED on reviewed local GO for Tasks 1, 2, 3, and all
-four Task-5 commits, plus one accepted Gate-D disposition.** If Gate D is
+**Status:** **DIRECTOR LOCAL ACCEPTANCE CANDIDATE GREEN; IMMUTABLE OPERATOR2
+REVIEW PENDING.** Tasks 1, 2, 3, and all four Task-5 slices have reviewed local
+GO, and Gate D is accepted as `manual_only`. If Gate D is
 `manual_csv_xlsx`, Task 4 must also have reviewed local GO. If Gate D is
 `manual_only`, Task 4 is recorded exactly `SKIPPED-NOT-APPLICABLE (owner
 selected manual_only)` and this task proves the file-import surface is absent.
-This task cannot choose Gate D or substitute synthetic test votes for the two
-owner receipts.
+This task cannot choose Gate D or substitute synthetic test votes for the
+selected quorum's real owner receipt.
 
 **Goal:** From a healthy local stack using fresh per-test scratch databases and
 a synthetic browser boundary, prove the complete
@@ -48,17 +49,19 @@ web acceptance.
   imports the exact exports reviewed in Task 5.
 - Do not use the developer/default database. Every database test uses the
   existing scratch-database fixture after tracked migrations and no seed.
-- Do not download a browser during `npm ci`; install Chromium explicitly for the
-  browser gate.
+- Use only the preserved lockfile-resolved dependency tree and installed
+  Chromium during the routed acceptance. Dependency or browser acquisition is a
+  separate authority.
 - Do not select a production host, deploy, mutate managed Supabase Auth or
   project settings, provision users, install on a physical Windows device,
   push, or merge.
 - Local implementation GO is not activation GO. Documentation uses
   `[로컬 검증 완료·활성화 전]`, never `[사용 가능]`, until the separately
   authorized activation packet passes.
-- Task 6 ends in one reviewed local commit. A Task-6 finding amends that commit;
-  a finding in Tasks 1–5 returns to the owning task and requires a fresh full
-  acceptance run.
+- Task 6 ends in one reviewed local commit. A Task-6 finding is fixed before
+  that sole commit; any later correction requires a separately routed additive
+  commit. A finding in Tasks 1–5 returns to the owning task and requires a
+  fresh full acceptance run.
 
 ## Files
 
@@ -84,6 +87,7 @@ web acceptance.
 - Modify: `docs/MANUAL.md`
 - Modify: `README.md`
 - Modify: `docs/superpowers/plans/2026-07-17-ppl-offer-decision-engine-milestone1.md`
+- Modify: `docs/superpowers/plans/2026-07-17-ppl-offer-task6-acceptance.md`
 - Create only under ignored scratch:
   `.superpowers/sdd/ppl-offer-decision-m1/acceptance-<uuid>/`
 
@@ -115,9 +119,9 @@ export function decodeCommandResponse(
 export function decodePostgrestError(value: unknown): PplExpectedError;
 ```
 
-If Task 5 reviewed different names, amend Task 5 before its GO and update this
-plan/API-consumer reference in the same plan-review commit. Task 6 must not
-invent an acceptance-only adapter.
+If the reviewed Task 5 names differ, stop Task 6 and return the finding to the
+owning task. Task 6 must not invent an acceptance-only adapter or rewrite a
+reviewed Task 5 commit.
 
 ---
 
@@ -318,6 +322,7 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     environment: "node",
+    env: { PPL_TASK6_ACCEPTANCE: "1" },
     include: ["acceptance/**/*.test.ts"],
     passWithNoTests: false,
     testTimeout: 10_000,
@@ -334,8 +339,9 @@ export default defineConfig({
   - empty read → `decodeReadResponse("list_ppl_choice_set_cards", value)`;
   - confirmed absent → `decodeReadResponse("get_ppl_command_result", value)`;
   - missing scenario → `decodeReadResponse("get_ppl_offer_comparison", value)`;
-  - the four error fixtures → `decodePostgrestError(value)` and the exact fixed
-    code/Korean-copy mapping.
+  - the four error fixtures → independently parse `details`, require its
+    code/path/`message_ko` to match the literal client mapping, reject a
+    one-field Korean-copy drift, then call `decodePostgrestError(value)`.
 
   Add one table-driven mutation per fixture that inserts an extra nested key and
   require `WireContractError`. Do not copy fixture JSON into TypeScript.
@@ -365,18 +371,20 @@ frozen-contract failure and must be repaired in its owning task.
 
 The main test must execute these assertions in order:
 
-1. Insert exactly two active synthetic owners; assert the active member and
-   active owner counts are both exactly two. The nonmember UUID has no row; do
-   not insert a third active member.
+1. Insert exactly one active synthetic owner; assert the active member and
+   active owner counts are both exactly one. The nonmember UUID has no row; do
+   not insert another active member in the main test.
 2. Seed only synthetic channel/product/program/slot references.
 3. Through public RPCs, create one vendor, one choice set, three offers, and one
    second revision; assert heads and append-only counts.
-4. Create the exact reviewed synthetic formula/risk fixtures from Task 3, record
-   two distinct owner approvals, and activate them. These are test-only and do
-   not represent an owner business ruling.
-5. Record one complete manual scenario set per current offer, seal once, retry
-   the same command UUID/envelope, and assert `replayed` changes false→true while
-   `data` is byte-equivalent as JSON.
+4. Complete the reviewed synthetic owner-settings draft through public RPCs,
+   review it as the same owner, and activate the `single_owner_v1`/`manual_only`
+   policy. These are test-only and do not represent a real owner business
+   ruling or activation.
+5. Read formula/rule/method inputs through public
+   `get_ppl_scenario_requirements`, record one complete manual scenario set per
+   current offer, seal once, retry the same command UUID/envelope, and assert
+   `replayed` changes false→true while `data` is byte-equivalent as JSON.
 6. Recover that command by actor/operation/UUID and require `state=applied` plus
    the replay envelope. Recover a fresh UUID and require locked
    `confirmed_absent` with `response:null`.
@@ -388,20 +396,21 @@ The main test must execute these assertions in order:
    later revision, reseal, and require three server actions.
 10. Probe each otherwise eligible owner decision inside a rolled-back
     transaction; then submit two eligible decisions concurrently through two
-    authenticated connections. Require one winner, one `PPL_*` rejection, one
-    booking, committed amount within the synthetic policy, and idempotent replay
-    of the winner.
+    authenticated connections. Require one winner, the exact serialized loser
+    `PPL_STALE_EVALUATION`, one booking, committed amount within the synthetic
+    policy, and idempotent replay of the winner.
 11. Exhaust reference, scenario-requirement, choice-card, comparison, evidence,
     and history pagination with `limit=1`; retain identical headers/snapshot,
     reject duplicate IDs, and require terminal `next_cursor:null`.
 12. Authenticate the no-row nonmember and require no commercial data and false
     capabilities. Put viewer capability in a separate fresh test with exactly
-    two active members (one owner, one viewer), so the main two-owner invariant
+    two active members (one owner, one viewer), so the main one-owner invariant
     is never weakened.
 13. Assert no placement/allocation/outcome/provider row is created.
-14. If `PPL_E2E_OUTPUT` is set, require an absolute nonsymlink path under
-    `.superpowers/sdd/ppl-offer-decision-m1/`, refuse a pre-existing file, and
-    write exactly:
+14. If `PPL_E2E_OUTPUT` is set, require the lexical ignored root to be a real
+    directory whose strict realpath is unchanged, require both lexical and
+    resolved containment for an absolute nonsymlink output, reject a root or
+    descendant symlink escape, refuse a pre-existing file, and write exactly:
 
 ```json
 {"artifact_schema_version":1,"contract_version":"ppl-offer-api-v1","source":"synthetic_db_e2e","comparison_response":{}}
@@ -433,14 +442,15 @@ or artifact written before the test passes blocks Task 6.
 ## Step 4: Bind Gate D to executable import parity or exact absence
 
 - [ ] Create `import/tests/test_ppl_offer_contract_parity.py`. At module load,
-  require `PPL_GATE_D` to be exactly `manual_only` or `manual_csv_xlsx`; any
-  missing/other value is a hard error.
+  require `PPL_GATE_D` to be exactly `manual_only`; any missing/other value is
+  a hard error for this accepted route.
 
-Both branches record the already accepted wire status with two reserved
-synthetic owner votes in the fresh test database and read it back through
-`get_ppl_decision_capabilities`. Those test rows prove runtime behavior only;
-the scratch acceptance record separately cites the real ruling digest,
-reference, and two owner receipts.
+The selected `manual_only` branch records the already accepted wire status by
+activating one complete synthetic `single_owner_v1` draft in the fresh test
+database and reads it back through `get_ppl_decision_capabilities`. Those test
+rows prove runtime behavior only; the ignored acceptance record separately
+cites the accepted one-user/manual-only route evidence. A future
+`manual_csv_xlsx` branch must arrive with its own reviewed ruling and Task-4 GO.
 
 For `manual_only`, the test must require:
 
@@ -452,19 +462,9 @@ For `manual_only`, the test must require:
 - the file-lane parity test is the sole expected skip, with reason exactly
   `Gate D manual_only: Task 4 SKIPPED-NOT-APPLICABLE`.
 
-For `manual_csv_xlsx`, no parity test may skip. Generate the Task-4 synthetic
-59-column CSV and reference manifest, accept every review row, record the
-synthetic import approval, and execute the loader. Create the same facts through
-the public manual command lane. Compare exact database tuples for:
-
-- offer quote/VAT/cost/currency/state/source/revision reason;
-- deliverable channel/program/times/modes/counts/rights/terms;
-- constraint code/value/scope/source/confirmation;
-- scenario mode/rationale/baseline/rule/method/metric/unit and all three values.
-
-Require equal tuples, zero evaluation batches, zero placements, and zero
-allocations after import. The loader may prepare facts but cannot seal, decide,
-book, allocate, or activate policy.
+A future `manual_csv_xlsx` acceptance requires its own reviewed Task-4
+implementation, ruling, replacement parity test, and route. It is not selected
+or executable by changing this run's environment variable.
 
 - [ ] Run exactly the accepted branch:
 
@@ -472,12 +472,10 @@ book, allocate, or activate policy.
 PPL_GATE_D=manual_only \
   /Users/hyungkoookkim/evidence-ledger/.venv/bin/python -m pytest \
   import/tests/test_ppl_offer_contract_parity.py -q
-# For the separately accepted alternative, replace manual_only with
-# manual_csv_xlsx; never run both and choose the greener result.
 ```
 
-Expected: `manual_only` has one exact expected skip; `manual_csv_xlsx` has zero
-skips and exact fact parity. Any other skip blocks acceptance.
+Expected: `manual_only` has one exact expected skip. Any other skip blocks
+acceptance.
 
 ## Step 5: Consume the ignored database artifact in the reviewed web decoder
 
@@ -494,9 +492,19 @@ import { decodeReadResponse } from "../src/api/decoders";
 
 const WEB_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const REPO_ROOT = resolve(WEB_ROOT, "..");
-const ALLOWED_ROOT = realpathSync(
-  resolve(REPO_ROOT, ".superpowers/sdd/ppl-offer-decision-m1"),
-);
+const LEXICAL_ROOT = resolve(REPO_ROOT, ".superpowers/sdd/ppl-offer-decision-m1");
+
+function resolveAcceptanceRoot(
+  marker: string | undefined,
+  resolvePath: (path: string) => string = realpathSync,
+): string | null {
+  if (marker !== "1") return null;
+  const physicalRoot = resolvePath(LEXICAL_ROOT);
+  if (physicalRoot !== LEXICAL_ROOT) {
+    throw new Error("acceptance scratch root must not be a symlink");
+  }
+  return physicalRoot;
+}
 
 function exactObject(value: unknown): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -506,13 +514,36 @@ function exactObject(value: unknown): Record<string, unknown> {
 }
 
 describe("database-to-web PPL contract", () => {
-  it("decodes the exact synthetic public comparison response", () => {
+  it("reads the synthetic comparison only in the dedicated acceptance run", () => {
+    const marker = process.env.PPL_TASK6_ACCEPTANCE;
+    if (marker !== "1") {
+      let resolvedScratch = false;
+      expect(resolveAcceptanceRoot(marker, () => {
+        resolvedScratch = true;
+        throw new Error("default collection must not resolve acceptance scratch");
+      })).toBeNull();
+      expect(resolvedScratch).toBe(false);
+      expect(() => resolveAcceptanceRoot("1", () => "/tmp/outside")).toThrow(
+        "acceptance scratch root must not be a symlink",
+      );
+      expect(process.env.PPL_E2E_INPUT).toBeUndefined();
+      return;
+    }
+    const allowedRoot = resolveAcceptanceRoot(marker);
+    if (allowedRoot === null) throw new Error("acceptance scratch is unavailable");
     const configured = process.env.PPL_E2E_INPUT;
     if (configured === undefined || !configured.startsWith("/")) {
       throw new Error("PPL_E2E_INPUT must be an absolute path");
     }
-    const input = realpathSync(configured);
-    if (!input.startsWith(`${ALLOWED_ROOT}${sep}`)) {
+    const lexicalInput = resolve(configured);
+    if (
+      lexicalInput !== configured
+      || !lexicalInput.startsWith(`${LEXICAL_ROOT}${sep}`)
+    ) {
+      throw new Error("PPL_E2E_INPUT is outside ignored acceptance scratch");
+    }
+    const input = realpathSync(lexicalInput);
+    if (!input.startsWith(`${allowedRoot}${sep}`)) {
       throw new Error("PPL_E2E_INPUT is outside ignored acceptance scratch");
     }
     const artifact = exactObject(JSON.parse(readFileSync(input, "utf8")));
@@ -535,9 +566,11 @@ describe("database-to-web PPL contract", () => {
 });
 ```
 
-The local cast is only from a just-validated generic object to inspect its four
-artifact wrapper keys; it never casts the comparison. The reviewed strict
-decoder owns all business DTO validation.
+Default collection never resolves the ignored directory. The dedicated branch
+requires both lexical and resolved containment and rejects a symlinked scratch
+root before reading. The local cast is only from a just-validated generic
+object to inspect its four artifact wrapper keys; it never casts the
+comparison. The reviewed strict decoder owns all business DTO validation.
 
 - [ ] Run the dynamic parity gate with the artifact produced by Step 3:
 
@@ -563,11 +596,7 @@ artifact or malformed server response blocks acceptance.
 set -euo pipefail
 ROOT="$(env -u GIT_INDEX_FILE git rev-parse --show-toplevel)"
 cd "$ROOT"
-: "${PPL_GATE_D:?set PPL_GATE_D from the recorded Gate-D owner ruling}"
-case "$PPL_GATE_D" in
-  manual_only|manual_csv_xlsx) ;;
-  *) echo "PPL_GATE_D must be manual_only or manual_csv_xlsx" >&2; exit 2 ;;
-esac
+PPL_GATE_D=manual_only
 PYTHON=/Users/hyungkoookkim/evidence-ledger/.venv/bin/python
 test -x "$PYTHON"
 "$PYTHON" -c '
@@ -599,12 +628,12 @@ PPL_GATE_D="$PPL_GATE_D" "$PYTHON" -m pytest import/tests -q
 "$PYTHON" -m pytest tests/unit --runxfail -q
 
 cd web
-npm ci --ignore-scripts
+test -d node_modules
+./node_modules/.bin/playwright --version
 npm run test
 npm run build:ci
 PPL_E2E_INPUT="$E2E_ARTIFACT" \
   ./node_modules/.bin/vitest run --config vitest.acceptance.config.ts
-npx playwright install chromium
 npm run test:e2e
 cd ..
 
@@ -614,8 +643,8 @@ env -u GIT_INDEX_FILE git status --short --branch
 ```
 
 Expected: every command exits zero. `manual_only` has only the one documented
-import-parity skip; `manual_csv_xlsx` has none. Browser tests make no unmocked
-Supabase request. Record the accepted Gate-D value, exact pass/skip counts,
+import-parity skip. Browser tests make no unmocked Supabase request. Record the
+accepted Gate-D value, exact pass/skip counts,
 artifact SHA-256, and commands in `$RUN_DIR/acceptance.md`. The directory stays
 ignored and contains synthetic evidence only.
 
@@ -629,8 +658,8 @@ ignored and contains synthetic evidence only.
   db/tests/test_ppl_offer_api_contract.py \
   db/tests/test_ppl_offer_write_path.py \
   db/tests/test_ppl_offer_evaluation.py -q
-rg -n '^\s*exposed_schemas\s*=' supabase/config.toml
-rg -n '\.from\(' web/src
+rg -n '^\s*schemas\s*=' supabase/config.toml
+rg -n '\.from\(' web/src --glob '!**/*.test.*'
 rg -n 'dangerouslySetInnerHTML|sb_secret_[A-Za-z0-9_-]{16,}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|BEGIN [A-Z ]*PRIVATE KEY' \
   web/src web/public --glob '!**/*.test.*'
 rg -n -i 'labangba|naver.*datalab|cookie|captcha|scrap|provider.*(url|key)' \
@@ -647,10 +676,12 @@ collection code, tracked real-data/config files, and iOS changes are absent
 after contextual review. The only client-visible RPCs are the frozen ordinary
 allowlist; operations-only RPCs remain absent from web production source.
 
-## Step 8: Obtain independent whole-range review
+## Step 8: Define the final-byte advisory review contract
 
-- [ ] Launch fresh read-only verification over the exact Task-1-through-Task-6
-  candidate range and require separate GO/NITS/FAIL sections for:
+- [ ] Only after Step 9 truth sync and its final gate refresh, launch two fresh
+  read-only reviews over the exact final uncommitted bytes: one specification
+  review and one code-quality/security review. Require each to classify
+  Critical/Important/Nit findings across:
 
   - contract hash, closed schemas, errors, scalars, and pagination;
   - authorization-before-parse, RLS, grants, view nesting, and receipt privacy;
@@ -662,19 +693,20 @@ allowlist; operations-only RPCs remain absent from web production source.
   - provider, real-data, credential, iOS-change, deployment, push, and merge
     absence.
 
-Record the verdict and file:line evidence in the ignored run directory and
-verify the reviewer process exits. A Task-1–5 finding returns to that task's
-single reviewed commit and restarts Step 6. A Task-6 finding is fixed before the
-Task-6 commit (or amended into it) and also restarts Step 6.
+Record both dispositions and file:line evidence in the ignored run directory
+and verify both reviewer processes exit. Resolve every Critical or Important
+finding inside scope before the sole commit. A Task-1–5 finding returns to that
+task and restarts Step 6. A Task-6 finding is fixed before the sole Task-6
+commit and also restarts Step 6.
 
 ## Step 9: Synchronize local truth without claiming activation
 
-- [ ] Only after fresh acceptance and independent GO:
+- [ ] Only after fresh acceptance:
 
   - update `docs/MANUAL.md` PPL workflow markers to
     `[로컬 검증 완료·활성화 전]`; retain provider, probability, comparable,
     outcome, chat, learning, and model work as planned/unavailable;
-  - document Node `>=22.12.0`, clean install, tests, build, preview, recovery,
+  - document Node `>=22.12.0`, locked dependency posture, tests, build, preview, recovery,
     offline behavior, Gate-D local operation, and troubleshooting in
     `OPERATIONS.md`; keep deployment/Auth/user/physical-install instructions
     under a clearly blocked activation section;
@@ -706,6 +738,10 @@ Expected: smoke/web gates pass. Any `[사용 가능]` match must be unrelated
 pre-existing functionality supported by current evidence; no new PPL decision
 screen or activation claim uses it.
 
+- [ ] With the truth-synchronized gates green, execute both Step-8 advisory
+  reviews over these final bytes and resolve every material finding before
+  staging.
+
 ## Step 10: Review, make one local acceptance commit, and stop
 
 - [ ] Inspect exact scope and staged paths:
@@ -729,7 +765,8 @@ env -u GIT_INDEX_FILE git add \
   import/tests/test_ppl_offer_contract_parity.py \
   web/vitest.acceptance.config.ts web/acceptance \
   ARCHITECTURE.md OPERATIONS.md docs/MANUAL.md README.md \
-  docs/superpowers/plans/2026-07-17-ppl-offer-decision-engine-milestone1.md
+  docs/superpowers/plans/2026-07-17-ppl-offer-decision-engine-milestone1.md \
+  docs/superpowers/plans/2026-07-17-ppl-offer-task6-acceptance.md
 env -u GIT_INDEX_FILE git diff --cached --name-status
 env -u GIT_INDEX_FILE git commit -m "test: accept PPL offer decision milestone locally"
 ```
@@ -739,8 +776,8 @@ clean task-owned diff. Do not push or merge.
 
 Stop and request a separate owner-authorized activation task. That later task
 must choose the HTTPS host/origin, deploy the exact reviewed static build,
-configure managed signup/anonymous/redirect settings, verify the approved two
-users and role boundaries, install/relaunch/update/logout in physical Microsoft
+configure managed signup/anonymous/redirect settings, verify the approved one
+owner account and role boundaries, install/relaunch/update/logout in physical Microsoft
 Edge on the Windows laptop, and record rollback/backup/monitoring/support
 evidence. None of those external effects or claims is implied by local Task-6
 GO.

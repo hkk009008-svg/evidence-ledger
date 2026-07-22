@@ -30,31 +30,64 @@ or operate it.
 ### Windows owner center — local implementation
 
 The approved PPL client pivot is an internet-required Windows PWA backed by
-managed Supabase. The `web/` directory now contains the locally reviewed
-one-user owner center: exact dependencies and lockfile, strict RPC adapters,
-one persistent auth session, actor-scoped recovery, the Korean `필요 정보`
-status-plus-step page, explicit review/activation confirmation, history/restore,
-Vitest coverage, and a loopback-only Playwright harness. Use Node.js 22.12 or
-newer (the exact development line is pinned in `web/.nvmrc`):
+managed Supabase. The `web/` directory contains the locally verified one-user
+owner center and product-first decision workspace: exact dependencies and
+lockfile, strict RPC adapters, one persistent auth session, actor-scoped
+recovery, Korean settings and 상품 → 홈쇼핑 → PPL/no-PPL → 추천 pages, explicit
+review/activation confirmation, history/restore, an installable static-only
+shell, Vitest coverage, and a loopback-only Playwright harness. Use Node.js
+22.12 or newer (the exact development line is pinned in `web/.nvmrc`):
 
 ```bash
 cd web
-npm ci
-npm test
+test -d node_modules
+npm run test
 npm run typecheck
 npm run build:ci
 npm run test:e2e
 ```
 
-The owner center is a complete local slice, not product availability. The
-broader product-first decision workspace, installability assets, static-only
-offline shell, managed hosting, and physical Edge installation remain later
-work. Offline business operation, authenticated-response caching, business
-DTO/draft persistence, and command-body persistence remain prohibited.
+The owner center, product-first decision workspace, installability assets, and
+static-only offline shell are complete local slices, not product availability.
+Managed hosting and physical Edge installation remain later work. Offline
+business operation, authenticated-response caching, business DTO/draft
+persistence, and command-body persistence remain prohibited.
 
 Even after local web tests pass, do not choose a host, deploy, alter managed
 Supabase Auth/redirect settings, provision managed users, or claim a physical
 Windows/Edge install. Those are a separate owner-authorized activation task.
+
+#### Task 6 local acceptance profile
+
+The accepted local profile is `PPL_GATE_D=manual_only`. It uses fresh
+test-owned scratch databases on `127.0.0.1:54322`, a temporarily authorized
+local Auth/Kong endpoint on `127.0.0.1:54321`, the preserved lockfile-resolved
+`web/node_modules`, installed Chromium, and synthetic fixtures only. It does not
+run a seed, mutate the default database, acquire a dependency/browser, or read a
+private workbook.
+
+The producing commands report: public-RPC E2E `2 passed`; complete DB `508
+passed`; import `157 passed, 1 skipped` with the sole skip `Gate D manual_only:
+Task 4 SKIPPED-NOT-APPLICABLE`; unit and `--runxfail` `120 passed` each; web
+unit `251 passed`; dynamic DB-to-web acceptance `5 passed`; Playwright `16
+passed`; explicit RLS/grant/API/write/evaluation selection `204 passed`; and
+project smoke `OK`. The ignored comparison artifact is supplied only to the
+dedicated acceptance config:
+
+```bash
+PPL_GATE_D=manual_only \
+  /Users/hyungkoookkim/evidence-ledger/.venv/bin/python -m pytest import/tests -q
+cd web
+PPL_E2E_INPUT=/absolute/ignored/acceptance-UUID/e2e-comparison.json \
+  ./node_modules/.bin/vitest run --config vitest.acceptance.config.ts
+npm run test:all
+```
+
+`vitest.acceptance.config.ts` sets the dedicated acceptance marker. Without
+that config, the default unit collection proves it does not read the dynamic
+artifact; with that config, a missing, relative, symlink-escaped, or malformed
+artifact fails closed. A green local profile still grants no deployment,
+managed-user provisioning, policy activation, or physical installation.
 
 ---
 
@@ -341,11 +374,11 @@ explicit interpreter instead.
 
 | Suite | Command | Expected | Verification evidence |
 |-------|---------|----------|---------------------|
-| db (live stack) | `.venv/bin/python -m pytest db/tests -q` (or `scripts/db_test.sh`) | 506 passed | **Integration inventory** — `506 tests collected`; this integration postcheck does not start or alter the local stack |
-| import (live stack; 121 hermetic + 35 live-DB) | `.venv/bin/python -m pytest import/tests -q` (or `scripts/import_test.sh`) | 156 passed | **Integration inventory** — `156 tests collected`; full execution requires the already-running local stack |
-| governance unit | `.venv/bin/python -m pytest tests/unit -q` | 113 passed | **Packet 4 local execution evidence** — `113 tests collected`; this is not a remote GitHub Actions result |
+| db (live stack) | `.venv/bin/python -m pytest db/tests -q` (or `scripts/db_test.sh`) | 508 passed | **Task 6 local execution evidence** — `508 passed`; this acceptance does not start or alter the local stack |
+| import (live stack; accepted absence branch) | `PPL_GATE_D=manual_only .venv/bin/python -m pytest import/tests -q` (or `PPL_GATE_D=manual_only scripts/import_test.sh`) | 157 passed, 1 exact Task-4 not-applicable skip | **Task 6 local execution evidence** — full execution uses scratch databases on the already-running local stack |
+| governance unit | `.venv/bin/python -m pytest tests/unit -q` | 120 passed | **Task 6 local execution evidence** — `120 passed`; this is not a remote GitHub Actions result |
 | CI import-hermetic lane (no stack; nine files) | `.venv/bin/python -m pytest import/tests/test_parse_workbook.py import/tests/test_parse_agency_schedule.py import/tests/test_propose_merges.py import/tests/test_load_agency_unit.py import/tests/test_profile_agency_workbook.py import/tests/test_alias_integrity_unit.py import/tests/test_run_import_unit.py import/tests/test_reconcile_unit.py import/tests/test_checklist_coverage_unit.py --tb=short -q` | 121 passed | **Packet 4 local execution evidence** — `121 tests collected`, including all 13 checklist-coverage tests; this is not a remote GitHub Actions result |
-| web (Vitest) | `cd web && npm test` | 140 passed across 11 files | **Operator2 GO at `edd148f`** — `140 passed`; rerun after local integration |
+| web (complete local gate) | `cd web && npm run test:all` | 251 Vitest passed, then 16 Playwright passed | **Task 6 local execution evidence** — preserved dependencies and installed Chromium; no acquisition or managed endpoint |
 | governance smoke (all-in-one) | `.venv/bin/python scripts/ci_smoke.py` | exit 0, final line `OK` | Required after local integration |
 
 Collected inventory is not execution evidence. The merge postcheck reruns the
@@ -458,10 +491,12 @@ hand and bump the footer yourself:
 ### Full local verification (main checkout, stack up)
 
 ```bash
-scripts/ci_local.sh
+PPL_GATE_D=manual_only scripts/ci_local.sh
 ```
 
-Expected: db 506 passed, then import 128 passed (`scripts/ci_local.sh:4-5`).
+Expected: DB 508 passed, then import 157 passed with the one exact
+`Gate D manual_only: Task 4 SKIPPED-NOT-APPLICABLE` skip
+(`scripts/ci_local.sh:4-5`).
 Requires the repo-root `.venv` and an already-running local stack. The direct
 lane evidence is recorded in §5; `scripts/ci_local.sh` itself was not run in
 this review session.
@@ -489,7 +524,7 @@ jobs, all must pass (maiden green run: 28669957605):
 | Job | What it runs |
 |-----|--------------|
 | smoke | `python scripts/ci_smoke.py` (fetch-depth 0 so arch-freshness can resolve a merge-base, `.github/workflows/ci.yml:53`; installs BOTH requirements files, `:64`) |
-| pytest-unit | `pytest tests/unit -q`, then `python scripts/run_regression_pins.py`, then `check_no_ceremony.py` (`.github/workflows/ci.yml:90-98`). The fixed standard-library runner uses the active interpreter, no shell, and exactly `tests/unit --runxfail -q`, propagating the child exit code. Packet 4 locally executed and collected 113 unit tests; no new remote run is claimed |
+| pytest-unit | `pytest tests/unit -q`, then `python scripts/run_regression_pins.py`, then `check_no_ceremony.py` (`.github/workflows/ci.yml:90-98`). The fixed standard-library runner uses the active interpreter, no shell, and exactly `tests/unit --runxfail -q`, propagating the child exit code. Task 6 locally executed 120 unit tests; no new remote run is claimed |
 | import-hermetic | nine hermetic suite files / 121 tests, including all 13 checklist-coverage tests; the three live-DSN files remain excluded (`.github/workflows/ci.yml:118-135`) |
 | db-tests | supabase/setup-cli@v1 pinned `2.109.0` + GITHUB_TOKEN (`.github/workflows/ci.yml:155-163`), `supabase start`, `pytest db/tests -q` — no seeded users needed (`:171-182`) |
 
@@ -639,4 +674,4 @@ architecture-freshness mechanism itself remains unchanged.
   keys and the supported client boundary.
 
 ---
-*Last verified: 2026-07-21 @ 09127b5e486c0b6ca25f84d1bf4b835f41f52375*
+*Last verified: 2026-07-22 @ 5fa2dbec5067e1cfcd2f0443dfd9b9728abff4e0 + Task 6 candidate*

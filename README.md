@@ -20,9 +20,10 @@ build phases).
 Status: DB 스키마·가져오기 파이프라인은 현재 검증 대상이며, 활성 사용자 화면과 베타 대상은 Windows PWA입니다. `ios/EvidenceLedger/`는 지원하지 않는 보관용 참고 코드입니다.
 
 **Local implementation (not deployed):** the protected owner-settings API,
-strict web adapter, one-session auth/recovery controller, Korean `필요 정보`
-page, server-side draft/review/history flow, and synthetic Playwright coverage
-now exist. The broader product-first selling-package workflow remains bounded
+strict web adapters, one-session auth/recovery controller, Korean `필요 정보`
+page, product-first 상품 → 홈쇼핑 → PPL/no-PPL → 추천 workspace,
+server-side draft/review/history flow, and installable static-only PWA shell now
+exist and pass synthetic local acceptance. The complete workflow remains bound
 by the binding designs
 [docs/superpowers/specs/2026-07-17-ppl-offer-decision-engine-design.md](docs/superpowers/specs/2026-07-17-ppl-offer-decision-engine-design.md) and
 [docs/superpowers/specs/2026-07-17-ppl-offer-windows-pwa-design.md](docs/superpowers/specs/2026-07-17-ppl-offer-windows-pwa-design.md),
@@ -32,8 +33,10 @@ and the frozen transport contracts
 and [docs/domain/owner-settings-api-v1.md](docs/domain/owner-settings-api-v1.md).
 Private rates and limits still begin unanswered; `아직 모름` stores no value,
 and only an explicitly reviewed complete draft can request `manual_only`
-activation. This milestone has no provider, scraping, autonomous-purchase, or
-booking path. Broader chat/learning phases are deferred, not removed.
+activation. The server calculates and ranks; the human owner records the final
+intent. This milestone has no provider, scraping, probabilistic prediction,
+autonomous-purchase, or package-owner booking/spend path. Broader chat/learning
+phases are deferred, not removed.
 
 The source is implemented locally but is not deployed or physically installed.
 No managed authentication, real owner values, runtime policy activation, or
@@ -46,10 +49,12 @@ effect; local verification grants no deployment, publication, or integration.
     supabase start                         # local stack
     # Legacy synthetic/development compatibility only; not the selected setup:
     scripts/seed_users.sh <pw1> <pw2>
-    scripts/ci_local.sh                    # db + import verification only
+    PPL_GATE_D=manual_only scripts/ci_local.sh  # db + accepted import-absence gate
 
-For the already-provisioned local web toolchain, `cd web && npm run test:e2e`
-runs the synthetic loopback-only owner-center browser contract. It installs
-nothing and uses no real owner or business data.
+For the already-provisioned local web toolchain, `cd web && npm run test:all`
+runs the synthetic owner-center, product-first workflow, security, offline, and
+PWA browser contracts. It installs nothing and uses no real owner or business
+data. Local acceptance is **not** deployment, activation, or a physical Windows
+installation.
 
 Status: Phase 1 (foundation) — see docs/superpowers/plans/2026-07-02-phase1-foundation.md

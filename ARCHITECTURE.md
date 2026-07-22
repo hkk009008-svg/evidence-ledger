@@ -6,7 +6,7 @@
 > enforce the repository's binding checks. Fix staleness in the same commit
 > that exposes it.
 
-*Last verified: 2026-07-21 @ e593cc516bea0800bfa997c46e0f758cbae6a83f + Task 5 working tree*
+*Last verified: 2026-07-22 @ 5fa2dbec5067e1cfcd2f0443dfd9b9728abff4e0 + Task 6 candidate*
 
 ---
 
@@ -17,9 +17,9 @@ archived, unsupported iOS reference tree and a local Windows web client for a
 product-first selling-package workflow. The selected future deployment has one
 operational owner account, one persistent authenticated owner session, one
 laptop, and one installed Windows PWA. The private owner-settings API and the
-one-user Korean owner-settings center now exist locally with synthetic browser
-coverage; the broader product-first decision workspace, installable PWA, and
-managed deployment do not.
+one-user Korean owner-settings center, product-first decision workspace, and
+installable static-only PWA now exist locally with synthetic browser coverage;
+managed deployment and physical installation do not.
 Legacy local-development setup and historical fixtures retain two-owner
 compatibility. Owners record broadcast slots and results, PPL contracts,
 payments, and allocations; the database derives every P&L metric in exactly
@@ -110,9 +110,26 @@ revision for PPL candidates, fixes it to false for no-PPL candidates, and builds
 the same server-owned composite eligibility facts as the PPL evaluator before
 policy selection (`supabase/migrations/20260718000200_selling_package_evaluation.sql:821-923`).
 The existing server ranking and tie-break code consumes those corrected actions
-unchanged (`:962-978`). Deployment, booking, spend, the remaining Task-5C/5D
-decision-workspace and installability work, and accuracy follow-on activation
-remain outside this implementation.
+unchanged (`:962-978`). Task-5C/5D provide the local decision workspace and
+installability/security shell. Deployment, package-owner booking/spend effects,
+real policy activation, and accuracy follow-on activation remain outside this
+implementation.
+
+### Task 6 local acceptance boundary
+
+Task 6 adds one hash-pinned extractor, ten canonical synthetic JSON fixtures,
+two public-RPC scratch-DB tests, a `manual_only` parity/absence suite, and two
+web acceptance files. The database artifact is written only under ignored
+`.superpowers/sdd/ppl-offer-decision-m1/acceptance-<uuid>/`; the dedicated
+Vitest config passes its exact public read envelope to the existing Task-5
+decoder and introduces no runtime mapper or DTO. Counts are command-backed:
+`$ find tests/fixtures/ppl_offer_api_v1 -type f -name '*.json' | wc -l` → 10,
+`$ rg -n '^def test_' db/tests/test_ppl_offer_m1_e2e.py | wc -l` → 2, and
+`$ rg -n '\b(it|test)\(' web/acceptance/*.test.ts | wc -l` → 5. The complete
+local candidate reports DB `508 passed`, import `157 passed, 1 skipped`, unit
+`120 passed`, web unit `251 passed`, dynamic acceptance `5 passed`, Playwright
+`16 passed`, and smoke `OK`. These are local synthetic gates, not managed
+deployment, activation, or physical Windows evidence.
 
 ---
 
@@ -137,7 +154,7 @@ Excel sources (gitignored; NEVER committed)
                                                 │ active-member reads + active-owner command RPCs
                                                 ▼
                      ios/EvidenceLedger — archived, unsupported historical SwiftUI source
-                     web/ — local one-user Windows owner center (not installed or deployed)
+                     web/ — local one-user product-first Windows PWA (not installed or deployed)
 
   scripts/ + tests/unit/ + .github/workflows/ci.yml = governance harness
 ```
@@ -147,28 +164,28 @@ Excel sources (gitignored; NEVER committed)
 - `import/parse_agency_schedule.py` — `main` (`import/parse_agency_schedule.py:701`) — propose-only agency-workbook CLI (no DB access).
 - `scripts/configure_ppl_decision_policy.py` — `main` (`scripts/configure_ppl_decision_policy.py:270`) — guarded owner-side policy operation client; Task 3A does not invoke it.
 - `scripts/measure_ppl_offer_decision.py` — `main` (`scripts/measure_ppl_offer_decision.py:79`) — privileged persisted batch/result measurement over immutable sealed batch/evaluation sources; performs no formula or action selection.
-- `web/src/main.tsx` — local one-user owner-settings React entry point; builds and tests against synthetic/test configuration but is not an installed or deployed product.
+- `web/src/main.tsx` — local one-user owner-settings and product-first decision React entry point; builds and tests against synthetic/test configuration but is not an installed or deployed product.
 - Historical archived entry point: `ios/EvidenceLedger/Sources/EvidenceLedgerApp.swift:3-4` — `@main` SwiftUI app source; unsupported and not executed.
 - `scripts/ci_smoke.py` — `main` (`scripts/ci_smoke.py:190`) — the single smoke/gate entry (project smoke + all governance gates).
 
-The `web/` owner center is locally runnable and buildable. It contains strict
-wire adapters, one-session auth/capability fencing, actor-scoped recovery, the
-Korean needed-information workflow, explicit review/activation confirmation,
-history/restore, and a loopback-only synthetic Playwright contract. The broader
-product-first decision workspace and installability assets remain later work.
-Local implementation GO does not imply managed deployment or physical Edge
+The `web/` PWA is locally runnable and buildable. It contains strict wire
+adapters, one-session auth/capability fencing, actor-scoped recovery, the Korean
+needed-information workflow, product-first package comparison and owner-intent
+flow, explicit review/activation confirmation, history/restore, static-only
+offline handling, and a loopback-only synthetic Playwright contract. Local
+implementation GO does not imply managed deployment or physical Edge
 activation.
 
 **Key directories:**
 | Path | Role |
 |------|------|
-| `import/` | Python import pipeline: 2 pure parsers, 2 loaders (internal + agency), shared alias-integrity contract, merge-checklist, reconciler, orchestrator, profiler, measurement instrument (+ `import/tests/`, 156 collected tests: 121 hermetic + 35 separately gated live-DB) |
+| `import/` | Python import pipeline: 2 pure parsers, 2 loaders (internal + agency), shared alias-integrity contract, merge-checklist, reconciler, orchestrator, profiler, measurement instrument; the accepted `manual_only` run reports 157 passed and one exact Task-4 not-applicable skip |
 | `supabase/` | Schema source of truth: 25 migrations in `supabase/migrations/` + `supabase/config.toml` (local-stack posture pins; verified via `$ rg --files supabase/migrations | sort` → 25 paths) |
-| `db/` | `db/tests/` — 506 pytest tests against a live local stack via per-test scratch databases (`.venv/bin/python -m pytest -p no:cacheprovider --collect-only -q db/tests` → `506 tests collected`) |
+| `db/` | `db/tests/` — 508 passing pytest tests against a live local stack via per-test scratch databases (`.venv/bin/python -m pytest db/tests -q` → `508 passed`) |
 | `ios/` | `ios/EvidenceLedger/` — archived, unsupported historical project/source/test inventory; not a current compatibility or acceptance surface |
-| `web/` | Local one-user React/Vite owner center: strict RPC adapters, auth/session fencing, actor-scoped recovery, Korean needed-information/review/activation/history UI, 153 Vitest tests, and 5 synthetic Playwright tests; no managed deployment, physical installation, or broader product-first decision workspace |
+| `web/` | Local one-user React/Vite PWA: strict RPC adapters, auth/session fencing, actor-scoped recovery, Korean settings and product-first decision UI, 251 Vitest tests, 5 dynamic/static contract acceptance tests, and 16 synthetic Playwright tests; no managed deployment or physical installation |
 | `scripts/` | Governance gates + shell harnesses, plus guarded Task-3 policy operations and persisted-snapshot measurement clients |
-| `tests/` | `tests/unit/` — 94 tests (gate scripts, cross-source reconciliation, and policy/package measurement clients; `pytest -p no:cacheprovider --collect-only -q tests/unit` → 94) |
+| `tests/` | `tests/unit/` — 120 passing tests (gate scripts, golden extraction, cross-source reconciliation, and policy/package measurement clients; `.venv/bin/python -m pytest tests/unit -q` → `120 passed`) |
 | `docs/` | Owner manual (`docs/MANUAL.md`), approved design spec, handoff, data-source analyses |
 | `coordination/` | Tree-collision primitives: `coordination/bin/` claim/release-lock + `coordination/presence/` active-writer signal |
 | `.github/` | `.github/workflows/ci.yml` — 4 parallel Python CI jobs; archived iOS source is outside current CI, beta, and release scope |
@@ -307,7 +324,7 @@ receipt-bound where applicable, and server-owned.
 - `biz.broadcast_slots` deliberately has NO unique(channel, datetime): same-day rebroadcasts are legitimate (`supabase/migrations/20260702000300_biz_broadcasts.sql:21`).
 - Dropping the role existence guards in migration 1 breaks the scratch-DB harness on second run (roles are cluster-level; `supabase/migrations/20260702000100_schemas_roles.sql:10-17`).
 
-Test inventory: db suite = 472 tests (verified via `$ /Users/hyungkoookkim/evidence-ledger/.venv/bin/python -m pytest -p no:cacheprovider --collect-only -q db/tests` → `472 tests collected in 0.10s`). The `db` fixture starts at `db/tests/conftest.py:39`, installs scratch Supabase auth helpers, creates `test_` + uuid12 per test, applies all migrations, and DROPs WITH (FORCE) in finally — hermetic w.r.t. the default database.
+Test inventory: db suite = 508 passing tests (verified via `$ /Users/hyungkoookkim/evidence-ledger/.venv/bin/python -m pytest db/tests -q` → `508 passed`). The `db` fixture starts at `db/tests/conftest.py:39`, installs scratch Supabase auth helpers, creates `test_` + uuid12 per test, applies all migrations, and DROPs WITH (FORCE) in finally — hermetic w.r.t. the default database.
 
 ### §4.2 Import pipeline (Python, `import/`)
 
@@ -339,10 +356,10 @@ report is loud and hash-chained into `trust.evidence`.
 - `import/profile_agency_workbook.py` is an earlier, LOOSER profiler (read-only JSON; its numbers back `docs/data-sources/2026-07-03-agency-schedule-analysis.md`) — do not treat its counts as the parser's collapsed counts.
 - `import/measure_manual_example.py` is the committed measurement instrument behind the `docs/MANUAL.md` §3.5 worked example (scratch DB, create → import → query slot_pnl → DROP WITH (FORCE); `import/measure_manual_example.py:51-102`).
 
-Test inventory: 156 tests — 121 hermetic plus 35 live-DB tests
-(end-to-end 7 + load-staging 9 + agency-load 19). Verified via
-`$ .venv/bin/python -m pytest -p no:cacheprovider --collect-only -q import/tests`
-→ `156 tests collected`.
+Test inventory: 158 tests — 121 hermetic, 35 established live-DB tests
+(end-to-end 7 + load-staging 9 + agency-load 19), and two Task-6 Gate-D tests.
+The accepted `manual_only` execution reports `157 passed, 1 skipped`; the sole
+skip is the exact Task-4 not-applicable branch.
 
 ### §4.3 Archived iOS reference (`ios/EvidenceLedger/`, unsupported)
 
@@ -401,7 +418,7 @@ the binding remote enforcement path.
 
 **CI** (`.github/workflows/ci.yml`) — 4 parallel jobs, all required; maiden run green as historical GitHub Actions run 28669957605 (verified via `$ gh run view 28669957605` → all 4 jobs pass). Packet 4 counts below are local committed-target evidence and do not claim a new remote Actions run:
 - smoke (`.github/workflows/ci.yml:43`) — fetch-depth 0 (arch-freshness needs a merge-base), then `python scripts/ci_smoke.py` (:67).
-- pytest-unit (:69) — `tests/unit` (113 tests), then `python scripts/run_regression_pins.py` (:95), whose standard-library runner uses the active interpreter, no shell, and fixed `tests/unit --runxfail -q` argv before returning the child code unchanged; the exact workflow line and exported argv jointly satisfy R4. `check_no_ceremony.py` follows (:98).
+- pytest-unit (:69) — `tests/unit` (120 tests in the Task-6 local candidate), then `python scripts/run_regression_pins.py` (:95), whose standard-library runner uses the active interpreter, no shell, and fixed `tests/unit --runxfail -q` argv before returning the child code unchanged; the exact workflow line and exported argv jointly satisfy R4. `check_no_ceremony.py` follows (:98).
 - import-hermetic (:101) — nine hermetic suite files, 121 tests (`.github/workflows/ci.yml:118-135`), including all 13 checklist-coverage tests; the three live-DSN files remain excluded.
 - db-tests (:136, timeout 25m) — supabase/setup-cli pinned 2.109.0 with GITHUB_TOKEN (:155-163; unauthenticated "latest" was rate-limited on the maiden run), `supabase start` (:171), `pytest db/tests` (:182) — needs no seeded users.
 - Archived iOS source is outside every current CI, beta, and release acceptance lane.
@@ -593,7 +610,7 @@ the code:
 | 3 | `supabase/migrations/*.sql` inventory is non-empty AND every basename is timestamp-prefixed, `_MIGRATION_NAME_RE` (`scripts/ci_smoke.py:68`, checked :112-122) | the 25 migrations, all named 20260702000100-20260720000100 (verified via `$ rg --files supabase/migrations | sort` → 25 paths) |
 | 4 | DDL pins in the single `*_trust_evidence.sql`: tokens content_sha256, prev_hash, chain_hash, pg_advisory_xact_lock (`scripts/ci_smoke.py:138-141`; helper :126-136) | columns at `supabase/migrations/20260702000600_trust_evidence.sql:7-9`; lock call :54 |
 | 5 | DDL pins in the single `*_biz_metric_views.sql`: tokens commission_revenue, operating_profit, bep_ratio (`scripts/ci_smoke.py:142-145`) | `supabase/migrations/20260702000500_biz_metric_views.sql:37`, :43, :56 |
-| 6 | `docs/MANUAL.md` exists and carries a real Last-verified stamp, `_MANUAL_STAMP_RE` (`scripts/ci_smoke.py:65`, checked :147-157) | stamp at `docs/MANUAL.md:636` |
+| 6 | `docs/MANUAL.md` exists and carries a real Last-verified stamp, `_MANUAL_STAMP_RE` (`scripts/ci_smoke.py:65`, checked :147-157) | stamp at `docs/MANUAL.md:643` |
 | 7 | auth posture in `supabase/config.toml`: `[auth]` enable_signup is false AND `[auth.email]` enable_signup is true (`scripts/ci_smoke.py:161-179`) | `supabase/config.toml:176` + :225 (the twice-burned regression, §7) |
 
 **Co-evolution contract:** a new smoke invariant lands as ONE commit that adds
@@ -604,4 +621,4 @@ relied upon.
 
 ---
 
-*Last verified: 2026-07-21 @ e593cc516bea0800bfa997c46e0f758cbae6a83f + Task 5 working tree*
+*Last verified: 2026-07-22 @ 5fa2dbec5067e1cfcd2f0443dfd9b9728abff4e0 + Task 6 candidate*
