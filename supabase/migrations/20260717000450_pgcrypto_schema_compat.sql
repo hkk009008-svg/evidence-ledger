@@ -5,8 +5,7 @@ declare
   extension_oid oid;
   extension_schema name;
   extension_relocatable boolean;
-  signature_text text;
-  signature_oid regprocedure;
+  conflicting_signature regprocedure;
 begin
   select e.oid,n.nspname,e.extrelocatable
     into extension_oid,extension_schema,extension_relocatable
@@ -25,24 +24,27 @@ begin
       extension_schema;
   end if;
 
-  foreach signature_text in array array[
-    'public.digest(bytea,text)',
-    'public.digest(text,text)'
-  ] loop
-    signature_oid:=pg_catalog.to_regprocedure(signature_text);
-    if signature_oid is not null and not exists (
+  select p.oid::pg_catalog.regprocedure
+    into conflicting_signature
+    from pg_catalog.pg_proc p
+    join pg_catalog.pg_namespace n on n.oid=p.pronamespace
+   where n.nspname='public'
+     and p.proname='digest'
+     and not exists (
       select 1
         from pg_catalog.pg_depend d
        where d.classid='pg_catalog.pg_proc'::pg_catalog.regclass
-         and d.objid=signature_oid::oid
+         and d.objid=p.oid
          and d.refclassid='pg_catalog.pg_extension'::pg_catalog.regclass
          and d.refobjid=extension_oid
          and d.deptype='e'
-    ) then
-      raise exception 'pgcrypto compatibility rejects conflicting function %',
-        signature_text;
-    end if;
-  end loop;
+     )
+   order by p.oid
+   limit 1;
+  if conflicting_signature is not null then
+    raise exception 'pgcrypto compatibility rejects conflicting function %',
+      conflicting_signature;
+  end if;
 
   execute 'create schema if not exists extensions';
   if extension_schema='public' then

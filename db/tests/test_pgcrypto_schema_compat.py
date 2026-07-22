@@ -159,3 +159,22 @@ def test_compat_migration_fails_closed_on_invalid_precondition(
         with pytest.raises(psycopg.errors.RaiseException) as exc:
             connection.execute(COMPAT_MIGRATION.read_text(encoding="utf-8"))
         assert exc.value.diag.message_primary.startswith(expected_message)
+
+
+def test_compat_migration_rejects_unexpected_public_digest_overload():
+    with _scratch_database(pgcrypto_schema="extensions") as connection:
+        connection.execute(
+            """create function public.digest(
+                   p_data text,p_type text,p_extra text
+                 ) returns bytea language sql immutable strict
+                 as 'select p_data::bytea'"""
+        )
+        assert connection.execute(
+            """select has_function_privilege(
+                 'anon','public.digest(text,text,text)','EXECUTE')"""
+        ).fetchone() == (True,)
+        with pytest.raises(psycopg.errors.RaiseException) as exc:
+            connection.execute(COMPAT_MIGRATION.read_text(encoding="utf-8"))
+        assert exc.value.diag.message_primary.startswith(
+            "pgcrypto compatibility rejects conflicting function"
+        )
