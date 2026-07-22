@@ -7,19 +7,30 @@ import { App } from "../app/App";
 const key = "sb_publishable_synthetic_selling_package_tests";
 
 describe("readEnv", () => {
-  it("accepts HTTPS and literal local development origins", () => {
+  it("accepts HTTPS and the exact Mac beta loopback origin", () => {
     expect(readEnv({ VITE_SUPABASE_URL: "https://synthetic.supabase.co", VITE_SUPABASE_PUBLISHABLE_KEY: key }, "production")).toEqual({
       supabaseUrl: "https://synthetic.supabase.co",
       supabasePublishableKey: key,
     });
-    expect(readEnv({ VITE_SUPABASE_URL: "http://localhost", VITE_SUPABASE_PUBLISHABLE_KEY: key }, "development").supabaseUrl).toBe("http://localhost");
-    expect(readEnv({ VITE_SUPABASE_URL: "http://127.0.0.1", VITE_SUPABASE_PUBLISHABLE_KEY: key }, "development").supabaseUrl).toBe("http://127.0.0.1");
+    expect(readEnv({ VITE_SUPABASE_URL: "http://127.0.0.1:54321", VITE_SUPABASE_PUBLISHABLE_KEY: key }, "production")).toEqual({
+      supabaseUrl: "http://127.0.0.1:54321",
+      supabasePublishableKey: key,
+    });
   });
 
   it.each([
     [{}, "production"],
     [{ VITE_SUPABASE_URL: "http://synthetic.test", VITE_SUPABASE_PUBLISHABLE_KEY: key }, "production"],
+    [{ VITE_SUPABASE_URL: "http://localhost", VITE_SUPABASE_PUBLISHABLE_KEY: key }, "development"],
     [{ VITE_SUPABASE_URL: "http://localhost:54321", VITE_SUPABASE_PUBLISHABLE_KEY: key }, "development"],
+    [{ VITE_SUPABASE_URL: "http://127.0.0.1", VITE_SUPABASE_PUBLISHABLE_KEY: key }, "development"],
+    [{ VITE_SUPABASE_URL: "http://127.0.0.1:54320", VITE_SUPABASE_PUBLISHABLE_KEY: key }, "production"],
+    [{ VITE_SUPABASE_URL: "http://127.0.0.1:54321/", VITE_SUPABASE_PUBLISHABLE_KEY: key }, "production"],
+    [{ VITE_SUPABASE_URL: "http://user:pass@127.0.0.1:54321", VITE_SUPABASE_PUBLISHABLE_KEY: key }, "production"],
+    [{ VITE_SUPABASE_URL: "http://127.0.0.1:54321/path", VITE_SUPABASE_PUBLISHABLE_KEY: key }, "production"],
+    [{ VITE_SUPABASE_URL: "http://127.0.0.1:54321?query", VITE_SUPABASE_PUBLISHABLE_KEY: key }, "production"],
+    [{ VITE_SUPABASE_URL: "http://127.0.0.1:54321#fragment", VITE_SUPABASE_PUBLISHABLE_KEY: key }, "production"],
+    [{ VITE_SUPABASE_URL: "http://127.0.0.2:54321", VITE_SUPABASE_PUBLISHABLE_KEY: key }, "production"],
     [{ VITE_SUPABASE_URL: "https://user:pass@synthetic.test", VITE_SUPABASE_PUBLISHABLE_KEY: key }, "production"],
     [{ VITE_SUPABASE_URL: "https://synthetic.test/path", VITE_SUPABASE_PUBLISHABLE_KEY: key }, "production"],
     [{ VITE_SUPABASE_URL: "https://synthetic.test", VITE_SUPABASE_PUBLISHABLE_KEY: "sb_secret_abcdefghijklmnop" }, "production"],

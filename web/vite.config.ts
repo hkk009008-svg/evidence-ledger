@@ -3,19 +3,12 @@ import { loadEnv, type Plugin } from "vite";
 import { defineConfig } from "vitest/config";
 
 import { pwaAssetsPlugin } from "./build/pwa-assets";
+import { parseSupabaseOrigin } from "./src/config/env";
 
 function cspPlugin(supabaseOrigin: string): Plugin {
-  const url = new URL(supabaseOrigin);
-  if (
-    url.protocol !== "https:"
-    || url.username !== ""
-    || url.password !== ""
-    || url.pathname !== "/"
-    || url.search !== ""
-    || url.hash !== ""
-  ) {
-    throw new Error("invalid PWA Supabase origin");
-  }
+  const url = parseSupabaseOrigin(supabaseOrigin);
+  if (url === undefined) throw new Error("invalid PWA Supabase origin");
+  const socketProtocol = url.protocol === "http:" ? "ws:" : "wss:";
   const content = [
     "default-src 'self'",
     "base-uri 'none'",
@@ -26,7 +19,7 @@ function cspPlugin(supabaseOrigin: string): Plugin {
     "font-src 'self'",
     "manifest-src 'self'",
     "worker-src 'self'",
-    `connect-src 'self' ${url.origin} wss://${url.host}`,
+    `connect-src 'self' ${url.origin} ${socketProtocol}//${url.host}`,
   ].join("; ");
   return {
     name: "evidence-ledger-pwa-csp",

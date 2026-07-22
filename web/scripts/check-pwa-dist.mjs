@@ -4,10 +4,12 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createScanner, LanguageVariant, SyntaxKind } from "typescript/unstable/ast";
+import { loadEnv } from "vite";
 
 const root = new URL("..", import.meta.url).pathname;
 const dist = join(root, "dist");
 const fail = (message) => { throw new Error(`dist check failed: ${message}`); };
+const MAC_BETA_LOOPBACK_ORIGIN = "http://127.0.0.1:54321";
 const filesUnder = (path) => readdirSync(path).flatMap((name) => {
   const full = join(path, name);
   return statSync(full).isDirectory() ? filesUnder(full) : [full];
@@ -829,7 +831,42 @@ export function assertOwnerImportSafety(source, ownerSource, path = "guard-fixtu
   if (compositionRoot && compositionRootEdges !== 1) fail(`composition root requires exactly one static owner adapter import in ${path}`);
 }
 
-export function runDistCheck() {
+const selectedBuildMode = (args) => {
+  if (args.length !== 2 || args[0] !== "--mode" || !["production", "test"].includes(args[1])) {
+    fail("exact build mode is required");
+  }
+  return args[1];
+};
+
+const expectedCspForMode = (mode) => {
+  const env = loadEnv(mode, root, "VITE_");
+  const rawOrigin = env.VITE_SUPABASE_URL;
+  if (typeof rawOrigin !== "string" || rawOrigin === "" ||
+      typeof env.VITE_SUPABASE_PUBLISHABLE_KEY !== "string" || env.VITE_SUPABASE_PUBLISHABLE_KEY === "") {
+    fail("selected public build configuration is missing");
+  }
+  let url;
+  try { url = new URL(rawOrigin); } catch { fail("selected Supabase origin is invalid"); }
+  const exactLoopback = rawOrigin === MAC_BETA_LOOPBACK_ORIGIN;
+  const validHttps = url.protocol === "https:" && url.username === "" && url.password === "" &&
+    url.pathname === "/" && url.search === "" && url.hash === "";
+  if (!exactLoopback && !validHttps) fail("selected Supabase origin is invalid");
+  const socketProtocol = url.protocol === "http:" ? "ws:" : "wss:";
+  return [
+    "default-src 'self'",
+    "base-uri 'none'",
+    "object-src 'none'",
+    "script-src 'self'",
+    "style-src 'self'",
+    "img-src 'self'",
+    "font-src 'self'",
+    "manifest-src 'self'",
+    "worker-src 'self'",
+    `connect-src 'self' ${url.origin} ${socketProtocol}//${url.host}`,
+  ].join("; ");
+};
+
+export function runDistCheck(mode) {
 if (!existsSync(join(dist, "index.html"))) fail("missing dist/index.html");
 const builtFiles = filesUnder(dist);
 if (builtFiles.some((file) => file.endsWith(".map"))) fail("source map present");
@@ -907,18 +944,7 @@ for (const size of [192, 512]) {
   if (JSON.stringify(chunks) !== JSON.stringify(["IHDR", "IDAT", "IEND"])) fail(`icon-${size} contains metadata`);
 }
 
-const expectedCsp = [
-  "default-src 'self'",
-  "base-uri 'none'",
-  "object-src 'none'",
-  "script-src 'self'",
-  "style-src 'self'",
-  "img-src 'self'",
-  "font-src 'self'",
-  "manifest-src 'self'",
-  "worker-src 'self'",
-  "connect-src 'self' https://synthetic.supabase.co wss://synthetic.supabase.co",
-].join("; ");
+const expectedCsp = expectedCspForMode(mode);
 const indexHtml = readFileSync(join(dist, "index.html"), "utf8");
 const cspMatches = [...indexHtml.matchAll(/<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]+)">/g)];
 if (cspMatches.length !== 1 || cspMatches[0][1].replaceAll("&#39;", "'") !== expectedCsp) fail("meta CSP mismatch");
@@ -1037,4 +1063,6 @@ for (const file of builtFiles.filter((path) => path.endsWith(".js"))) {
 console.log(`dist check passed (${builtFiles.length} files)`);
 }
 
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) runDistCheck();
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  runDistCheck(selectedBuildMode(process.argv.slice(2)));
+}
