@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 
 import {
+  LOOPBACK_ORIGIN,
   SYNTHETIC_BACKEND_ORIGIN,
   SyntheticOwnerBackend,
 } from "../playwright.config";
@@ -28,6 +29,7 @@ const EXPECTED_CSP = [
 const DIST_SERVICE_WORKER = resolve(process.cwd(), "dist/sw.js");
 const DIST_ASSET_MANIFEST = resolve(process.cwd(), "dist/pwa-assets.json");
 const NEXT_BUILD_VERSION = "c".repeat(64);
+const LOOPBACK_ORIGIN_PATTERN = LOOPBACK_ORIGIN.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 function materializeSecondPwaBuild(): {
   readonly assetPath: string;
@@ -171,8 +173,8 @@ if (process.env.VITEST === "true") {
     expect(contract.cacheNames).toEqual([contract.assetManifest.cache_name]);
     expect(contract.cachedUrls).toEqual(assets);
     expect(contract.registrations).toEqual([{
-      scope: "http://127.0.0.1:4173/",
-      scriptURL: expect.stringMatching(/^http:\/\/127\.0\.0\.1:4173\/sw\.js\?v=[0-9a-f]{64}$/),
+      scope: LOOPBACK_ORIGIN + "/",
+      scriptURL: expect.stringMatching(new RegExp(`^${LOOPBACK_ORIGIN_PATTERN}/sw\\.js\\?v=[0-9a-f]{64}$`)),
     }]);
     expect(contract.storage.local).toEqual([]);
     expect(contract.storage.session).toEqual(["sb-synthetic-auth-token"]);
@@ -192,7 +194,7 @@ if (process.env.VITEST === "true") {
     await expect.poll(() => activeWorkerVersionId).not.toBeNull();
     await cdp.send("ServiceWorker.stopWorker", { versionId: activeWorkerVersionId! });
     activeWorkerVersionId = null;
-    await cdp.send("ServiceWorker.startWorker", { scopeURL: "http://127.0.0.1:4173/" });
+    await cdp.send("ServiceWorker.startWorker", { scopeURL: LOOPBACK_ORIGIN + "/" });
     await expect.poll(() => activeWorkerVersionId).not.toBeNull();
 
     await context.setOffline(true);
@@ -298,7 +300,7 @@ if (process.env.VITEST === "true") {
 
       const held = backend.holdNextCommand();
       await page.getByRole("textbox", { name: "정률 수수료율" }).fill("0.21");
-      await page.getByRole("button", { name: "저장하고 다음" }).click();
+      await page.getByRole("button", { name: "초안 저장" }).click();
       await held.started;
 
       expect(await page.evaluate(async () => (
@@ -306,7 +308,7 @@ if (process.env.VITEST === "true") {
       ))).toBe(true);
 
       held.release();
-      await expect(page.getByRole("button", { name: "나중에" })).toBeEnabled();
+      await expect(page.getByRole("button", { name: "초안 저장" })).toBeDisabled();
       await expect(page.getByRole("heading", { name: "필요 정보", exact: true })).toBeVisible();
       expect(await page.evaluate(async () => (
         (await navigator.serviceWorker.getRegistration("/"))?.waiting?.state ?? null
@@ -353,7 +355,7 @@ if (process.env.VITEST === "true") {
 
       const held = backend.holdNextCommand();
       await secondPage.getByRole("textbox", { name: "정률 수수료율" }).fill("0.21");
-      await secondPage.getByRole("button", { name: "저장하고 다음" }).click();
+      await secondPage.getByRole("button", { name: "초안 저장" }).click();
       await held.started;
 
       await page.waitForTimeout(500);
@@ -363,7 +365,7 @@ if (process.env.VITEST === "true") {
       ))).toBe(true);
 
       held.release();
-      await expect(secondPage.getByRole("button", { name: "나중에" })).toBeEnabled();
+      await expect(secondPage.getByRole("button", { name: "초안 저장" })).toBeDisabled();
       await expect(page.getByText("열려 있는 모든 증거원장 창을 닫고 프로그램을 다시 여세요", { exact: true })).toBeVisible();
       expect(primaryLoads).toBe(0);
       expect(await page.evaluate(async () => (
@@ -430,7 +432,7 @@ if (process.env.VITEST === "true") {
       const held = backend.holdNextCommand();
       releaseHeld = held.release;
       await latePage.getByRole("textbox", { name: "정률 수수료율" }).fill("0.21");
-      await latePage.getByRole("button", { name: "저장하고 다음" }).click();
+      await latePage.getByRole("button", { name: "초안 저장" }).click();
       await held.started;
       expect(await latePage.evaluate(async () => (
         (await navigator.serviceWorker.getRegistration("/"))?.waiting?.state ?? null
@@ -443,7 +445,7 @@ if (process.env.VITEST === "true") {
 
       held.release();
       releaseHeld = null;
-      await expect(latePage.getByRole("button", { name: "나중에" })).toBeEnabled();
+      await expect(latePage.getByRole("button", { name: "초안 저장" })).toBeDisabled();
       await latePage.close();
       expect(await offlinePage.evaluate(async () => (
         (await navigator.serviceWorker.getRegistration("/"))?.waiting?.state ?? null
