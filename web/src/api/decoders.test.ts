@@ -82,9 +82,14 @@ describe("strict PPL decoders", () => {
     privilegedViewer.data.can_approve_policy = true;
     expect(() => decodeReadResponse("get_ppl_decision_capabilities", privilegedViewer)).toThrow();
 
-    const privilegedInactiveOwner = structuredClone(pplCapabilities);
-    privilegedInactiveOwner.data.can_mutate = true;
-    expect(() => decodeReadResponse("get_ppl_decision_capabilities", privilegedInactiveOwner)).toThrow();
+    const policyInactiveOwner = structuredClone(pplCapabilities);
+    policyInactiveOwner.data.can_mutate = true;
+    policyInactiveOwner.data.can_approve_policy = true;
+    expect(decodeReadResponse("get_ppl_decision_capabilities", policyInactiveOwner)).toEqual(policyInactiveOwner);
+
+    const privilegedInfrastructureOwner = structuredClone(policyInactiveOwner);
+    privilegedInfrastructureOwner.data.feature_status = "infrastructure_only";
+    expect(() => decodeReadResponse("get_ppl_decision_capabilities", privilegedInfrastructureOwner)).toThrow();
   });
 
   it("binds PPL paged responses to request identity and limit", () => {
@@ -324,6 +329,13 @@ describe("strict selling-package decoders", () => {
   it("enforces selling-package capability and inactive-policy posture", () => {
     const privilegedViewer = readEnvelope({ contract_id: "selling-package-api-v1", feature_status: "active", member_state: "viewer", can_read: true, can_mutate: true, ppl_contract_id: "ppl-offer-api-v1", active_formula_version_id: 1, active_risk_policy_id: 2, active_policy_activation_id: 3, owner_ruling_required: false });
     expect(() => decodeSellingPackageReadResponse("get_selling_package_capabilities", privilegedViewer)).toThrow();
+
+    const policyInactiveOwner = readEnvelope({ contract_id: "selling-package-api-v1", feature_status: "policy_inactive", member_state: "owner", can_read: true, can_mutate: true, ppl_contract_id: "ppl-offer-api-v1", active_formula_version_id: null, active_risk_policy_id: null, active_policy_activation_id: null, owner_ruling_required: true });
+    expect(decodeSellingPackageReadResponse("get_selling_package_capabilities", policyInactiveOwner)).toEqual(policyInactiveOwner);
+
+    const privilegedDesignOnlyOwner = structuredClone(policyInactiveOwner);
+    privilegedDesignOnlyOwner.data.feature_status = "design_only";
+    expect(() => decodeSellingPackageReadResponse("get_selling_package_capabilities", privilegedDesignOnlyOwner)).toThrow();
 
     const exposedNonmember = readEnvelope({ contract_id: "selling-package-api-v1", feature_status: "policy_inactive", member_state: "nonmember", can_read: true, can_mutate: false, ppl_contract_id: "ppl-offer-api-v1", active_formula_version_id: 1, active_risk_policy_id: null, active_policy_activation_id: null, owner_ruling_required: true });
     expect(() => decodeSellingPackageReadResponse("get_selling_package_capabilities", exposedNonmember)).toThrow();

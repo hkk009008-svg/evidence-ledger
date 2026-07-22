@@ -118,7 +118,7 @@ const capabilities = (value: unknown) => {
     if (decoded.can_read || decoded.can_mutate || decoded.can_approve_policy || decoded.active_formula_version_id !== null || decoded.active_risk_policy_id !== null || decoded.active_policy_activation_id !== null) failWire();
   }
   if (decoded.member_state !== "owner" && (decoded.can_mutate || decoded.can_approve_policy)) failWire();
-  if ((decoded.can_mutate || decoded.can_approve_policy) && decoded.feature_status !== "active") failWire();
+  if ((decoded.can_mutate || decoded.can_approve_policy) && decoded.feature_status === "infrastructure_only") failWire();
   if (decoded.active_policy_activation_id !== null && (decoded.active_formula_version_id === null || decoded.active_risk_policy_id === null)) failWire();
   return decoded;
 };
@@ -463,7 +463,7 @@ const packageCapabilities = (value: unknown) => {
   const decoded = packageCapabilitiesShape(value);
   if (["nonmember", "revoked"].includes(decoded.member_state) && (decoded.can_read || decoded.can_mutate || decoded.active_formula_version_id !== null || decoded.active_risk_policy_id !== null || decoded.active_policy_activation_id !== null)) failWire();
   if (decoded.member_state !== "owner" && decoded.can_mutate) failWire();
-  if (decoded.can_mutate && decoded.feature_status !== "active") failWire();
+  if (decoded.can_mutate && decoded.feature_status === "design_only") failWire();
   if (decoded.active_policy_activation_id !== null && (decoded.active_formula_version_id === null || decoded.active_risk_policy_id === null)) failWire();
   return decoded;
 };

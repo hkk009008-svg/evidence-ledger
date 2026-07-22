@@ -9,11 +9,13 @@ import { ConfiguredApp } from "./App";
 import {
   ownerPolicyVersions,
   ownerSettingsDraft,
+  ownerSettingsFields,
   ownerSettingsStatus,
   pplCapabilities,
   readEnvelope,
   SHA,
 } from "../test/synthetic-wire";
+import { decodeReadResponse, decodeSellingPackageReadResponse } from "../api/decoders";
 import { AmbiguousCommandError } from "../features/recovery/command-runner";
 import { PplInternalError } from "../api/errors";
 
@@ -89,6 +91,59 @@ describe("session, capability, and transition controller", () => {
     });
     await controller.start();
     expect(controller.getSnapshot()).toMatchObject({ phase: "ready", canMutateDecision: false, canMutateOwnerSettings: true });
+  });
+
+  it("boots decoded policy-inactive owner capabilities into the blank required-info page", async () => {
+    const pplWire = structuredClone(pplCapabilities);
+    pplWire.data.can_mutate = true;
+    pplWire.data.can_approve_policy = true;
+    const sellingWire = packageCapabilities({
+      feature_status: "policy_inactive",
+      can_mutate: true,
+      active_formula_version_id: null,
+      active_risk_policy_id: null,
+      active_policy_activation_id: null,
+      owner_ruling_required: true,
+    });
+    const blankStatus = readEnvelope({
+      ...ownerSettingsStatus.data,
+      draft_revision_id: null,
+      draft_revision: 0,
+      draft_state: "incomplete",
+      review_digest: null,
+      activation_ready: false,
+      fields: ownerSettingsFields("unanswered"),
+    });
+    const blankDraft = readEnvelope({
+      draft_revision_id: null,
+      supersedes_draft_revision_id: null,
+      base_activation_id: null,
+      draft_revision: 0,
+      draft_state: "incomplete",
+      fields_sha256: null,
+      fields: ownerSettingsFields("unanswered"),
+      created_at: null,
+      review_id: null,
+      review_digest: null,
+      reviewed_at: null,
+    });
+    const emptyHistory = readEnvelope({ ...ownerPolicyVersions.data, items: [] });
+    const { controller } = harness({
+      ppl: { capabilities: vi.fn(async () => decodeReadResponse("get_ppl_decision_capabilities", pplWire)) },
+      selling: { capabilities: vi.fn(async () => decodeSellingPackageReadResponse("get_selling_package_capabilities", sellingWire)) },
+      owner: {
+        status: vi.fn().mockResolvedValue(blankStatus),
+        draft: vi.fn().mockResolvedValue(blankDraft),
+        policyVersions: vi.fn().mockResolvedValue(emptyHistory),
+      },
+    });
+    render(createElement(AppControllerProvider, { controller, children: createElement(ConfiguredApp) }));
+
+    await act(async () => controller.start());
+
+    expect(controller.getSnapshot()).toMatchObject({ phase: "ready", canMutateDecision: false, canMutateOwnerSettings: true });
+    expect(await screen.findByRole("heading", { name: "필요 정보" })).toBeInTheDocument();
+    expect(screen.queryByText("인터넷 연결이 필요합니다")).not.toBeInTheDocument();
   });
 
   it("delegates owner reads only for the current ready actor with exact requests", async () => {
