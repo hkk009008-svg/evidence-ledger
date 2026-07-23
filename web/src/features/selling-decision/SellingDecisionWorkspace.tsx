@@ -12,6 +12,7 @@ import { ProductPage } from "./ProductPage";
 import { RecommendationPage } from "./RecommendationPage";
 import { RevisionHistory } from "./RevisionHistory";
 import type { EvidenceGrade, HistoryKind, OfferState } from "./selling-copy";
+import type { CommissionEstimate, CommissionModel } from "./commission-estimate";
 
 export interface ProductItem { readonly product_id: number; readonly name_ko: string }
 export interface NamedOption { readonly id: number; readonly label: string }
@@ -48,7 +49,7 @@ export interface SellingWorkspaceModel {
 }
 
 export type SellingWorkflowOperation = SellingWorkflowPplCommandOperation | SellingPackageCommandOperation;
-export interface SellingWorkspaceActions { readonly busy?: boolean; execute(operation: SellingWorkflowOperation, mapCommand: (requestId: string) => unknown): Promise<unknown>; loadMore?(surface: SellingWorkspacePageSurface, after: string): Promise<void>; selectCase?(sellingCaseId: number, sellingCaseRevisionId: number): Promise<void> }
+export interface SellingWorkspaceActions { readonly busy?: boolean; execute(operation: SellingWorkflowOperation, mapCommand: (requestId: string) => unknown): Promise<unknown>; loadMore?(surface: SellingWorkspacePageSurface, after: string): Promise<void>; selectCase?(sellingCaseId: number, sellingCaseRevisionId: number): Promise<void>; estimateCommissionRate?: ((productId: number, channelId: number, commissionModel: CommissionModel) => Promise<CommissionEstimate>) | undefined }
 export type SellingWorkspaceState = { readonly kind: "ready"; readonly model: SellingWorkspaceModel } | { readonly kind: AsyncStateKind };
 
 export function SellingDecisionWorkspace({ state, canMutate, actions, surface = "workflow" }: { readonly state: SellingWorkspaceState; readonly canMutate: boolean; readonly actions: SellingWorkspaceActions; readonly surface?: "workflow" | "evidence" }) {

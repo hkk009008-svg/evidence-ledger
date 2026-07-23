@@ -6,6 +6,7 @@ import { editorFromView, markOwnerSettingSaveError, reconcileSavedField, type Ow
 import { OwnerSettingsPage, type OwnerSettingsPageState } from "../features/owner-settings/OwnerSettingsPage";
 import { RecoveryPanel } from "../features/recovery/RecoveryPanel";
 import { SellingDecisionWorkspace, type NamedOption, type ProductItem, type SellingWorkspaceModel, type SellingWorkspaceState } from "../features/selling-decision/SellingDecisionWorkspace";
+import type { CommissionEstimate, CommissionModel, CommissionEstimateScope } from "../features/selling-decision/commission-estimate";
 import type { EvidenceGrade, HistoryKind, OfferState } from "../features/selling-decision/selling-copy";
 import { appendPage, beginPageLoad, createPagedState } from "../features/selling-decision/pagination";
 import { AppShell, StandaloneShell, type PrimaryWorkspace } from "./AppShell";
@@ -20,7 +21,7 @@ export type OwnerSettingsPageController = Pick<
   "loadOwnerSettings" | "saveOwnerSetting" | "reviewOwnerSettings" | "activateOwnerSettings" | "restoreOwnerSettings"
 >;
 
-export type SellingWorkspaceController = Pick<ReturnType<typeof useAppController>["controller"], "loadSellingWorkspaceSources" | "loadSellingWorkspacePage" | "executeSellingCommand"> & Partial<Pick<ReturnType<typeof useAppController>["controller"], "selectSellingCase">>;
+export type SellingWorkspaceController = Pick<ReturnType<typeof useAppController>["controller"], "loadSellingWorkspaceSources" | "loadSellingWorkspacePage" | "executeSellingCommand"> & Partial<Pick<ReturnType<typeof useAppController>["controller"], "selectSellingCase" | "loadHsCommissionRateEstimate">>;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -58,6 +59,22 @@ function requiredOneOf<const Values extends readonly string[]>(value: unknown, v
   const candidate = requiredString(value);
   if (!values.includes(candidate)) throw new Error("판매 판단 응답을 표시할 수 없습니다");
   return candidate as Values[number];
+}
+
+function commissionEstimateFromEnvelope(value: unknown): CommissionEstimate {
+  const data = dataOf(value);
+  return {
+    selling_case_revision_id: requiredNumeric(data.selling_case_revision_id),
+    product_id: requiredNumeric(data.product_id),
+    channel_id: requiredNumeric(data.channel_id),
+    commission_model: requiredOneOf(data.commission_model, ["정률", "반특", "완특", "직매입", "반반특", "정액"] as const) satisfies CommissionModel,
+    estimate_rate: nullableString(data.estimate_rate),
+    sample_count: requiredNumeric(data.sample_count),
+    scope: requiredOneOf(data.scope, ["product_channel_model", "product_model", "channel_model", "model", "no_sample", "fixed_fee"] as const) satisfies CommissionEstimateScope | "no_sample" | "fixed_fee",
+    source_kind: requiredOneOf(data.source_kind, ["excel_import"] as const),
+    provenance_kind: requiredOneOf(data.provenance_kind, ["workbook_history_mean"] as const),
+    quote_status: requiredOneOf(data.quote_status, ["estimate_not_quote"] as const),
+  };
 }
 
 const evidenceSurfaces = ["evidence_input_bindings", "evidence_hs_terms", "evidence_ppl_terms", "evidence_constraints", "evidence_scenarios", "evidence_historical_shadow", "evidence_calculation", "evidence_ranking"] as const;
@@ -293,7 +310,7 @@ export function DecisionWorkspaceCenter({ controller, canMutate, surface = "work
       sourceEpochRef.current += 1;
     };
   }, [controller]);
-  return <SellingDecisionWorkspace surface={surface} state={state} canMutate={canMutate && !operationBusy} actions={{ busy: selectionBlocked, selectCase: async (sellingCaseId, sellingCaseRevisionId) => {
+  return <SellingDecisionWorkspace surface={surface} state={state} canMutate={canMutate && !operationBusy} actions={{ busy: selectionBlocked, estimateCommissionRate: controller.loadHsCommissionRateEstimate === undefined ? undefined : async (productId, channelId, commissionModel) => commissionEstimateFromEnvelope(await controller.loadHsCommissionRateEstimate!(productId, channelId, commissionModel)), selectCase: async (sellingCaseId, sellingCaseRevisionId) => {
     if (controller.selectSellingCase === undefined) throw new Error("판매 판단을 선택할 수 없습니다");
     const operationEpoch = beginOperation("selection");
     try {

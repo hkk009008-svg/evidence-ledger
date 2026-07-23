@@ -47,6 +47,7 @@ export interface SellingPackageCommandResultRequest { schema_version: 1; operati
 export interface SellingProductsRequest { schema_version: 1; query: string | null; limit: number; after: string | null }
 export interface SellingCaseCardsRequest { schema_version: 1; product_id: PositiveId | null; query: string | null; limit: number; after: string | null }
 export interface HsOfferCardsRequest { schema_version: 1; selling_case_revision_id: PositiveId; state: "draft" | "confirmed" | "withdrawn" | "expired" | null; limit: number; after: string | null }
+export interface HsCommissionRateEstimateRequest { schema_version: 1; selling_case_revision_id: PositiveId; product_id: PositiveId; channel_id: PositiveId; commission_model: "정률" | "반특" | "완특" | "직매입" | "반반특" | "정액" }
 export interface SellingPackageScenarioRequirementsRequest { schema_version: 1; selling_case_revision_id: PositiveId; limit: number; after: string | null }
 export interface SellingPackageRecommendationRequest { schema_version: 1; evaluation_batch_id: PositiveId; limit: number; after: string | null }
 export interface SellingPackageEvidenceRequest { schema_version: 1; evaluation_batch_id: PositiveId; package_evaluation_id: PositiveId | null; section: "input_bindings" | "hs_terms" | "ppl_terms" | "constraints" | "scenarios" | "historical_shadow" | "calculation" | "ranking"; limit: number; after: string | null }

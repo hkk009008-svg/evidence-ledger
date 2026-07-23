@@ -1,5 +1,5 @@
 import { PplInternalError } from "./errors";
-import { decodePostgrestError, decodeSellingPackageCommandRequest, decodeSellingPackageCommandResponse, decodeSellingPackageReadRequest, decodeSellingPackageReadResponse } from "./decoders";
+import { decodeHsCommissionRateEstimateRequest, decodeHsCommissionRateEstimateResponse, decodePostgrestError, decodeSellingPackageCommandRequest, decodeSellingPackageCommandResponse, decodeSellingPackageReadRequest, decodeSellingPackageReadResponse } from "./decoders";
 import type { SellingPackageCommandOperation } from "../domain/selling-package-wire";
 export type { SellingPackageCommandOperation, SellingPackageReadRpcName } from "../domain/selling-package-wire";
 
@@ -13,6 +13,7 @@ export interface SellingPackageApi {
   products(request: unknown): Promise<unknown>;
   caseCards(request: unknown): Promise<unknown>;
   hsOfferCards(request: unknown): Promise<unknown>;
+  commissionRateEstimate(request: unknown): Promise<unknown>;
   scenarioRequirements(request: unknown): Promise<unknown>;
   recommendation(request: unknown): Promise<unknown>;
   evidence(request: unknown): Promise<unknown>;
@@ -55,12 +56,20 @@ async function finishCommand(operation: SellingPackageCommandOperation, result: 
 }
 
 export function createSellingPackageApi(invoker: RpcInvoker): SellingPackageApi {
-  return {
+  const api: SellingPackageApi = {
     async capabilities() { return finishRead("get_selling_package_capabilities", undefined, await invoker.rpc("get_selling_package_capabilities")); },
     async commandResult(request) { const decoded = decodeSellingPackageReadRequest("get_selling_package_command_result", request); return finishRead("get_selling_package_command_result", decoded, await invoker.rpc("get_selling_package_command_result", { p_request: decoded })); },
     async products(request) { const decoded = decodeSellingPackageReadRequest("list_selling_products", request); return finishRead("list_selling_products", decoded, await invoker.rpc("list_selling_products", { p_request: decoded })); },
     async caseCards(request) { const decoded = decodeSellingPackageReadRequest("list_selling_case_cards", request); return finishRead("list_selling_case_cards", decoded, await invoker.rpc("list_selling_case_cards", { p_request: decoded })); },
-    async hsOfferCards(request) { const decoded = decodeSellingPackageReadRequest("list_hs_offer_cards", request); return finishRead("list_hs_offer_cards", decoded, await invoker.rpc("list_hs_offer_cards", { p_request: decoded })); },
+    async hsOfferCards(request) {
+      const estimateRequest = typeof request === "object" && request !== null && "product_id" in request;
+      const decoded = estimateRequest ? decodeHsCommissionRateEstimateRequest(request) : decodeSellingPackageReadRequest("list_hs_offer_cards", request);
+      const result = await invoker.rpc("list_hs_offer_cards", { p_request: decoded });
+      if (!estimateRequest) return finishRead("list_hs_offer_cards", decoded, result);
+      if (result.error !== null) expectedOrInternal(result.error);
+      try { return decodeHsCommissionRateEstimateResponse(result.data, decoded as ReturnType<typeof decodeHsCommissionRateEstimateRequest>); } catch { throw new PplInternalError(); }
+    },
+    async commissionRateEstimate(request) { return api.hsOfferCards(request); },
     async scenarioRequirements(request) { const decoded = decodeSellingPackageReadRequest("get_selling_package_scenario_requirements", request); return finishRead("get_selling_package_scenario_requirements", decoded, await invoker.rpc("get_selling_package_scenario_requirements", { p_request: decoded })); },
     async recommendation(request) { const decoded = decodeSellingPackageReadRequest("get_selling_package_recommendation", request); return finishRead("get_selling_package_recommendation", decoded, await invoker.rpc("get_selling_package_recommendation", { p_request: decoded })); },
     async evidence(request) { const decoded = decodeSellingPackageReadRequest("get_selling_package_evidence", request); return finishRead("get_selling_package_evidence", decoded, await invoker.rpc("get_selling_package_evidence", { p_request: decoded })); },
@@ -76,4 +85,5 @@ export function createSellingPackageApi(invoker: RpcInvoker): SellingPackageApi 
       return finishCommand(operation, await invoker.rpc("record_selling_package_owner_decision", { p_command: decoded }));
     },
   };
+  return api;
 }

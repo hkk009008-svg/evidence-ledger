@@ -4,6 +4,7 @@ import { formatNullableKrw, formatUtc } from "../../components/format";
 import { FieldError } from "../../components/FieldError";
 import { StatusBadge } from "../../components/StatusBadge";
 import { mapPackageScenariosDraft, mapSealDraft } from "./drafts";
+import { decimalRateToPercentage } from "./commission-estimate";
 import { OwnerDecisionPanel } from "./OwnerDecisionPanel";
 import {
   actionCopy,
@@ -161,7 +162,7 @@ export function RecommendationPage({ model, canMutate, actions }: { readonly mod
             <h3>추천: {answer.channelLabel} · {bookingWindow(answer.offer.proposed_start, answer.offer.proposed_end)} 홈쇼핑</h3>
             <p>{answer.pplLabel}</p>
             <p><StatusBadge tone="positive">{actionCopy(answer.item.manual_policy_action)}</StatusBadge> 하방 이익 {formatNullableKrw(answer.item.downside_profit)} · 기준 이익 {formatNullableKrw(answer.item.base_profit)} · 총 약정 비용 {formatNullableKrw(answer.item.total_committed_cost)} · 근거 {evidenceGradeCopy(answer.item.evidence_grade)}</p>
-            <p>{answer.offer.commission_model} {answer.offer.commission_model === "정액" ? formatNullableKrw(answer.offer.fixed_fee) : answer.offer.commission_rate}{present(answer.offer.fixed_fee) && answer.offer.commission_model !== "정액" ? ` · 고정비 ${formatNullableKrw(answer.offer.fixed_fee)}` : ""} · 홈쇼핑 수수료 {formatNullableKrw(answer.item.hs_commission_amount)} · PPL 총비용 {formatNullableKrw(answer.item.ppl_all_in_cost)}</p>
+            <p>{answer.offer.commission_model} {answer.offer.commission_model === "정액" ? formatNullableKrw(answer.offer.fixed_fee) : `${decimalRateToPercentage(answer.offer.commission_rate!)}%`}{present(answer.offer.fixed_fee) && answer.offer.commission_model !== "정액" ? ` · 고정비 ${formatNullableKrw(answer.offer.fixed_fee)}` : ""} · 홈쇼핑 수수료 {formatNullableKrw(answer.item.hs_commission_amount)} · PPL 총비용 {formatNullableKrw(answer.item.ppl_all_in_cost)}</p>
             <p>견적 만료 {answer.offer.quote_expiry} · 정산 {answer.offer.settlement_days}일 · 반품 {answer.offer.returns_terms} · 취소 {answer.offer.cancellation_terms} · 보상 {answer.offer.make_good_terms} · 재고 {answer.offer.inventory_terms}</p>
           </>}
       </section>

@@ -51,7 +51,7 @@ describe("selling workflow draft mapping", () => {
     });
   });
 
-  it("maps exact HS and PPL terms without deriving economics", () => {
+  it("maps explicit HS percentage input to the decimal API unit", () => {
     const hs = mapHsOfferDraft(requestId, {
       mode: "create", sellingCaseId: 21, hsOfferId: "", hsOfferRevisionId: "",
       offerKey: "synthetic-hs", channelId: 31,
@@ -71,6 +71,7 @@ describe("selling workflow draft mapping", () => {
       "confirmation_reason", "revision_reason",
     ]);
     expect(hs.expected_head_id).toBeNull();
+    expect(hs.body.commission_rate).toBe("0.205");
 
     const ppl = mapPplOfferDraft(requestId, {
       mode: "create", choiceSetId: 41, optionId: "", offerRevisionId: "", optionKey: "synthetic-ppl",

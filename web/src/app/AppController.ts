@@ -40,6 +40,7 @@ interface CapabilityApi {
   choiceSetCards?(request: unknown): Promise<unknown>;
   caseCards?(request: unknown): Promise<unknown>;
   hsOfferCards?(request: unknown): Promise<unknown>;
+  commissionRateEstimate?(request: unknown): Promise<unknown>;
   scenarioRequirements?(request: unknown): Promise<unknown>;
   recommendation?(request: unknown): Promise<unknown>;
   evidence?(request: unknown): Promise<unknown>;
@@ -502,6 +503,30 @@ export class AppController {
     evidenceEnvelopes.forEach((entry, index) => assertSellingPageBinding(`evidence_${evidenceSections[index]}` as EvidencePageSurface, entry, nextBinding));
     this.sellingBinding = nextBinding;
     return { ...base, selectedSellingCaseId: sellingCaseId, selectedSellingCaseRevisionId: sellingCaseRevisionId, hsOffers: hsOfferEnvelope, scenarioRequirements: scenarioEnvelope, recommendation: recommendationEnvelope, evidence: evidenceEnvelopes, history: historyEnvelopes };
+  }
+
+  async loadHsCommissionRateEstimate(productId: number, channelId: number, commissionModel: string): Promise<unknown> {
+    const context = this.decisionContext(false);
+    const binding = this.sellingBinding;
+    const selectionEpoch = this.sellingSelectionEpoch;
+    if (binding === null || binding.actorId !== context.actorId || binding.generation !== context.generation || binding.sellingCaseId === null || binding.sellingCaseRevisionId === null) throw new Error("수수료 추정치를 사용할 수 없습니다");
+    const base = this.sellingBaseSources;
+    const casesData = base === null ? null : envelopeData(base.cases);
+    if (casesData === null || !Array.isArray(casesData.items)) throw new Error("수수료 추정치를 사용할 수 없습니다");
+    const selected = casesData.items.find((item) => isRecord(item) && item.selling_case_id === binding.sellingCaseId && item.selling_case_revision_id === binding.sellingCaseRevisionId);
+    if (!isRecord(selected) || selected.product_id !== productId) throw new Error("수수료 추정치를 사용할 수 없습니다");
+    const method = this.dependencies.selling.commissionRateEstimate;
+    if (method === undefined) throw new Error("수수료 추정치를 사용할 수 없습니다");
+    const result = await this.readWithTransportBoundary(context, () => method.call(this.dependencies.selling, {
+      schema_version: 1,
+      selling_case_revision_id: binding.sellingCaseRevisionId,
+      product_id: productId,
+      channel_id: channelId,
+      commission_model: commissionModel,
+    }));
+    this.assertDecisionContext(context);
+    if (selectionEpoch !== this.sellingSelectionEpoch || this.sellingBinding !== binding) throw new Error("수수료 추정치를 사용할 수 없습니다");
+    return result;
   }
 
   async loadSellingWorkspacePage(surface: SellingWorkspacePageSurface, after: string): Promise<unknown> {

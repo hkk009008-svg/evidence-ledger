@@ -653,3 +653,41 @@ original adoption, but its adoption of the retired files is no longer current.
 - Live documentation must not route readers to deleted process files.
 - Reintroducing automatic local hooks requires a new runtime-neutral mechanism
   and a new decision; this ADR does not silently replace them.
+
+---
+
+## ADR-014: Keep workbook-derived HS commission rates provisional (2026-07-23)
+
+**Status:** Accepted local implementation
+
+**Context:**
+An owner may know the selected product, channel, and commission model without
+having the exact non-fixed home-shopping commission rate. Guessing a confirmed
+quote would contaminate package economics, while exposing workbook rows would
+violate the private-data boundary.
+
+**Decision:**
+Expose one authenticated aggregate-only read that computes an arithmetic mean
+from canonical `excel_import` broadcast-slot rates in `[0,1]`. Select the first
+non-empty scope in this order: product+channel+model, product+model,
+channel+model, model. Return only the decimal estimate, exact sample count,
+scope, and closed provenance metadata. Fixed-fee (`정액`) economics and empty
+samples return no estimate.
+
+The owner UI renders the decimal as an explicit percentage and fills only an
+untouched empty field. A workbook estimate is persisted with a constrained,
+machine-readable `commission-estimate:v1` source reference and must remain a
+draft. Confirmed package evaluation therefore cannot consume it. The owner may
+override the provisional number, but it remains provisional until `실제 견적
+반영` replaces the estimate provenance with an actual quote source.
+
+**Consequences:**
+
+- 25% crosses the API and calculation boundary as `0.25`.
+- Estimate responses are bound to selling-case revision, product, channel, and
+  model; malformed, cross-bound, invalid-unit, stale, and unauthorized reads
+  fail closed.
+- Source rows, cell values, identities, credentials, and workbook contents
+  never enter the response or tracked evidence.
+- Downstream recommendations remain neutral until an actual confirmed quote
+  replaces the estimate-backed draft.

@@ -1,3 +1,5 @@
+import { percentageToDecimalRate } from "./commission-estimate";
+
 type RequestId = string;
 type OptionalText = string | null;
 type OptionalId = number | null;
@@ -118,7 +120,7 @@ export function mapHsOfferDraft(requestId: RequestId, draft: HsOfferDraft) {
       proposed_end: draft.proposedEnd,
       quote_expiry: optional(draft.quoteExpiry),
       commission_model: draft.commissionModel,
-      commission_rate: optional(draft.commissionRate),
+      commission_rate: draft.commissionRate === "" ? null : percentageToDecimalRate(draft.commissionRate),
       fixed_fee: optional(draft.fixedFee),
       per_settled_unit_fee: optional(draft.perSettledUnitFee),
       settlement_days: optionalId(draft.settlementDays),

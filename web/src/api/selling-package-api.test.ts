@@ -109,6 +109,17 @@ describe("selling-package literal adapter", () => {
     await expect(cardsApi.hsOfferCards({ schema_version: 1, selling_case_revision_id: 3, state: null, limit: 10, after: null })).rejects.toBeInstanceOf(PplInternalError);
   });
 
+  it("rejects malformed or cross-bound commission estimates", async () => {
+    const response = readEnvelope({ selling_case_revision_id: 1, product_id: 2, channel_id: 3, commission_model: "정률", estimate_rate: "0.25", sample_count: 4, scope: "product_channel_model", source_kind: "excel_import", provenance_kind: "workbook_history_mean", quote_status: "estimate_not_quote" });
+    const api = createSellingPackageApi({ rpc: vi.fn().mockResolvedValue({ data: response, error: null }) });
+    await expect(api.commissionRateEstimate({ schema_version: 1, selling_case_revision_id: 1, product_id: 9, channel_id: 3, commission_model: "정률" })).rejects.toBeInstanceOf(PplInternalError);
+
+    const invalidRate = structuredClone(response);
+    invalidRate.data.estimate_rate = "25";
+    const invalidApi = createSellingPackageApi({ rpc: vi.fn().mockResolvedValue({ data: invalidRate, error: null }) });
+    await expect(invalidApi.commissionRateEstimate({ schema_version: 1, selling_case_revision_id: 1, product_id: 2, channel_id: 3, commission_model: "정률" })).rejects.toBeInstanceOf(PplInternalError);
+  });
+
   it("rejects package pages larger than the decoded request limit", async () => {
     const products = readEnvelope({ snapshot_at: UTC, items: [{ product_id: 1, name_ko: "합성 상품 1", created_at: UTC }, { product_id: 2, name_ko: "합성 상품 2", created_at: UTC }], next_cursor: null });
     const api = createSellingPackageApi({ rpc: vi.fn().mockResolvedValue({ data: products, error: null }) });

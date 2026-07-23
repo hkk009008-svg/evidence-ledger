@@ -471,6 +471,8 @@ const productItem = exactObject({ product_id: positiveId, name_ko: (value: unkno
 const sellingCaseItem = exactObject({ selling_case_id: positiveId, selling_case_revision_id: positiveId, case_key: keyString, product_id: positiveId, product_name_ko: (value: unknown) => text(value, 120), title: (value: unknown) => text(value, 120), sale_price: nonnegativeDecimal, unit_or_set_cost: nonnegativeDecimal, available_units: nullable((value: unknown) => boundedInteger(value, 1, Number.MAX_SAFE_INTEGER)), promotion_description: nullableText500, other_constraints: nullableText1000, decision_deadline: nullableUtc, source_ref: nullableText500, confirmation_reason: (value: unknown) => text(value, 500), revision_reason: (value: unknown) => text(value, 500), latest_link_set_id: nullableId, latest_scenario_set_id: nullableId, latest_evaluation_batch_id: nullableId, created_at: utcTimestamp });
 const hsOfferItem = (value: unknown) => {
   const decoded = exactObject({ hs_offer_id: positiveId, hs_offer_revision_id: positiveId, selling_case_id: positiveId, offer_key: keyString, channel_id: positiveId, proposed_start: utcTimestamp, proposed_end: utcTimestamp, quote_expiry: nullable(canonicalDate), commission_model: oneOf(commissionModels), commission_rate: nullableNonnegativeDecimal, fixed_fee: nullableNonnegativeDecimal, per_settled_unit_fee: nullableNonnegativeDecimal, settlement_days: nullable((entry: unknown) => boundedInteger(entry, 0, 365)), returns_terms: nullableText500, cancellation_terms: nullableText500, make_good_terms: nullableText500, inventory_terms: nullableText500, exclusivity_terms: nullableText500, other_terms: nullableText1000, state: oneOf(offerStates), source_document_sha256: nullableSha, source_ref: nullableText500, confirmation_reason: (entry: unknown) => text(entry, 500), revision_reason: (entry: unknown) => text(entry, 500), created_at: utcTimestamp })(value);
+  if (decoded.commission_rate !== null && Number(decoded.commission_rate) > 1) failWire();
+  if (decoded.source_ref?.startsWith("commission-estimate:") && (!/^commission-estimate:v1:workbook_history_mean:(?:product_channel_model|product_model|channel_model|model):[1-9]\d*:(?:0(?:\.\d+)?|1(?:\.0+)?)$/.test(decoded.source_ref) || decoded.state !== "draft" || decoded.commission_model === "정액" || decoded.commission_rate === null)) failWire();
   if (Date.parse(decoded.proposed_end) <= Date.parse(decoded.proposed_start)) failWire();
   return decoded;
 };
@@ -520,6 +522,26 @@ const packageEvidenceItem = (value: unknown) => {
 const packageEvidenceData = exactObject({ evaluation_batch_id: positiveId, package_evaluation_id: nullableId, section: oneOf(["input_bindings", "hs_terms", "ppl_terms", "constraints", "scenarios", "historical_shadow", "calculation", "ranking"] as const), snapshot_at: utcTimestamp, items: arrayOf(packageEvidenceItem, 0, 50), next_cursor: nullableCursor });
 const packageHistoryItem = exactObject({ history_item_id: positiveId, kind: oneOf(["selling_case", "hs_offer", "candidate_links", "scenario", "evaluation", "owner_decision"] as const), entity_id: positiveId, revision_id: nullableId, supersedes_revision_id: nullableId, state: nullable(keyString), reason: nullableText500, actor_id: canonicalUuid, recorded_at: utcTimestamp });
 const packageHistoryData = exactObject({ selling_case_id: positiveId, kind: oneOf(["selling_case", "hs_offer", "candidate_links", "scenario", "evaluation", "owner_decision"] as const), snapshot_at: utcTimestamp, items: arrayOf(packageHistoryItem, 0, 50), next_cursor: nullableCursor });
+const commissionEstimateData = (value: unknown) => {
+  const decoded = exactObject({
+    selling_case_revision_id: positiveId,
+    product_id: positiveId,
+    channel_id: positiveId,
+    commission_model: oneOf(commissionModels),
+    estimate_rate: nullableDecimal,
+    sample_count: nonnegativeInteger,
+    scope: oneOf(["product_channel_model", "product_model", "channel_model", "model", "no_sample", "fixed_fee"] as const),
+    source_kind: literal("excel_import"),
+    provenance_kind: literal("workbook_history_mean"),
+    quote_status: literal("estimate_not_quote"),
+  })(value);
+  const hasEstimate = decoded.estimate_rate !== null;
+  if (hasEstimate) {
+    const rate = Number(decoded.estimate_rate);
+    if (!Number.isFinite(rate) || rate < 0 || rate > 1 || decoded.sample_count < 1 || decoded.scope === "no_sample" || decoded.scope === "fixed_fee" || decoded.commission_model === "정액") failWire();
+  } else if (decoded.sample_count !== 0 || !["no_sample", "fixed_fee"].includes(decoded.scope) || (decoded.scope === "fixed_fee") !== (decoded.commission_model === "정액")) failWire();
+  return decoded;
+};
 
 const packageReadRequestDecoders: Partial<Record<SellingPackageReadRpcName, Decoder<unknown>>> = {
   get_selling_package_command_result: exactObject({ schema_version: literal(1), operation: oneOf(SELLING_PACKAGE_COMMAND_OPERATIONS), request_id: canonicalUuid }),
@@ -543,6 +565,8 @@ const sellingCaseReviseBody = exactObject({ selling_case_id: positiveId, selling
 const hsOfferBody = (value: unknown) => {
   const decoded = exactObject({ mode: oneOf(["create", "revise"] as const), selling_case_id: positiveId, hs_offer_id: nullableId, hs_offer_revision_id: nullableId, offer_key: keyString, channel_id: positiveId, proposed_start: utcTimestamp, proposed_end: utcTimestamp, quote_expiry: nullable(canonicalDate), commission_model: oneOf(commissionModels), commission_rate: nullableNonnegativeDecimal, fixed_fee: nullableNonnegativeDecimal, per_settled_unit_fee: nullableNonnegativeDecimal, settlement_days: nullable((entry: unknown) => boundedInteger(entry, 0, 365)), returns_terms: nullableText500, cancellation_terms: nullableText500, make_good_terms: nullableText500, inventory_terms: nullableText500, exclusivity_terms: nullableText500, other_terms: nullableText1000, state: oneOf(offerStates), source_document_sha256: nullableSha, source_ref: nullableText500, confirmation_reason: (entry: unknown) => text(entry, 500), revision_reason: (entry: unknown) => text(entry, 500) })(value);
   if (Date.parse(decoded.proposed_end) <= Date.parse(decoded.proposed_start)) failWire();
+  if (decoded.commission_rate !== null && Number(decoded.commission_rate) > 1) failWire();
+  if (decoded.source_ref?.startsWith("commission-estimate:") && (!/^commission-estimate:v1:workbook_history_mean:(?:product_channel_model|product_model|channel_model|model):[1-9]\d*:(?:0(?:\.\d+)?|1(?:\.0+)?)$/.test(decoded.source_ref) || decoded.state !== "draft" || decoded.commission_model === "정액" || decoded.commission_rate === null)) failWire();
   const bothNull = decoded.hs_offer_id === null && decoded.hs_offer_revision_id === null;
   const bothPresent = decoded.hs_offer_id !== null && decoded.hs_offer_revision_id !== null;
   if (decoded.mode === "create" ? !bothNull : !bothPresent) failWire();
@@ -654,6 +678,18 @@ export function decodeSellingPackageReadResponse(name: SellingPackageReadRpcName
     return decoded;
   };
   return readEnvelope(recovery, true)(value);
+}
+
+const commissionEstimateRequest = exactObject({ schema_version: literal(1), selling_case_revision_id: positiveId, product_id: positiveId, channel_id: positiveId, commission_model: oneOf(commissionModels) });
+
+export function decodeHsCommissionRateEstimateRequest(value: unknown) {
+  return commissionEstimateRequest(value);
+}
+
+export function decodeHsCommissionRateEstimateResponse(value: unknown, request: ReturnType<typeof decodeHsCommissionRateEstimateRequest>) {
+  const decoded = readEnvelope(commissionEstimateData, true)(value);
+  if (decoded.data.selling_case_revision_id !== request.selling_case_revision_id || decoded.data.product_id !== request.product_id || decoded.data.channel_id !== request.channel_id || decoded.data.commission_model !== request.commission_model) failWire();
+  return decoded;
 }
 
 function isExpectedCode(value: string): value is PplErrorCode {
