@@ -259,3 +259,54 @@ def test_error_string_derived_cell_coerced_loudly_row_kept(tmp_path):
     anoms = [a for a in out.anomalies if a.kind == "nonnumeric_derived_cell"]
     assert len(anoms) == 1
     assert "#DIV/0!" in anoms[0].detail                         # original text preserved
+
+
+# ---------------------------------------------------------------------------
+# A date-typed cell must not crash the import: a dropped row's raw values ride
+# the hash-chained import_root evidence (json.dumps), so dates/datetimes/times
+# are recorded deterministically as ISO strings. All data here is synthetic.
+# ---------------------------------------------------------------------------
+
+def test_date_typed_cells_in_anomalies_are_iso_strings(tmp_path):
+    import dataclasses
+    import json
+
+    import openpyxl
+    from make_fixture import HEADER
+    from parse_workbook import parse
+
+    index = {str(name).replace("\n", "").strip(): i for i, name in enumerate(HEADER)}
+
+    def row(date_cell, product_cell):
+        cells = [None] * len(HEADER)
+        cells[index["방송일자"]] = date_cell
+        cells[index["운영상품"]] = product_cell
+        return cells
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "방송스케줄"
+    ws.append(HEADER)
+    ws.append(row(datetime.datetime(2026, 1, 4), "합성 상품"))     # r2
+    ws.append(row(datetime.datetime(2026, 1, 5, 10, 25), None))   # r3
+    ws.append(row(None, datetime.time(10, 25)))                   # r4
+    ws2 = wb.create_sheet("PPL 지급 요약")
+    ws2.append(["비용 월", "PPL 계"])
+    path = tmp_path / "date-typed.xlsx"
+    wb.save(path)
+
+    out = parse(path, year=2026)
+
+    assert out.rows == []
+    assert [(a.row, a.kind, a.raw_date, a.raw_product) for a in out.anomalies] == [
+        (2, "unparseable_date", "2026-01-04T00:00:00", "합성 상품"),
+        (3, "missing_required_field", "2026-01-05T10:25:00", None),
+        (4, "missing_required_field", None, "10:25:00"),
+    ]
+    # exactly how run_import._evidence serializes the import_root payload
+    payload = {"parse_anomalies": [dataclasses.asdict(a) for a in out.anomalies]}
+    first = json.dumps(payload, sort_keys=True, ensure_ascii=False)
+    again = parse(path, year=2026)
+    assert first == json.dumps(
+        {"parse_anomalies": [dataclasses.asdict(a) for a in again.anomalies]},
+        sort_keys=True, ensure_ascii=False)

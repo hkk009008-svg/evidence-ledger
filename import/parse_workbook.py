@@ -39,6 +39,17 @@ class BroadcastRow:
     derived_cells: dict
 
 
+def _json_safe(value):
+    """A raw cell value as it may ride the hash-chained import_root evidence
+    (run_import._evidence json.dumps it): dates, datetimes and times become
+    their ISO string, JSON scalars stay as they are, anything else its str()."""
+    if isinstance(value, (datetime.date, datetime.time)):
+        return value.isoformat()
+    if value is None or isinstance(value, (str, int, float)):
+        return value
+    return str(value)
+
+
 @dataclasses.dataclass
 class WorkbookAnomaly:
     """A row the internal parser dropped, made loud (Finding 2 — parity with
@@ -49,7 +60,9 @@ class WorkbookAnomaly:
         match the MM/DD(요일) form -- air date cannot be derived, row dropped.
     Field naming mirrors the agency parser's Anomaly (source_ref/kind/detail),
     with `sheet`/`row`/`raw_date`/`raw_product` added for provenance. A
-    genuinely empty row (no 방송일자 AND no 운영상품) is NOT an anomaly."""
+    genuinely empty row (no 방송일자 AND no 운영상품) is NOT an anomaly.
+    The raw values are kept JSON-safe (see _json_safe): a date-typed cell is
+    recorded as its ISO string, never as a datetime the evidence cannot hold."""
     source_ref: str
     sheet: str
     row: int
@@ -57,6 +70,10 @@ class WorkbookAnomaly:
     detail: str
     raw_date: object = None
     raw_product: object = None
+
+    def __post_init__(self):
+        self.raw_date = _json_safe(self.raw_date)
+        self.raw_product = _json_safe(self.raw_product)
 
 
 @dataclasses.dataclass
