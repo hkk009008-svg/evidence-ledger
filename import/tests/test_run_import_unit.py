@@ -251,3 +251,34 @@ def test_same_year_decision_is_fail_closed_on_live_rows():
     assert same_year_reimport_decision(2026, "b" * 64, other, 0)[0] == "notice"
     # nothing recorded, nothing live -> quiet
     assert same_year_reimport_decision(2026, "b" * 64, [], 0) == ("ok", None)
+
+
+def test_unexpected_cell_type_coercions_are_loud_in_the_run_summary(
+        monkeypatch, tmp_path, capsys):
+    """A text 시작시간 and a non-numeric 'N월' payment are parse anomalies; the
+    internal run summary must name them, not only the evidence payload."""
+    from parse_workbook import ParseOutput, WorkbookAnomaly
+
+    sha = "c" * 64
+    conn = _FakeImportConnection(import_roots=[], live_slots=0)
+    run_import, argv, calls = _run_internal_main(monkeypatch, tmp_path, conn, sha)
+    anomalies = [
+        WorkbookAnomaly(f"sha256:{sha}:방송스케줄!r5", "방송스케줄", 5,
+                        "unparsed_start_time", "시작시간='10:25:00' -> None"),
+        WorkbookAnomaly(f"sha256:{sha}:PPL 지급 요약!r4", "PPL 지급 요약", 4,
+                        "nonnumeric_ppl_payment", "3월='합계 참조' -> 반영 안 함",
+                        raw_date="3월"),
+    ]
+    monkeypatch.setattr(
+        run_import, "parse",
+        lambda _path, year: ParseOutput(rows=[], ppl_payments=[],
+                                        workbook_sha256=sha, anomalies=anomalies))
+
+    run_import.main(argv)
+
+    assert calls["load"] == 1
+    stdout = capsys.readouterr().out
+    assert "시작시간이 시간 셀이 아닌 행 1건" in stdout
+    assert f"sha256:{sha}:방송스케줄!r5" in stdout
+    assert "PPL 지급 요약 금액이 숫자가 아닌 월 1건" in stdout
+    assert f"sha256:{sha}:PPL 지급 요약!r4" in stdout

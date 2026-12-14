@@ -514,6 +514,18 @@ def main(argv=None) -> None:
         refs = ", ".join(a.source_ref for a in errcells)
         print(f"경고: 파생셀 수식 오류 {len(errcells)}건 (#DIV/0! 등) — 대사 제외, "
               f"행 유지 ({refs}) — import_root.parse_anomalies 참조")
+    # Field coercions of unexpected cell types (row kept / month skipped):
+    # loud here too, never only inside the evidence.
+    untimed = [a for a in out.anomalies if a.kind == "unparsed_start_time"]
+    if untimed:
+        refs = ", ".join(a.source_ref for a in untimed)
+        print(f"경고: 시작시간이 시간 셀이 아닌 행 {len(untimed)}건 — 시작시간 없이 "
+              f"반영, 행 유지 ({refs}) — import_root.parse_anomalies 참조")
+    unpaid = [a for a in out.anomalies if a.kind == "nonnumeric_ppl_payment"]
+    if unpaid:
+        refs = ", ".join(a.source_ref for a in unpaid)
+        print(f"경고: PPL 지급 요약 금액이 숫자가 아닌 월 {len(unpaid)}건 — 해당 월 "
+              f"지급액 반영 안 함 ({refs}) — import_root.parse_anomalies 참조")
     print(f"완료: slots={rep.slots_inserted} results={rep.results_inserted} "
           f"warnings={len(rep.warnings)} diffs={len(diffs)}")
 

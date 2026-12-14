@@ -148,8 +148,11 @@ def test_dropped_rows_surface_as_kinded_anomalies(workbook):
 def test_clean_fixture_rows_produce_no_anomalies_beyond_drops(workbook):
     from parse_workbook import parse
     out = parse(workbook, year=2026)
-    # only the two deliberate drop rows are anomalous; the 8 real rows are quiet
-    assert len(out.anomalies) == 2
+    # only the two deliberate drop rows are anomalous, plus the one real row
+    # whose 시작시간 is text, not a time cell (kept, start_time None -- loud)
+    assert len(out.anomalies) == 3
+    assert sorted(a.kind for a in out.anomalies) == [
+        "missing_required_field", "unparseable_date", "unparsed_start_time"]
 
 
 def test_impossible_calendar_date_is_loud_drop(tmp_path):
@@ -310,3 +313,82 @@ def test_date_typed_cells_in_anomalies_are_iso_strings(tmp_path):
     assert first == json.dumps(
         {"parse_anomalies": [dataclasses.asdict(a) for a in again.anomalies]},
         sort_keys=True, ensure_ascii=False)
+
+
+# ---------------------------------------------------------------------------
+# Values of an unexpected cell type must not vanish silently: a 시작시간 that
+# is not a time cell loads as no start time WITH a loud anomaly (row kept), and
+# a 'N월' payment amount keeps numeric strings as numbers and reports anything
+# else instead of skipping the month. All data here is synthetic.
+# ---------------------------------------------------------------------------
+
+def _typed_cells_workbook(path, start_times, payment_rows):
+    import openpyxl
+    from make_fixture import HEADER
+
+    index = {str(name).replace("\n", "").strip(): i for i, name in enumerate(HEADER)}
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "방송스케줄"
+    ws.append(HEADER)
+    for n, start in enumerate(start_times):
+        cells = [None] * len(HEADER)
+        cells[index["방송일자"]] = "01/02(금)"
+        cells[index["운영상품"]] = f"합성 상품 {n}"
+        cells[index["홈사"]] = "합성채널"
+        cells[index["시작시간"]] = start
+        ws.append(cells)
+    ws2 = wb.create_sheet("PPL 지급 요약")
+    ws2.append(["비용 월", "PPL 계"])
+    for payment_row in payment_rows:
+        ws2.append(payment_row)
+    wb.save(path)
+
+
+def test_non_time_start_time_is_loud_and_row_kept(tmp_path):
+    from parse_workbook import parse
+
+    path = tmp_path / "start-times.xlsx"
+    _typed_cells_workbook(path, [
+        datetime.time(10, 25),                  # r2: real time cell -> parsed
+        "10:25:00",                             # r3: text
+        datetime.datetime(2026, 1, 2, 10, 25),  # r4: date-time cell
+        None,                                   # r5: blank -> quiet
+        "  ",                                   # r6: whitespace -> quiet
+    ], [])
+
+    out = parse(path, year=2026)
+
+    assert [r.start_time for r in out.rows] == [
+        datetime.time(10, 25), None, None, None, None]
+    assert out.rows_dropped == 0                       # field coercion, rows kept
+    anoms = [a for a in out.anomalies if a.kind == "unparsed_start_time"]
+    assert [a.row for a in anoms] == [3, 4]
+    assert "10:25:00" in anoms[0].detail               # original value preserved
+    assert "2026, 1, 2, 10, 25" in anoms[1].detail
+    assert len(out.anomalies) == 2
+
+
+def test_ppl_payment_amounts_of_unexpected_type_are_not_silently_skipped(tmp_path):
+    from parse_workbook import parse
+
+    path = tmp_path / "payments.xlsx"
+    _typed_cells_workbook(path, [datetime.time(10, 25)], [
+        ["1월", 1000],                          # r2: number
+        ["2월", "2,000"],                       # r3: numeric string -> number
+        ["3월", "합계 참조"],                    # r4: text -> loud, not loaded
+        ["4월", datetime.datetime(2026, 4, 1)], # r5: date cell -> loud
+        ["5월", None],                          # r6: blank month -> quiet
+        ["메모", "무시"],                        # r7: not a month row -> quiet
+    ])
+
+    out = parse(path, year=2026)
+
+    assert out.ppl_payments == [(datetime.date(2026, 1, 1), 1000),
+                                (datetime.date(2026, 2, 1), 2000)]
+    anoms = [a for a in out.anomalies if a.kind == "nonnumeric_ppl_payment"]
+    assert [(a.sheet, a.row, a.raw_date) for a in anoms] == [
+        ("PPL 지급 요약", 4, "3월"), ("PPL 지급 요약", 5, "4월")]
+    assert anoms[0].source_ref == f"sha256:{out.workbook_sha256}:PPL 지급 요약!r4"
+    assert "합계 참조" in anoms[0].detail
+    assert len(out.anomalies) == 2
