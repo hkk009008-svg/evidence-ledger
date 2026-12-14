@@ -282,3 +282,50 @@ def test_unexpected_cell_type_coercions_are_loud_in_the_run_summary(
     assert f"sha256:{sha}:방송스케줄!r5" in stdout
     assert "PPL 지급 요약 금액이 숫자가 아닌 월 1건" in stdout
     assert f"sha256:{sha}:PPL 지급 요약!r4" in stdout
+
+
+# ---------------------------------------------------------------------------
+# PPL 지급 요약: a second amount for a month (repeated month row, or a month
+# the database already holds) keeps the first amount, but a DIFFERING amount
+# must be a loud warning, not a silent drop. Scripted connection, synthetic.
+# ---------------------------------------------------------------------------
+
+class _FakePaymentConnection:
+    def __init__(self, existing):
+        self.table = dict(existing)      # pay_month -> (amount, source)
+        self.inserted = []
+
+    def execute(self, sql, params=None):
+        if "INSERT INTO biz.ppl_payments" in sql:
+            month, amount, _entered_by = params
+            if month in self.table:
+                return _FakeResult()     # ON CONFLICT DO NOTHING: no row back
+            self.table[month] = (amount, "excel_import")
+            self.inserted.append((month, amount))
+            return _FakeResult([(len(self.inserted),)])
+        if "FROM biz.ppl_payments" in sql:
+            (month,) = params
+            return _FakeResult([self.table[month]] if month in self.table else [])
+        raise AssertionError(f"unexpected statement: {sql}")
+
+
+def test_conflicting_ppl_payment_amounts_warn_instead_of_vanishing():
+    import datetime
+    from decimal import Decimal
+
+    from load_staging import load
+
+    jan, feb, mar, apr = (datetime.date(2026, m, 1) for m in (1, 2, 3, 4))
+    conn = _FakePaymentConnection({jan: (Decimal(1000), "form"),
+                                   apr: (Decimal(4000), "form")})
+
+    rep = load(conn, [], [(jan, 1500), (feb, 2000), (feb, 2500),
+                          (mar, 3000), (mar, 3000), (apr, 4000)],
+               [], "합성승인자")
+
+    assert conn.inserted == [(feb, 2000), (mar, 3000)]
+    assert [ref for ref, _msg in rep.warnings] == ["PPL 지급 요약", "PPL 지급 요약"]
+    held, repeated = (msg for _ref, msg in rep.warnings)
+    assert "2026-01" in held and "1000" in held and "1500" in held
+    assert "2026-02" in repeated and "2000" in repeated and "2500" in repeated
+    assert rep.rejects == []
