@@ -39,6 +39,17 @@ class BroadcastRow:
     derived_cells: dict
 
 
+def _json_safe(value):
+    """A raw cell value as it may ride the hash-chained import_root evidence
+    (run_import._evidence json.dumps it): dates, datetimes and times become
+    their ISO string, JSON scalars stay as they are, anything else its str()."""
+    if isinstance(value, (datetime.date, datetime.time)):
+        return value.isoformat()
+    if value is None or isinstance(value, (str, int, float)):
+        return value
+    return str(value)
+
+
 @dataclasses.dataclass
 class WorkbookAnomaly:
     """A row the internal parser dropped, made loud (Finding 2 — parity with
@@ -47,9 +58,18 @@ class WorkbookAnomaly:
         운영상품, but not both) dropped because a required field is blank.
       - `unparseable_date`: both required fields present, but 방송일자 does not
         match the MM/DD(요일) form -- air date cannot be derived, row dropped.
+    Field coercions keep the row (they are not counted as drops):
+      - `unparsed_start_time`: a non-blank 시작시간 that is not a time cell
+        (text, date-time, ...) -- start_time becomes None; the value is in
+        `detail`.
+      - `nonnumeric_ppl_payment`: a 'N월' row of the PPL 지급 요약 sheet whose
+        amount is neither a number nor a numeric string -- that month's
+        payment is not loaded (`sheet`/`row` point at the summary sheet).
     Field naming mirrors the agency parser's Anomaly (source_ref/kind/detail),
     with `sheet`/`row`/`raw_date`/`raw_product` added for provenance. A
-    genuinely empty row (no 방송일자 AND no 운영상품) is NOT an anomaly."""
+    genuinely empty row (no 방송일자 AND no 운영상품) is NOT an anomaly.
+    The raw values are kept JSON-safe (see _json_safe): a date-typed cell is
+    recorded as its ISO string, never as a datetime the evidence cannot hold."""
     source_ref: str
     sheet: str
     row: int
@@ -57,6 +77,10 @@ class WorkbookAnomaly:
     detail: str
     raw_date: object = None
     raw_product: object = None
+
+    def __post_init__(self):
+        self.raw_date = _json_safe(self.raw_date)
+        self.raw_product = _json_safe(self.raw_product)
 
 
 @dataclasses.dataclass
@@ -157,6 +181,14 @@ def parse(path: pathlib.Path, year: int) -> ParseOutput:
             )
             continue
         st = get(r, "시작시간")
+        if not isinstance(st, datetime.time) and str(st or "").strip():
+            # only a real time cell is a start time; any other non-blank value
+            # loads as a slot without one -- loud, never a silent None.
+            anomalies.append(WorkbookAnomaly(
+                source_ref=source_ref(sheet_name, i), sheet=sheet_name, row=i,
+                kind="unparsed_start_time",
+                detail=f"시작시간={st!r} -> None (시간 셀이 아님, 행 유지)",
+                raw_date=raw_date, raw_product=product))
         ppl_amount = get(r, "PPL금액")
         if isinstance(ppl_amount, str):
             s_val = ppl_amount.strip().replace(",", "")
@@ -203,11 +235,29 @@ def parse(path: pathlib.Path, year: int) -> ParseOutput:
         ))
 
     payments: list[tuple[datetime.date, int]] = []
-    ws2 = wb["PPL 지급 요약"]
-    for r in ws2.iter_rows(values_only=True):
+    payment_sheet = "PPL 지급 요약"
+    ws2 = wb[payment_sheet]
+    for row_no, r in enumerate(ws2.iter_rows(values_only=True), start=1):
         m = re.match(r"^(\d{1,2})월$", str(r[0]).strip()) if r and r[0] else None
-        if m and isinstance(r[1], (int, float)):
-            payments.append((datetime.date(year, int(m.group(1)), 1), int(r[1])))
+        if not m:
+            continue
+        amount = r[1]
+        if isinstance(amount, str):
+            # numeric strings survive as numbers (same doctrine as PPL금액)
+            s_val = amount.strip().replace(",", "")
+            try:
+                amount = int(float(s_val)) if s_val else None
+            except ValueError:
+                pass
+        if isinstance(amount, (int, float)):
+            payments.append((datetime.date(year, int(m.group(1)), 1), int(amount)))
+        elif amount is not None:
+            # a month row whose amount is not a number: never a silent skip
+            anomalies.append(WorkbookAnomaly(
+                source_ref=source_ref(payment_sheet, row_no), sheet=payment_sheet,
+                row=row_no, kind="nonnumeric_ppl_payment",
+                detail=f"{r[0]}={r[1]!r} -> 반영 안 함 (지급액이 숫자가 아님)",
+                raw_date=r[0], raw_product=None))
     return ParseOutput(
         rows=rows, ppl_payments=payments, workbook_sha256=workbook_sha256,
         anomalies=anomalies,

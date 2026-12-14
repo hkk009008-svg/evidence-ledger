@@ -95,12 +95,38 @@ def load(conn, rows, ppl_payments, checklist, entered_by) -> LoadReport:
     rep = LoadReport()
     seen = _ensure_entities(conn, rows, checklist, entered_by)
 
+    # PPL 지급 요약: one amount per pay_month (the table's unique key). A second
+    # amount for a month -- a repeated month row in the sheet, or a month the
+    # database already holds -- is not loaded; the first amount stays. Whether
+    # such amounts should add up is not settled, so a DIFFERING one is a loud
+    # warning, never a silent drop (parity with the PPL금액 divergence below).
+    first_payment: dict = {}
     for month, amount in ppl_payments:
-        conn.execute(
+        if month in first_payment:
+            if amount != first_payment[month]:
+                rep.warnings.append((
+                    "PPL 지급 요약",
+                    f"PPL 지급액 불일치 (divergent): {month:%Y-%m} 최초 값 "
+                    f"{first_payment[month]} 유지, 같은 달의 다른 값 {amount} 무시됨"))
+            continue
+        first_payment[month] = amount
+        inserted = conn.execute(
             """INSERT INTO biz.ppl_payments(pay_month, amount, source, source_ref, entered_by)
-               VALUES (%s,%s,'excel_import','PPL 지급 요약',%s) ON CONFLICT (pay_month) DO NOTHING""",
+               VALUES (%s,%s,'excel_import','PPL 지급 요약',%s) ON CONFLICT (pay_month) DO NOTHING
+               RETURNING id""",
             (month, amount, entered_by),
-        )
+        ).fetchone()
+        if inserted is None:
+            existing = conn.execute(
+                "SELECT amount, source FROM biz.ppl_payments WHERE pay_month = %s",
+                (month,),
+            ).fetchone()
+            if existing is not None and existing[0] != amount:
+                rep.warnings.append((
+                    "PPL 지급 요약",
+                    f"PPL 지급액 불일치 (divergent): {month:%Y-%m} 이미 기록된 값 "
+                    f"{existing[0]} (source={existing[1]}) 유지, 워크북 값 {amount} "
+                    f"무시됨"))
 
     # (row, slot_id) for every successfully-inserted slot that carries PPL
     # signal -- deferred so placements/allocations can be resolved across the

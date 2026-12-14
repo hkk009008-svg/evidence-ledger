@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import csv
 import dataclasses
+import datetime
 import hashlib
 import json
 import pathlib
@@ -82,6 +83,81 @@ def _lock_import_root(conn, workbook_sha256: str, year: int) -> None:
     """
     key = f"import_root:{workbook_sha256}:{year}"
     conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (key,))
+    # The same-year guard (same_year_reimport_decision) reads state shared by
+    # EVERY workbook of this --year, so it needs a year-wide key as well: two
+    # concurrent runs of different-hash copies would not meet on the
+    # per-workbook key above (same rationale as _lock_agency_lane).
+    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                 (f"import_root_year:{year}",))
+
+
+def _internal_year_state(conn, year: int):
+    """(prior import roots, live slot count) for one internal-lane --year.
+
+    Prior roots are (evidence id, workbook_file, workbook_sha256) of every
+    import_root recorded with this year (agency roots carry no year, so they
+    never match). Live slots are the excel_import broadcast_slots dated inside
+    the year: the parser builds every air date from --year, so those rows can
+    only have come from an internal import of the same year.
+    """
+    prior_roots = conn.execute(
+        """SELECT id, payload->>'workbook_file', payload->>'workbook_sha256'
+             FROM trust.evidence
+            WHERE kind = 'import_root'
+              AND (payload->>'year')::int = %s
+            ORDER BY id""",
+        (year,),
+    ).fetchall()
+    live_slots = conn.execute(
+        """SELECT count(*) FROM biz.broadcast_slots
+            WHERE source = 'excel_import'
+              AND broadcast_date >= %s AND broadcast_date < %s""",
+        (datetime.date(year, 1, 1), datetime.date(year + 1, 1, 1)),
+    ).fetchone()[0]
+    return prior_roots, live_slots
+
+
+def same_year_reimport_decision(year: int, workbook_sha256: str,
+                                prior_roots, live_slots: int):
+    """Decide whether an internal-lane load may proceed once the exact-identity
+    re-run guard has passed. Returns ("ok", None), ("notice", message) or
+    ("block", message). Pure: no database access.
+
+    The exact guard keys on the file bytes, so an EDITED or merely re-saved
+    copy of an already-imported workbook (same --year, new sha256) passes it.
+    Slots have no natural unique key (same-day rebroadcasts are legitimate) and
+    every source_ref embeds the file hash, so loading that copy appends a
+    second copy of every slot, a second root result per slot and a second set
+    of placements -- P&L double-counts. Results are immutable, so there is no
+    delete-and-reload path either. Fail closed: while excel_import slots of
+    this year are live, any other workbook of the same year is refused, whether
+    or not a prior import root can be named. A prior root whose rows are gone
+    only earns a loud notice (parity with the agency lane's scope-overlap
+    guard).
+    """
+    others = [(eid, fname, sha) for eid, fname, sha in prior_roots
+              if sha != workbook_sha256]
+    named = ", ".join(
+        f"trust.evidence id={eid} 파일={fname} sha256={(sha or '')[:12]}"
+        for eid, fname, sha in others)
+    if live_slots:
+        prior = named or "이전 import_root 증거를 찾지 못함"
+        return "block", (
+            f"반영 차단(연도 겹침): {year}년 내부 워크북이 이미 다른 파일 해시로 "
+            f"반영되어 있습니다 (이전 반영: {prior} — 현재 {year}년 excel_import "
+            f"슬롯 {live_slots}건). 수정하거나 다시 저장한 워크북은 파일 해시가 "
+            f"달라 동일 워크북 재실행 차단에 걸리지 않으며, 그대로 반영하면 모든 "
+            f"슬롯·실적·PPL이 한 번 더 만들어져 손익이 이중 계산됩니다. 조치: "
+            f"이 파일을 다시 반영하지 마세요. 바뀐 실적은 정정(사유와 함께 새 "
+            f"기록 추가, docs/MANUAL.md 3.3)으로 반영하고, 워크북 전체를 다시 "
+            f"가져와야 한다면 {year}년 excel_import 행이 없는 데이터베이스에서 "
+            f"진행하세요.")
+    if others:
+        return "notice", (
+            f"주의(연도 겹침): {year}년 내부 워크북이 이전에 다른 파일 해시로 "
+            f"반영된 기록이 있지만 ({named}), 현재 데이터베이스에 {year}년 "
+            f"excel_import 슬롯이 없어 반영을 진행합니다")
+    return "ok", None
 
 
 def _lock_agency_lane(conn) -> None:
@@ -357,6 +433,15 @@ def main(argv=None) -> None:
         if existing is not None:
             print(f"재실행 차단: 동일 워크북이 이미 반영됨 (trust.evidence id={existing[0]})")
             raise SystemExit(1)
+        # The exact guard above cannot see an edited/re-saved copy of the same
+        # workbook (new sha256): block it before anything is written.
+        verdict, message = same_year_reimport_decision(
+            args.year, workbook_sha, *_internal_year_state(conn, args.year))
+        if verdict == "block":
+            print(message)
+            raise SystemExit(1)
+        if verdict == "notice":
+            print(message)
         # Finding 2: surface the internal parser's scan/drop accounting AND the
         # kinded drop anomalies into the import_root evidence -- so silently
         # dropped rows become loud and hash-chained, parity with the agency
@@ -429,6 +514,18 @@ def main(argv=None) -> None:
         refs = ", ".join(a.source_ref for a in errcells)
         print(f"경고: 파생셀 수식 오류 {len(errcells)}건 (#DIV/0! 등) — 대사 제외, "
               f"행 유지 ({refs}) — import_root.parse_anomalies 참조")
+    # Field coercions of unexpected cell types (row kept / month skipped):
+    # loud here too, never only inside the evidence.
+    untimed = [a for a in out.anomalies if a.kind == "unparsed_start_time"]
+    if untimed:
+        refs = ", ".join(a.source_ref for a in untimed)
+        print(f"경고: 시작시간이 시간 셀이 아닌 행 {len(untimed)}건 — 시작시간 없이 "
+              f"반영, 행 유지 ({refs}) — import_root.parse_anomalies 참조")
+    unpaid = [a for a in out.anomalies if a.kind == "nonnumeric_ppl_payment"]
+    if unpaid:
+        refs = ", ".join(a.source_ref for a in unpaid)
+        print(f"경고: PPL 지급 요약 금액이 숫자가 아닌 월 {len(unpaid)}건 — 해당 월 "
+              f"지급액 반영 안 함 ({refs}) — import_root.parse_anomalies 참조")
     print(f"완료: slots={rep.slots_inserted} results={rep.results_inserted} "
           f"warnings={len(rep.warnings)} diffs={len(diffs)}")
 

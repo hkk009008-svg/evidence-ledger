@@ -703,3 +703,195 @@ def test_missing_date_anomaly_detail_carries_provenance(output):
     # detail mentions the (empty) date cell + the surviving broadcast so a
     # human can locate the row and its cost evidence in the source workbook.
     assert "broadcast" in anom.detail
+
+
+# ---------------------------------------------------------------------------
+# Year of a sheet's 'MMDD' snapshot date / of a year-less string date: taken
+# from the sheet's own weekday-confirmed rows, never hard-coded to one era.
+# The default era is only an assumption of last resort, and a loud one.
+# All data here is synthetic.
+# ---------------------------------------------------------------------------
+
+def _write_era_workbook(path, sheets):
+    wb = openpyxl.Workbook()
+    for index, (title, rows) in enumerate(sheets):
+        ws = wb.active if index == 0 else wb.create_sheet()
+        ws.title = title
+        make_agency_fixture._write_sheet(
+            ws, make_agency_fixture.SHEET1_HEADER, header_row=1, rows=rows)
+    wb.save(path)
+
+
+def _era_row(date, weekday, show, cost=100, broadcast="NS 0530"):
+    # 날짜, 요일, PPL 명, 종료시간, 홈쇼핑 방송, 홈쇼핑사, 비용, 대행사
+    return [date, weekday, show, "10:00", broadcast, "농", cost, "대행사X"]
+
+
+def test_snapshot_years_follow_the_sheets_own_rows_across_a_year_boundary(tmp_path):
+    """Sheets shared in Nov 2026, Dec 2026 and Jan 2027: the December sheet
+    must rank NEWER than the November one (not a year older), so the same
+    placement keeps its December version."""
+    path = tmp_path / "cross_year.xlsx"
+    _write_era_workbook(path, [
+        ("합성 1130", [_era_row(datetime.datetime(2026, 12, 24), "목", "합성쇼A", 1000)]),
+        ("합성 1203", [_era_row(datetime.datetime(2026, 12, 24), "목", "합성쇼A", 1500)]),
+        ("합성 0105", [_era_row(datetime.datetime(2027, 1, 7), "목", "합성쇼B", 700)]),
+    ])
+
+    out = parse(path)
+
+    assert {s.sheet_name: s.snapshot_date for s in out.snapshots} == {
+        "합성 1130": datetime.date(2026, 11, 30),
+        "합성 1203": datetime.date(2026, 12, 3),
+        "합성 0105": datetime.date(2027, 1, 5),
+    }
+    winner = [r for r in out.collapsed if r.ppl_show_raw == "합성쇼A"]
+    assert [(r.source_ref, r.cost) for r in winner] == [("합성 1203!r2", Decimal("1500"))]
+    assert not [a for a in out.anomalies if a.kind == "snapshot_year_assumed"]
+
+
+def test_year_entry_bug_rows_still_prove_the_snapshot_year(tmp_path):
+    """A January row typed with the old year (cell 2026-01-07, 요일 목 only
+    fits 2027-01-07) proves the sheet is the January 2027 snapshot."""
+    path = tmp_path / "year_bug_era.xlsx"
+    _write_era_workbook(path, [
+        ("합성 0105", [_era_row(datetime.datetime(2026, 1, 7), "목", "합성쇼C")]),
+    ])
+
+    out = parse(path)
+
+    assert out.snapshots[0].snapshot_date == datetime.date(2027, 1, 5)
+    row = out.all_rows[0]
+    assert row.air_date == datetime.date(2027, 1, 7)
+    assert row.weekday_ok is True
+
+
+def test_string_dates_cross_the_year_boundary_inside_one_sheet(tmp_path):
+    path = tmp_path / "string_dates_cross_year.xlsx"
+    _write_era_workbook(path, [
+        ("합성 1220", [
+            _era_row(datetime.datetime(2026, 12, 21), "월", "합성쇼D"),
+            _era_row("12/28", None, "합성쇼E"),
+            _era_row("1/7", None, "합성쇼F"),
+            _era_row("12/31->1/1", "목->금", "합성쇼G", broadcast="NS 2500"),
+        ]),
+    ])
+
+    out = parse(path)
+
+    assert out.snapshots[0].snapshot_date == datetime.date(2026, 12, 20)
+    air = {r.ppl_show_raw: r.air_date for r in out.all_rows}
+    assert air == {
+        "합성쇼D": datetime.date(2026, 12, 21),
+        "합성쇼E": datetime.date(2026, 12, 28),
+        "합성쇼F": datetime.date(2027, 1, 7),
+        "합성쇼G": datetime.date(2026, 12, 31),
+    }
+    assert all(r.weekday_ok for r in out.all_rows)
+    assert not [a for a in out.anomalies
+                if a.kind in ("year_ambiguous", "snapshot_year_assumed")]
+
+
+def test_unannotated_string_date_past_the_era_end_lands_in_the_window(tmp_path):
+    """November snapshot: '12/24' and '1/7' with no 요일 are the coming
+    December/January, not the ones eleven months before the sheet. A date the
+    window already covers ('10/20') stays where it is, and so does one that is
+    only a few months stale ('9/1': nearer the snapshot than a year later)."""
+    path = tmp_path / "era_end.xlsx"
+    _write_era_workbook(path, [
+        ("합성 1130", [
+            _era_row(datetime.datetime(2026, 12, 1), "화", "합성쇼H"),
+            _era_row("12/24", None, "합성쇼I"),
+            _era_row("1/7", None, "합성쇼J"),
+            _era_row("10/20", None, "합성쇼K"),
+            _era_row("9/1", None, "합성쇼O"),
+        ]),
+    ])
+
+    out = parse(path)
+
+    assert out.snapshots[0].snapshot_date == datetime.date(2026, 11, 30)
+    air = {r.ppl_show_raw: r.air_date for r in out.all_rows}
+    assert air["합성쇼I"] == datetime.date(2026, 12, 24)
+    assert air["합성쇼J"] == datetime.date(2027, 1, 7)
+    assert air["합성쇼K"] == datetime.date(2026, 10, 20)
+    assert air["합성쇼O"] == datetime.date(2026, 9, 1)
+
+
+def test_sheet_without_year_evidence_assumes_default_era_loudly(tmp_path):
+    """Only year-less string dates: nothing in the sheet proves a year, so the
+    default era is assumed (same dates as before) and reported."""
+    path = tmp_path / "no_year_evidence.xlsx"
+    _write_era_workbook(path, [
+        ("합성 0105", [_era_row("01/16->17", "금->토", "합성쇼L", broadcast="NS 2500")]),
+    ])
+
+    out = parse(path)
+
+    assert out.snapshots[0].snapshot_date == datetime.date(2026, 1, 5)
+    assert out.all_rows[0].air_date == datetime.date(2026, 1, 16)
+    assumed = [a for a in out.anomalies if a.kind == "snapshot_year_assumed"]
+    assert [a.source_ref for a in assumed] == ["합성 0105!r0"]
+    assert "2026-01-05" in assumed[0].detail
+
+
+def test_rows_pointing_before_the_default_era_do_not_move_the_sheet_back(tmp_path):
+    """A sheet whose confirmed rows all lie months BEFORE its MMDD would vote
+    for the previous year; the default era is the first one, so the sheet
+    keeps the default date and the conflict is reported."""
+    path = tmp_path / "before_default_era.xlsx"
+    _write_era_workbook(path, [
+        ("합성 0630", [
+            _era_row(datetime.datetime(2026, 1, 5), "월", "합성쇼M"),
+            _era_row(datetime.datetime(2026, 2, 2), "월", "합성쇼N"),
+        ]),
+    ])
+
+    out = parse(path)
+
+    assert out.snapshots[0].snapshot_date == datetime.date(2026, 6, 30)
+    assumed = [a for a in out.anomalies if a.kind == "snapshot_year_assumed"]
+    assert [a.source_ref for a in assumed] == ["합성 0630!r0"]
+    assert "2025" in assumed[0].detail
+
+
+def test_derive_snapshot_year_votes_by_forward_bucket():
+    derive = agency_parser._derive_snapshot_year
+    assert derive(1, 5, []) is None
+    # rows from 45 days before the snapshot onward belong to that snapshot
+    assert derive(12, 3, [datetime.date(2026, 10, 19)]) == 2026
+    assert derive(12, 3, [datetime.date(2026, 10, 18)]) == 2025
+    # the bucket holding most rows wins; the earliest year on a tie
+    late, early = datetime.date(2027, 12, 20), datetime.date(2026, 12, 20)
+    assert derive(12, 3, [early, late, late]) == 2027
+    assert derive(12, 3, [early, late]) == 2026
+
+
+def test_sheet_snapshot_date_accepts_the_derived_year():
+    assert sheet_snapshot_date("합성 1203", 2026) == datetime.date(2026, 12, 3)
+    assert sheet_snapshot_date("합성 0229", 2027) is None   # no such day
+
+
+def test_leap_day_sheet_is_dated_by_its_rows(tmp_path):
+    """'0229' has no date in the default era (2026 is not a leap year); the
+    sheet's own rows can still date it."""
+    path = tmp_path / "leap_day.xlsx"
+    _write_era_workbook(path, [
+        ("합성 0229", [_era_row(datetime.datetime(2028, 3, 1), "수", "합성쇼P")]),
+    ])
+
+    out = parse(path)
+
+    assert sheet_snapshot_date("합성 0229") is None
+    assert out.snapshots[0].snapshot_date == datetime.date(2028, 2, 29)
+
+
+@pytest.mark.parametrize("raw", ["2/29", "02/29"])
+def test_leap_day_string_with_mismatched_weekday_is_ambiguous_not_a_crash(raw):
+    """Feb 29 of a leap-year era has no +1-year date to try; a weekday that
+    contradicts it must leave the row year_ambiguous instead of aborting."""
+    snapshot = datetime.date(2028, 2, 29)   # a Tuesday
+    air_date, _overnight, weekday_ok, anomaly = agency_parser._resolve_date(raw, "월", snapshot)
+    assert anomaly == "year_ambiguous"
+    assert weekday_ok is False
+    assert air_date == datetime.date(2028, 2, 29)

@@ -6,7 +6,7 @@
 > enforce the repository's binding checks. Fix staleness in the same commit
 > that exposes it.
 
-*Last verified: 2026-07-23 @ 40c84bb3308a178a08af2a04d74ba711a955262b + owner identifier containment cumulative verification*
+*Last verified: 2026-12-14 @ b340924ea23e443ad9d9ba2dee66e046e2fd7b7e + import review fixes: def line anchors re-derived with check_doc_claims --fix only; other prose line citations not re-verified (body otherwise as verified 2026-07-23 @ 40c84bb3308a178a08af2a04d74ba711a955262b)*
 
 ---
 
@@ -166,8 +166,8 @@ Excel sources (gitignored; NEVER committed)
 ```
 
 **Entry point(s):**
-- `import/run_import.py` — `main` (`import/run_import.py:300`) — one-time Excel-history import CLI (parse → checklist gate → one-transaction load).
-- `import/parse_agency_schedule.py` — `main` (`import/parse_agency_schedule.py:701`) — propose-only agency-workbook CLI (no DB access).
+- `import/run_import.py` — `main` (`import/run_import.py:376`) — one-time Excel-history import CLI (parse → checklist gate → one-transaction load).
+- `import/parse_agency_schedule.py` — `main` (`import/parse_agency_schedule.py:861`) — propose-only agency-workbook CLI (no DB access).
 - `scripts/configure_ppl_decision_policy.py` — `main` (`scripts/configure_ppl_decision_policy.py:270`) — guarded owner-side policy operation client; Task 3A does not invoke it.
 - `scripts/measure_ppl_offer_decision.py` — `main` (`scripts/measure_ppl_offer_decision.py:79`) — privileged persisted batch/result measurement over immutable sealed batch/evaluation sources; performs no formula or action selection.
 - `web/src/main.tsx` — local one-user owner-settings and product-first decision React entry point; builds and tests against synthetic/test configuration but is not an installed or deployed product.
@@ -209,10 +209,10 @@ deployment or physical Edge activation.
 
 | Symbol | File:line | Role |
 |--------|-----------|------|
-| `parse` | `import/parse_workbook.py:78` | Pure parser, 홈쇼핑분석.xlsx → workbook SHA-256 + hash-bound `BroadcastRow` list + drop accounting; no DB |
-| `parse` | `import/parse_agency_schedule.py:605` | Pure parser, agency 편성공유 workbook family → snapshots/collapsed/anomalies; no DB |
-| `_collapse` | `import/parse_agency_schedule.py:566` | Latest mention per complete placement identity; distinct same-slot placements survive and later same-identity evidence supersedes |
-| `entity_streams` | `import/parse_agency_schedule.py:661` | Raw compatibility stream over agency vocab; it is not owner-signable and must not produce the ADR-006 checklist |
+| `parse` | `import/parse_workbook.py:102` | Pure parser, 홈쇼핑분석.xlsx → workbook SHA-256 + hash-bound `BroadcastRow` list + drop accounting; no DB |
+| `parse` | `import/parse_agency_schedule.py:735` | Pure parser, agency 편성공유 workbook family → snapshots/collapsed/anomalies; no DB |
+| `_collapse` | `import/parse_agency_schedule.py:696` | Latest mention per complete placement identity; distinct same-slot placements survive and later same-identity evidence supersedes |
+| `entity_streams` | `import/parse_agency_schedule.py:821` | Raw compatibility stream over agency vocab; it is not owner-signable and must not produce the ADR-006 checklist |
 | `load` | `import/load_staging.py:94` | Drives the two ungranted trusted validation helpers; entity ensure + aliases; 2-pass PPL |
 | `entity_pairs` | `import/load_staging.py:24` | Generator of `(entity_type, raw)` pairs — the single source `_ensure_entities` (DB-write) AND the pre-write coverage guard both consume |
 | `uncovered_variants` | `import/load_staging.py:37` | Sorted `(entity_type, raw)` pairs the signed checklist does not byte-exactly cover — the coverage guard's core |
@@ -222,11 +222,11 @@ deployment or physical Edge activation.
 | `propose` | `import/propose_merges.py:41` | Entity-merge proposals from parsed rows |
 | `write_checklist` / `read_checklist` | `import/propose_merges.py:57`, `:65` | Exclusive proposal creation (existing owner bytes are never overwritten) and signed checklist reader; raises on any undecided row |
 | `reconcile` | `import/reconcile.py:18` | Recompute-and-diff `biz.slot_pnl` vs workbook derived cells (0.5% rel. tolerance) |
-| `main` | `import/run_import.py:300` | Import orchestrator: one transaction, reject → rollback |
-| `_evidence` | `import/run_import.py:40` | trust.evidence writer (kind, payload, content sha) |
-| `_lock_ppl_reference_snapshot` | `import/run_import.py:66` | Fixed repository-wide transaction lock taken before either import lane's other stateful work |
-| `_lock_import_root` | `import/run_import.py:71` | Advisory-lock serialization of the internal re-run guard, after the reference lock |
-| `agency_blocking_anomalies` | `import/run_import.py:103` | Closed pre-connect blocker selector; currently `negative_cost` only |
+| `main` | `import/run_import.py:376` | Import orchestrator: one transaction, reject → rollback |
+| `_evidence` | `import/run_import.py:41` | trust.evidence writer (kind, payload, content sha) |
+| `_lock_ppl_reference_snapshot` | `import/run_import.py:67` | Fixed repository-wide transaction lock taken before either import lane's other stateful work |
+| `_lock_import_root` | `import/run_import.py:72` | Advisory-lock serialization of the internal re-run guard, after the reference lock |
+| `agency_blocking_anomalies` | `import/run_import.py:179` | Closed pre-connect blocker selector; currently `negative_cost` only |
 | `_record_slot_trusted` | `supabase/migrations/20260717000200_ppl_offer_domain.sql:78` | Ungranted terminal slot validation/insert helper; Task 2 replaces it so the reference lock is its first stateful action |
 | `_record_result_trusted` | `supabase/migrations/20260717000100_app_membership.sql:235` | Ungranted terminal result validation/insert helper used by the trusted importer and owner wrapper |
 | `record_slot` / `record_result` | `supabase/migrations/20260717000100_app_membership.sql:268-288` | Active-owner wrappers; authorization is the first executable statement and server stamps source/actor |
@@ -352,7 +352,7 @@ report is loud and hash-chained into `trust.evidence`.
 - **Alias integrity before materialization** — both loaders build every non-identity owner alias binding and call the shared fixed-query `validate_alias_plan` before their first canonical INSERT (`import/load_staging.py:51-68`; `import/load_agency.py:393-423`). Absent aliases and mappings to the same canonical identity pass; every contradictory mapping is accumulated in one `AliasConflictError`. After `ON CONFLICT DO NOTHING`, `insert_alias_checked` immediately re-reads the authoritative canonical target and raises on a conflicting race (`import/alias_integrity.py:37-128`), preserving the surrounding one-transaction rollback boundary.
 - **Evidence per run** — 4 rows: import_root with full scan/drop accounting + parse anomalies (`import/run_import.py:339-345`), merge_checklist (:346-347), import_report with UNCAPPED warnings + report-CSV sha256 (:373-377), reconciliation_report with all diffs + CSV sha (:378-382). `_write_report_csv` hashes the same utf-8-sig bytes it writes (:49-63); CSVs land under relative `data/reports/` inside the txn (:364-371, design comment :354-363).
 - **Loud drops (internal parser)** — `WorkbookAnomaly` kinds `missing_required_field` and `unparseable_date` (taxonomy `import/parse_workbook.py:42-59`; emits :114 and :121); a genuinely empty row is quiet by design (:106-107). `ParseOutput` carries rows_scanned/emitted/dropped + dropped_by_reason (:61-69, populated :161-166); run_import prints a per-reason Korean warning when anything dropped (`import/run_import.py:387-392`).
-- **Agency lane** — 13 anomaly kinds are documented in `Anomaly` (`import/parse_agency_schedule.py:87-114`): year/date ambiguity, missing date, evidence-bearing `missing_slot_coordinates`, invalid HHMM tokens, column shifts, noise channels, nonnumeric/nonfinite/sub-KRW/negative costs, unparseable sheets, and same-snapshot ties. Coordinate-blank rows emit only when item/PPL/company/issue/cost/agency evidence exists (`import/parse_agency_schedule.py:436-447`); invalid time tokens cannot become fabricated times (`:328-371`); costs parse as finite `Decimal` 만원 values representable in whole KRW or emit their typed anomaly (`:386-408`, emitted at :481-485), and the loader converts nonnegative values without truncation (`import/load_agency.py:82-87`). A negative Decimal remains on the parsed row as evidence but `agency_blocking_anomalies` stops the non-proposal import before checklist reading, DSN construction, or database connection (`import/run_import.py:100-145`). Collapse identity is exactly family, air date, upper-cased channel, start time, per-row product, PPL show, PPL qualifier, and agency (`import/parse_agency_schedule.py:546-557`); cost and issue/note text are updateable evidence, so later same-identity mentions supersede while distinct same-slot placements survive under deterministic snapshot/sheet ordering (`:565-597`).
+- **Agency lane** — 13 anomaly kinds are documented in `Anomaly` (`import/parse_agency_schedule.py:87-114`): year/date ambiguity, missing date, evidence-bearing `missing_slot_coordinates`, invalid HHMM tokens, column shifts, noise channels, nonnumeric/nonfinite/sub-KRW/negative costs, unparseable sheets, and same-snapshot ties. Coordinate-blank rows emit only when item/PPL/company/issue/cost/agency evidence exists (`import/parse_agency_schedule.py:436-447`); invalid time tokens cannot become fabricated times (`:328-371`); costs parse as finite `Decimal` 만원 values representable in whole KRW or emit their typed anomaly (`:386-408`, emitted at :481-485), and the loader converts nonnegative values without truncation (`import/load_agency.py:82-87`). A negative Decimal remains on the parsed row as evidence but `agency_blocking_anomalies` stops the non-proposal import before checklist reading, DSN construction, or database connection (`import/run_import.py:179-224`). Collapse identity is exactly family, air date, upper-cased channel, start time, per-row product, PPL show, PPL qualifier, and agency (`import/parse_agency_schedule.py:546-557`); cost and issue/note text are updateable evidence, so later same-identity mentions supersede while distinct same-slot placements survive under deterministic snapshot/sheet ordering (`:565-597`).
 - **Loader** — slot/result writes go through the ungranted trusted validation helpers (`import/load_staging.py:137`, `:144-148`; stage='provisional', source='excel_import'), never the owner-facing wrappers. Loud per-row rejects: weekday mismatch (`:115-116`), blank 홈사 channel cell (`:121-123`), orphan PPL allocation (`:192-197`). Two-pass PPL keeps existing transaction behavior; entity aliases use shared preflight plus race recheck rather than trusting `ON CONFLICT DO NOTHING` (`import/load_staging.py:51-94`; agency twin `import/load_agency.py:393-467`).
 - **Checklist gate** — `write_checklist` opens proposals in exclusive `x` mode, so an existing owner file raises `FileExistsError` without changing a byte (`import/propose_merges.py:57-63`). `read_checklist` raises `ValueError` listing undecided rows (`:66-78`); grouping joins variants on space-stripped equality/prefix or SequenceMatcher ratio >= 0.66 (`:24-38`).
 - **Agency lane (T14 item 6 build)** — second evidence source: the 루템 (our vendor) placement agency's 편성 공유 workbook. Flow mirrors the internal lane: T17 propose-only CSVs → owner-signed checklist → `import/load_agency.py` (691 LOC) one-transaction load via `run_import.py --agency-workbook` (year inferred from snapshots, no `--year`; `import/run_import.py:277-289`). Owner decisions encoded: 비용 만원×10,000 → KRW (Q1); source='agency_excel_import' + workbook sha256 in import_root evidence (Q2; CHECK extension `supabase/migrations/20260704000900_agency_source_label.sql:17-23`); PS ≠ PS MAX — distinct products via the owner alias flow, never auto-merged (Q3); package deals → ONE placement at FIRST air month, package noted (Q4). Forward-schedule semantics: a costed agency row with no matching internal slot loads its placement but SKIPS the allocation with a loud warning + evidence counter (reviewer-adjudicated design — agency data is a forward schedule, missing internal slots are expected); scope-overlap re-runs are blocked (review round 2). Cross-lane double-count guard: P&L arithmetic counts internal-lane allocations ONLY; agency sums surface as separate reconciliation columns (ADR-002, `supabase/migrations/20260704001000_source_aware_ppl_views.sql:27-94`).
@@ -633,4 +633,4 @@ relied upon.
 
 ---
 
-*Last verified: 2026-07-23 @ 40c84bb3308a178a08af2a04d74ba711a955262b + owner identifier containment cumulative verification*
+*Last verified: 2026-12-14 @ b340924ea23e443ad9d9ba2dee66e046e2fd7b7e + import review fixes: def line anchors re-derived with check_doc_claims --fix only; other prose line citations not re-verified (body otherwise as verified 2026-07-23 @ 40c84bb3308a178a08af2a04d74ba711a955262b)*
