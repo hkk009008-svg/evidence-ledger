@@ -50,6 +50,14 @@ _NOISE_TOKENS = {"삭제됨", "DATA 체크해볼것", "데이터~", "반납", "P
 SNAPSHOT_WINDOW_BEFORE_DAYS = 45
 SNAPSHOT_WINDOW_AFTER_DAYS = 400
 
+# Sheet names ('MMDD') and string dates ('MM/DD') carry no year. The year is
+# derived from each sheet's own weekday-confirmed dated rows (see
+# _derive_snapshot_year). Only when a sheet offers no such evidence does the
+# parser ASSUME the era of the first shared workbook -- a December-opened
+# twelve months, December DEFAULT_ERA_START_YEAR through November of the next
+# year -- and it says so with a `snapshot_year_assumed` anomaly.
+DEFAULT_ERA_START_YEAR = 2025
+
 
 # ---------------------------------------------------------------------------
 # Dataclasses (brief §Interfaces)
@@ -111,7 +119,11 @@ class Anomaly:
     `<sheet>!r0`), `same_snapshot_date_tie` (two or more sheets in a family
     collapsed to the same `snapshot_date`; `source_ref` = `<later-sheet>!r0`,
     detail names both sheets + which rule decided the winner: suffix rank
-    vs. sheet position)."""
+    vs. sheet position), `snapshot_year_assumed` (the YEAR of a sheet's
+    'MMDD' snapshot date could not be taken from the sheet's own
+    weekday-confirmed dated rows -- there were none, or they pointed before
+    the default era -- so the default era year was assumed; `source_ref` =
+    `<sheet>!r0`)."""
     source_ref: str
     kind: str
     detail: str
@@ -129,8 +141,8 @@ class AgencyParseOutput:
 # Sheet-name / snapshot-date parsing
 # ---------------------------------------------------------------------------
 
-def sheet_snapshot_date(name: str) -> datetime.date | None:
-    """Snapshot date from sheet name 'MMDD' token. December -> prior year."""
+def _sheet_mmdd(name: str) -> tuple[int, int] | None:
+    """(month, day) from the sheet name's 'MMDD' token, or None."""
     m = re.search(r"(\d{4})", name)
     if not m:
         return None
@@ -138,10 +150,105 @@ def sheet_snapshot_date(name: str) -> datetime.date | None:
     mo, d = int(mmdd[:2]), int(mmdd[2:])
     if not (1 <= mo <= 12 and 1 <= d <= 31):
         return None
+    return mo, d
+
+
+def _era_year(era_start_year: int, month: int) -> int:
+    """Calendar year of `month` inside the December-opened era that starts in
+    December of `era_start_year` (December -> that year, January..November ->
+    the next)."""
+    return era_start_year if month == 12 else era_start_year + 1
+
+
+def _era_start_year(snapshot: datetime.date | None) -> int:
+    """Start year of the December-opened era a snapshot date falls in; the
+    default era when there is no snapshot to place."""
+    if snapshot is None:
+        return DEFAULT_ERA_START_YEAR
+    return snapshot.year if snapshot.month == 12 else snapshot.year - 1
+
+
+def sheet_snapshot_date(name: str, year: int | None = None) -> datetime.date | None:
+    """Snapshot date from sheet name 'MMDD' token.
+
+    `year` is the year derived for this sheet (see _derive_snapshot_year).
+    Without it the DEFAULT era is assumed: December -> DEFAULT_ERA_START_YEAR,
+    any other month -> the year after. parse() never relies on that silently:
+    it reports the assumption as a `snapshot_year_assumed` anomaly.
+    """
+    mmdd = _sheet_mmdd(name)
+    if mmdd is None:
+        return None
+    mo, d = mmdd
+    if year is None:
+        year = _era_year(DEFAULT_ERA_START_YEAR, mo)
     try:
-        return datetime.date(2025 if mo == 12 else 2026, mo, d)
+        return datetime.date(year, mo, d)
     except ValueError:
         return None
+
+
+def _confirmed_row_dates(ws, header_row: int, cols: dict[str, str]) -> list[datetime.date]:
+    """Air dates of the sheet's rows whose YEAR is proven by the row itself:
+    a real date-typed 날짜 cell whose 요일 annotation matches the stored date,
+    or matches it one year later (the year-entry bug: 'January typed in
+    December keeps the old year'). Rows without a usable annotation, and
+    year-less string dates, prove nothing and are left out."""
+    confirmed: list[datetime.date] = []
+    for r in ws.iter_rows(min_row=header_row + 1):
+        raw_date = wd_raw = None
+        for c in r:
+            if c.value is None:
+                continue
+            role = cols.get(get_column_letter(c.column))
+            if role == "date":
+                raw_date = c.value
+            elif role == "weekday":
+                wd_raw = c.value
+        if not isinstance(raw_date, datetime.datetime):
+            continue
+        d = raw_date.date()
+        ok = _weekday_matches(d, wd_raw)
+        if ok:
+            confirmed.append(d)
+        elif ok is False:
+            try:
+                later = d.replace(year=d.year + 1)
+            except ValueError:
+                continue
+            if _weekday_matches(later, wd_raw):
+                confirmed.append(later)
+    return confirmed
+
+
+def _derive_snapshot_year(mo: int, d: int,
+                          confirmed: list[datetime.date]) -> int | None:
+    """Year of a sheet's 'MMDD' snapshot date, voted by the sheet's own
+    weekday-confirmed air dates; None when there are none.
+
+    A sheet is a snapshot of the FORWARD schedule: its rows air from shortly
+    before the snapshot date (SNAPSHOT_WINDOW_BEFORE_DAYS) through the
+    following months. So each confirmed date votes for the latest year whose
+    MMDD lies no more than that many days after it -- the twelve-month bucket
+    the date falls in -- and the bucket holding the most rows wins (earliest
+    year on a tie: schedules are densest right after the snapshot).
+    """
+    before = datetime.timedelta(days=SNAPSHOT_WINDOW_BEFORE_DAYS)
+    votes: dict[int, int] = {}
+    for air in confirmed:
+        # 9 years back covers a Feb-29 'MMDD', valid only in leap years
+        for year in range(air.year + 1, air.year - 9, -1):
+            try:
+                candidate = datetime.date(year, mo, d)
+            except ValueError:
+                continue
+            if candidate - before <= air:
+                votes[year] = votes.get(year, 0) + 1
+                break
+    if not votes:
+        return None
+    top = max(votes.values())
+    return min(year for year, n in votes.items() if n == top)
 
 
 _INTRADAY_RANK = {"오전": 1, "오후": 2, "현재": 3}
@@ -257,7 +364,13 @@ def _resolve_date(raw_date, wd_raw, snapshot: datetime.date | None):
     overnight 'X->Y' form is still an overnight row. String dates always take
     air_date from the LEFT/only date and validate its weekday against the X
     of 'X->Y' (or the plain annotation), with the same +1-year weekday+window
-    correction as the datetime branch. Any NON-BLANK cell that yields no date
+    correction as the datetime branch. A string date has no year of its own:
+    it starts in the December-opened era of the sheet's snapshot date
+    (December -> the era's start year, other months -> the year after). With
+    no weekday annotation to settle it, it moves one year later only when the
+    era date falls outside the snapshot window while the later one is inside
+    it AND nearer the snapshot (a schedule running past the era's end, e.g.
+    '12/24' in a late-November sheet). Any NON-BLANK cell that yields no date
     -> air_date=None + `unparseable_date`: such rows can never earn a slot
     key, so they are excluded from `collapsed` (the placements CSV) -- the
     anomaly is the only output that records them. Truly empty/blank cells
@@ -279,7 +392,7 @@ def _resolve_date(raw_date, wd_raw, snapshot: datetime.date | None):
             overnight = m_date is not None and m_wd is not None
         if m_date:
             mo, d = int(m_date.group(1)), int(m_date.group(2))
-            year = 2025 if mo == 12 else 2026
+            year = _era_year(_era_start_year(snapshot), mo)
             try:
                 cand = datetime.date(year, mo, d)
             except ValueError:
@@ -287,7 +400,19 @@ def _resolve_date(raw_date, wd_raw, snapshot: datetime.date | None):
             start_wd = m_wd.group(1) if m_wd else wd_raw
             ok = _weekday_matches(cand, start_wd)
             if ok is None:
-                return cand, overnight, True, None  # no annotation to contradict it
+                # no annotation to contradict it: only the snapshot can place
+                # the year. The era date stands unless it lies outside the
+                # snapshot window while one year later is inside it and nearer
+                # the snapshot (the schedule ran past the era's end).
+                if not _in_snapshot_window(cand, snapshot):
+                    try:
+                        later = cand.replace(year=cand.year + 1)
+                    except ValueError:
+                        later = None
+                    if (later is not None and _in_snapshot_window(later, snapshot)
+                            and abs(later - snapshot) < abs(snapshot - cand)):
+                        return later, overnight, True, None
+                return cand, overnight, True, None
             if ok:
                 return cand, overnight, True, None
             # try snapshot-window-consistent year correction
@@ -615,23 +740,53 @@ def parse(path: pathlib.Path) -> AgencyParseOutput:
 
     for position, ws in enumerate(wb.worksheets):
         name = ws.title.strip()
-        snap = sheet_snapshot_date(name)
         family = _family(name)
         rank = (_intraday_rank(name), position)
         sheet_rank[name] = rank
+
+        header_row, hdr = _find_header(ws)
+        cols = _canon_cols(hdr) if header_row is not None else {}
+
+        # The sheet name gives only 'MMDD': take the year from the sheet's own
+        # weekday-confirmed rows; assume the default era only when they are
+        # silent (or point before it), and say so.
+        mmdd = _sheet_mmdd(name)
+        snap = sheet_snapshot_date(name)  # default-era assumption
+        year_assumed = None
+        if mmdd is not None:
+            confirmed = (_confirmed_row_dates(ws, header_row, cols)
+                         if header_row is not None else [])
+            derived_year = _derive_snapshot_year(*mmdd, confirmed)
+            if (derived_year is not None
+                    and derived_year >= _era_year(DEFAULT_ERA_START_YEAR, mmdd[0])):
+                snap = sheet_snapshot_date(name, derived_year)
+            elif snap is not None:
+                reason = ("no weekday-confirmed dated row in the sheet"
+                          if derived_year is None else
+                          f"its weekday-confirmed rows point to "
+                          f"{derived_year}, before the default era")
+                year_assumed = Anomaly(
+                    f"{name}!r0", "snapshot_year_assumed",
+                    f"sheet={name!r} snapshot_date={snap.isoformat()} "
+                    f"year assumed from the default era "
+                    f"(12/{DEFAULT_ERA_START_YEAR}..11/{DEFAULT_ERA_START_YEAR + 1}): "
+                    f"{reason}")
         if snap is not None:
             group_key = (family, snap)
             group = same_date_groups.setdefault(group_key, [])
             group.append(name)
 
-        header_row, hdr = _find_header(ws)
         if header_row is None:
             snapshots.append(SnapshotSheet(name, family, snap, 0))
             anomalies.append(Anomaly(f"{name}!r0", "sheet_unparseable",
                                       f"no header row found in first 6 rows of sheet={name!r}"))
             continue
-        cols = _canon_cols(hdr)
         rows, row_anoms = _extract_rows(ws, header_row, cols, name, family, snap)
+        if year_assumed is not None and rows:
+            # loud only where the assumed year actually dates something: it
+            # orders this sheet's rows in the collapse and bounds their
+            # year correction (a sheet with no rows has nothing to mis-date)
+            anomalies.append(year_assumed)
         all_rows.extend(rows)
         anomalies.extend(row_anoms)
         snapshots.append(SnapshotSheet(name, family, snap, len(rows)))
