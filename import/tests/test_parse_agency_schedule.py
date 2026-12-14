@@ -884,3 +884,14 @@ def test_leap_day_sheet_is_dated_by_its_rows(tmp_path):
 
     assert sheet_snapshot_date("합성 0229") is None
     assert out.snapshots[0].snapshot_date == datetime.date(2028, 2, 29)
+
+
+@pytest.mark.parametrize("raw", ["2/29", "02/29"])
+def test_leap_day_string_with_mismatched_weekday_is_ambiguous_not_a_crash(raw):
+    """Feb 29 of a leap-year era has no +1-year date to try; a weekday that
+    contradicts it must leave the row year_ambiguous instead of aborting."""
+    snapshot = datetime.date(2028, 2, 29)   # a Tuesday
+    air_date, _overnight, weekday_ok, anomaly = agency_parser._resolve_date(raw, "월", snapshot)
+    assert anomaly == "year_ambiguous"
+    assert weekday_ok is False
+    assert air_date == datetime.date(2028, 2, 29)

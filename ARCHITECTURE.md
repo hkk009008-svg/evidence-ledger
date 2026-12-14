@@ -167,7 +167,7 @@ Excel sources (gitignored; NEVER committed)
 
 **Entry point(s):**
 - `import/run_import.py` — `main` (`import/run_import.py:376`) — one-time Excel-history import CLI (parse → checklist gate → one-transaction load).
-- `import/parse_agency_schedule.py` — `main` (`import/parse_agency_schedule.py:856`) — propose-only agency-workbook CLI (no DB access).
+- `import/parse_agency_schedule.py` — `main` (`import/parse_agency_schedule.py:861`) — propose-only agency-workbook CLI (no DB access).
 - `scripts/configure_ppl_decision_policy.py` — `main` (`scripts/configure_ppl_decision_policy.py:270`) — guarded owner-side policy operation client; Task 3A does not invoke it.
 - `scripts/measure_ppl_offer_decision.py` — `main` (`scripts/measure_ppl_offer_decision.py:79`) — privileged persisted batch/result measurement over immutable sealed batch/evaluation sources; performs no formula or action selection.
 - `web/src/main.tsx` — local one-user owner-settings and product-first decision React entry point; builds and tests against synthetic/test configuration but is not an installed or deployed product.
@@ -210,9 +210,9 @@ deployment or physical Edge activation.
 | Symbol | File:line | Role |
 |--------|-----------|------|
 | `parse` | `import/parse_workbook.py:102` | Pure parser, 홈쇼핑분석.xlsx → workbook SHA-256 + hash-bound `BroadcastRow` list + drop accounting; no DB |
-| `parse` | `import/parse_agency_schedule.py:730` | Pure parser, agency 편성공유 workbook family → snapshots/collapsed/anomalies; no DB |
-| `_collapse` | `import/parse_agency_schedule.py:691` | Latest mention per complete placement identity; distinct same-slot placements survive and later same-identity evidence supersedes |
-| `entity_streams` | `import/parse_agency_schedule.py:816` | Raw compatibility stream over agency vocab; it is not owner-signable and must not produce the ADR-006 checklist |
+| `parse` | `import/parse_agency_schedule.py:735` | Pure parser, agency 편성공유 workbook family → snapshots/collapsed/anomalies; no DB |
+| `_collapse` | `import/parse_agency_schedule.py:696` | Latest mention per complete placement identity; distinct same-slot placements survive and later same-identity evidence supersedes |
+| `entity_streams` | `import/parse_agency_schedule.py:821` | Raw compatibility stream over agency vocab; it is not owner-signable and must not produce the ADR-006 checklist |
 | `load` | `import/load_staging.py:94` | Drives the two ungranted trusted validation helpers; entity ensure + aliases; 2-pass PPL |
 | `entity_pairs` | `import/load_staging.py:24` | Generator of `(entity_type, raw)` pairs — the single source `_ensure_entities` (DB-write) AND the pre-write coverage guard both consume |
 | `uncovered_variants` | `import/load_staging.py:37` | Sorted `(entity_type, raw)` pairs the signed checklist does not byte-exactly cover — the coverage guard's core |

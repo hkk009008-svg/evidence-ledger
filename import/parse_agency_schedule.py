@@ -415,9 +415,14 @@ def _resolve_date(raw_date, wd_raw, snapshot: datetime.date | None):
                 return cand, overnight, True, None
             if ok:
                 return cand, overnight, True, None
-            # try snapshot-window-consistent year correction
-            corrected = cand.replace(year=cand.year + 1)
-            if _weekday_matches(corrected, start_wd) and _in_snapshot_window(corrected, snapshot):
+            # try snapshot-window-consistent year correction (Feb 29 has no
+            # +1-year counterpart: leave it ambiguous rather than crash)
+            try:
+                corrected = cand.replace(year=cand.year + 1)
+            except ValueError:
+                corrected = None
+            if (corrected is not None and _weekday_matches(corrected, start_wd)
+                    and _in_snapshot_window(corrected, snapshot)):
                 return corrected, overnight, True, None
             return cand, overnight, False, "year_ambiguous"
         return None, False, False, "unparseable_date"
